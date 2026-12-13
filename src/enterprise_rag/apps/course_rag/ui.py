@@ -23,7 +23,7 @@ h1, h2, h3 { color:var(--ink) !important; letter-spacing:-0.035em; }
 GROUP_NAMES = {"A": "向量基线", "B": "混合检索", "C": "证据标注", "D": "严格拒答"}
 SUPPORT_NAMES = {
     "supported": "支持", "unsupported": "不支持", "contradicted": "矛盾",
-    "uncertain": "待确认", "unchecked": "未审阅",
+    "uncertain": "待确认", "unchecked": "未审阅", "expired": "已过期",
 }
 
 
@@ -134,8 +134,10 @@ def _questions(client: CourseClient, prefix: str, catalog: dict) -> None:
                 item = evidence[cite["evidence_id"]]
                 options.append((item, cite.get("quote_span") or item["locator"], cite["support_status"],
                                 claims.get(cite["claim_id"])))
-            for item in (answer.get("verification") or {}).get("conflict_evidence", []):
-                options.append((item, item["locator"], "contradicted", None))
+            verification = answer.get("verification") or {}
+            for field, status in (("conflict_evidence", "contradicted"), ("expired_evidence", "expired")):
+                for item in verification.get(field, []):
+                    options.append((item, item["locator"], status, None))
             if not options:
                 st.caption("本次问答没有可打开的证据。")
                 return

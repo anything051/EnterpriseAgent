@@ -11,6 +11,11 @@ from .schema import Fact, Record, Span
 
 GROUPS = ("A", "B", "C", "D")
 KS = (5, 10)
+REFUSAL_CATEGORIES = {
+    "no_candidates": "no_answer", "no_draft": "no_answer", "missing_citations": "no_answer",
+    "unsupported_claims": "no_answer", "contradictory_evidence": "conflict",
+    "expired_evidence": "expired", "incomplete_answer": "partial",
+}
 
 
 def covers(target: Span, passages: list[Span]) -> bool:
@@ -110,10 +115,17 @@ def score(record: Record) -> dict:
         checks = None
         extra_claims = None
     refused = record.status == "insufficient_evidence"
+    reason = record.answer.refusal_reason if refused and record.answer else None
+    review_unavailable = reason == "review_unavailable"
+    predicted = REFUSAL_CATEGORIES.get(reason or "", reason) or record.status
+    refused_for_evidence = refused and not review_unavailable
     return {
         "recall": recall, "hit": hit, "all_evidence": all_evidence,
         "answer_correct": accuracy, "facts_correct": checks, "unmatched_claims": extra_claims,
-        "correct_refusal": refused if not question.answerable else None,
+        "correct_refusal": refused_for_evidence if not question.answerable else None,
+        "refusal_reason_correct": predicted == question.expected_refusal if not question.answerable else None,
+        "refusal_category": predicted,
+        "review_unavailable": review_unavailable,
         "false_refusal": refused if question.answerable else None,
         **_citations(record),
     }
@@ -149,8 +161,8 @@ def _usage(rows: list[Record]) -> dict:
         for kind in ("input", "output"):
             observed = [value for call in calls if (value := getattr(call, kind)) is not None]
             result[kind] = {"sum": sum(observed) if observed else None,
-                            "observed": len(observed), "missing": len(calls) - len(observed)}
-        usage[phase] = {"calls": len(calls), **result}
+                            "observed": len(observed), "missing": sum(call.calls for call in calls) - len(observed)}
+        usage[phase] = {"calls": sum(call.calls for call in calls), **result}
     usage["query_embedding_calls"] = sum(row.query_embedding_calls for row in rows)
     usage["query_embedding_tokens"] = None
     usage["rerank_pairs"] = sum(row.rerank_pairs for row in rows)
@@ -187,6 +199,14 @@ def aggregate(rows: list[Record]) -> dict:
             "all_evidence": {str(k): _values(item["all_evidence"].get(str(k)) for item in scores) for k in KS},
             "answer_accuracy": _values(item["answer_correct"] for item in scores),
             "correct_refusal": _values(item["correct_refusal"] for item in scores),
+            "refusal_reason_accuracy": _values(item["refusal_reason_correct"] for item in scores),
+            "refusal_reason_breakdown": {
+                expected: dict(sorted(Counter(metrics["refusal_category"] for row, metrics in pairs
+                                              if row.question.expected_refusal == expected).items()))
+                for expected in sorted({row.question.expected_refusal for row in records
+                                        if row.question.expected_refusal})
+            },
+            "review_unavailable": sum(item["review_unavailable"] for item in scores),
             "false_refusal": _values(item["false_refusal"] for item in scores),
             "answer_coverage": _ratio(answered, len(records)),
             "answered_accuracy": _values(bool(metrics["answer_correct"]) for row, metrics in pairs
@@ -221,4 +241,4 @@ def aggregate(rows: list[Record]) -> dict:
                                        if a[1]["correct_refusal"] is not None and b[1]["correct_refusal"] is not None),
             "latency_ms_mean": mean(a[0].latency_ms - b[0].latency_ms for a, b in values) if values else None,
         }
-    return {"scoring_version": "course-v0.3.1", "groups": groups, "pairs": deltas}
+    return {"scoring_version": "course-v0.4.0", "groups": groups, "pairs": deltas}

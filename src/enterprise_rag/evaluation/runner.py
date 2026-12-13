@@ -140,7 +140,7 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     yield work.record(group, question, base)
     if not hybrid:
         return
-    if not draft.claims:
+    if not candidates:
         yield work.record("C", question, base)
         yield work.record("D", question, base)
         return
@@ -148,12 +148,12 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     try:
         with _timed(work.phases, "review"):
             bound = answer_from_draft(draft, candidates, scope.id, answer_id, keep_unbound=True)
-            if bound.citations:
+            if reviewed and (bound.citations or not bound.claims):
                 work.usage["semantic"] = Counts()
                 judgment = chat.review(question.question, bound, reviewed)
                 for name, usage in (("semantic", judgment.semantic_usage), ("coverage", judgment.coverage_usage)):
                     if usage is not None:
-                        work.usage[name] = Counts(input=usage.input, output=usage.output)
+                        work.usage[name] = Counts(input=usage.input, output=usage.output, calls=usage.calls)
             else:
                 judgment = JudgmentBatch(coverage="uncertain", claims=[])
     except EXPECTED_FAILURES as exc:
@@ -164,7 +164,7 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     for item, mode in (("C", "annotate"), ("D", "gate")):
         with _timed(work.phases, "policy"):
             verdict = validate_answer(bound, reviewed, judgment.claims, mode, chat.version,
-                                      coverage=judgment.coverage)
+                                      coverage=judgment.coverage, issue=judgment.issue, review_error=judgment.review_error)
         yield work.record(item, question, verdict)
 
 

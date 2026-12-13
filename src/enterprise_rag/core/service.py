@@ -77,12 +77,14 @@ class RAGService:
             generated = self.chat.generate(question, candidates)
             result = answer_from_draft(generated.draft, candidates, scope.id, answer_id,
                                        keep_unbound=review_enabled)
-            if self.validation_mode != "off" and self.judge is not None and result.claims:
+            if self.validation_mode != "off" and self.judge is not None:
                 review_candidates = list(verified_candidates(retrieved.review_candidates, scope.id).values())
-                review = (self.judge.review(question, result, review_candidates) if result.citations
+                has_review_inputs = bool(review_candidates and (result.citations or not result.claims))
+                review = (self.judge.review(question, result, review_candidates) if has_review_inputs
                           else JudgmentBatch(coverage="uncertain", claims=[]))
                 result = validate_answer(result, review_candidates, review.claims, self.validation_mode,
-                                         self.judge.version, coverage=review.coverage)
+                                         self.judge.version, coverage=review.coverage, issue=review.issue,
+                                         review_error=review.review_error)
             logger.info("generated request_id=%s answer_id=%s status=%s input_tokens=%s output_tokens=%s",
                         request_id, answer_id, result.answer_status, generated.input_tokens, generated.output_tokens)
         result.retrieval = retrieved.trace

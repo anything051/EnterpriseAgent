@@ -115,6 +115,7 @@ class Passage(StrictModel):
 
 
 class Counts(StrictModel):
+    calls: int = Field(default=1, ge=1)
     input: int | None = Field(default=None, ge=0)
     output: int | None = Field(default=None, ge=0)
 

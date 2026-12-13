@@ -117,3 +117,37 @@ def test_offline_summarize_rebuilds_identical_files(tmp_path):
     first = [path.read_bytes() for path in files]
     summarize(tmp_path)
     assert [path.read_bytes() for path in files] == first
+
+
+def test_expanded_development_set_preserves_old_questions_and_adds_controls():
+    old = load_dataset("data/course_rag/evaluation/v0.3.0")
+    expanded = load_dataset("data/course_rag/evaluation/v0.4.0")
+    assert len(expanded.questions) == 30 and len(expanded.documents) == 10
+    assert expanded.questions[:10] == old.questions
+    assert {q.split for q in expanded.questions} == {"development"}
+    assert sum(q.expected_refusal == "expired" for q in expanded.questions) == 5
+    assert sum(q.expected_refusal == "conflict" for q in expanded.questions) == 3
+    assert len([q for q in expanded.questions if "historical-control" in q.tags and q.answerable]) == 2
+
+
+def test_refusal_reason_and_review_faults_are_scored_independently():
+    from enterprise_rag.core.citations import insufficient
+
+    q = Question(id="expired", question="现在规则？", gold_answer="", tags=["expired"], answerable=False,
+                 expected_refusal="expired")
+    r = Question(id="partial", question="期限和人数？", gold_answer="", tags=["partial"], answerable=False,
+                 expected_refusal="partial")
+    groups = aggregate([
+        record("D", q, "insufficient_evidence", answer=insufficient(uuid4(), "expired_evidence"),
+               usage={"semantic": {"calls": 2}}),
+        record("D", r, "insufficient_evidence", answer=insufficient(uuid4(), "review_unavailable")),
+        record("C", q, "insufficient_evidence", answer=insufficient(uuid4(), "no_draft")),
+    ])["groups"]
+    assert groups["D"]["correct_refusal"]["value"] == 0.5
+    assert groups["D"]["refusal_reason_accuracy"]["value"] == 0.5
+    assert groups["D"]["review_unavailable"] == 1
+    assert groups["D"]["usage"]["semantic"]["calls"] == 2
+    assert groups["D"]["usage"]["semantic"]["input"]["missing"] == 2
+    assert groups["C"]["correct_refusal"]["value"] == 1
+    assert groups["C"]["refusal_reason_accuracy"]["value"] == 0
+    assert groups["C"]["refusal_reason_breakdown"] == {"expired": {"no_answer": 1}}

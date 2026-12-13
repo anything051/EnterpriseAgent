@@ -85,12 +85,13 @@ curl -fsS http://127.0.0.1:8000/questions \
 答案的 `retrieval` 记录实际检索策略、候选 ID 和重排状态。开启证据审阅时，`verification` 记录每条陈述的判定、问题覆盖状态和可回读的冲突证据。答案的 `evidence[]` 包含 `source_id` 和 `locator`。用 `GET /documents/{source_id}/versions/{version_id}/units/{unit_id}` 加同一令牌读取原文。按 `[start, end)` 切片可复核引用。可在该路径后追加 `/highlight?start=…&end=…` 获取 PDF 字符框。优先使用引用的 `quote_span`，否则使用证据的 Chunk 范围。PDF 示例的 LRU 证据位于物理第 2 页。可用同一上传方式导入 `data/samples/enterprise_inventory.md`，用 `enterprise-demo` 集合与对应令牌询问盘点差异何时登记。两份材料均为本项目编写的公开演示样例，企业信息为合成数据。
 
 - 首次发布索引返回 201。相同文档、原始字节和索引配置重复提交时返回相同的版本和索引 ID，状态码 200。上传时可传已有 `document_id` 为该文档增加修订。旧版本的引用仍能按授权读回。
+- `gate` 区分同级冲突、仅剩过期资料、普通证据不足和审阅格式故障。冲突/过期资料可以回读。审阅 JSON 外层围栏可恢复，格式仍错时只重试一次；再失败不放行草稿。
 - 引用由服务端绑定到本次候选证据。`support_status` 表示单条引用的支持性，组合结论在 `verification.claims` 中。`gate` 模式对证据不足、冲突或回答不完整返回 `insufficient_evidence`，并提供 `refusal_reason`。依赖故障返回 HTTP 错误和请求 ID。
 - 默认每个文件最多 5 MiB，PDF 最多 100 页。保留 pypdf 的文本层，跳过空白或无文字页并报告页码。扫描件、加密 PDF 和不可信上传场景超出本地演示范围。页面旋转、几何异常或原文对齐不一致时返回 `page_only`，Markdown 返回 `text_only`。
 
-## V0.3 对照评测
+## CourseRAG A–D 对照评测
 
-开发集有 10 道自编题与 4 份课程材料。运行器为每轮创建独立数据库作用域，B/C/D 共享混合检索、排序和生成。C 加审阅，D 加拒答。使用已启动的 PostgreSQL、声明在 .env 的本地模型和已核验的 BGE 文件。
+默认 V0.4 开发集有 30 道自编题与 10 份课程材料，包含过期、冲突及应正常作答的历史/现行对照。既报拒答率，也单列拒答原因准确率；审阅格式故障不算正确拒答。可用 `--dataset data/course_rag/evaluation/v0.3.0` 复现旧版 10 题输入。运行器为每轮创建独立数据库作用域，B/C/D 共享混合检索、排序和生成。C 加审阅，D 加拒答。使用已启动的 PostgreSQL、声明在 .env 的本地模型和已核验的 BGE 文件。
 
 ~~~bash
 run_id="course-dev-$(date -u +%Y%m%dT%H%M%SZ)"

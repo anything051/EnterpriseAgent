@@ -26,7 +26,7 @@ from .runner import FINAL_K, RANK_K, run_cases
 from .schema import Record, load_dataset
 from .scoring import GROUPS, aggregate, score
 
-DEFAULT_DATASET = Path("data/course_rag/evaluation/v0.3.0")
+DEFAULT_DATASET = Path("data/course_rag/evaluation/v0.4.0")
 
 
 def _write_json(path: Path, content: dict) -> None:
@@ -107,19 +107,20 @@ def summarize(directory: Path) -> dict:
         "# CourseRAG A–D 开发集运行", "",
         f"运行 {config['run_id']}，数据集 {config['dataset']['version']}。",
         f"代码提交 {config['git_sha'] or 'unavailable'}。每组 {len(config['question_ids'])} 题。",
-        "", "| 组 | Recall@5 | Recall@10 | 正确率 | 正确拒答 | 误拒答 | 引用支持 | 错误 | P50 / P95 毫秒 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "", "| 组 | Recall@5 | Recall@10 | 正确率 | 正确拒答 | 拒答原因正确 | 误拒答 | 引用支持 | 错误 | P50 / P95 毫秒 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for name, value in report["groups"].items():
         ms = value["latency_ms"]["all"]
         timings = "NA" if ms["p50"] is None else f"{ms['p50']:.0f} / {ms['p95']:.0f}"
         cells = [name, _display(value["recall"]["5"]), _display(value["recall"]["10"]),
                  _display(value["answer_accuracy"]), _display(value["correct_refusal"]),
+                 _display(value["refusal_reason_accuracy"]),
                  _display(value["false_refusal"]), _display(value["citation_support"]),
                  str(value["errors"]), timings]
         header.append("| " + " | ".join(cells) + " |")
 
-    header.extend(["", "正确率分母为可回答题。拒答率分母按可回答性分开。引用支持率只纳入可由 gold 规则判定的陈述，"
+    header.extend(["", "正确率分母为可回答题。拒答率分母按可回答性分开；审阅故障不计为正确拒答。引用支持率只纳入可由 gold 规则判定的陈述，"
                    "未判定计数见 metrics.json。B、C、D 的延迟按实际测量阶段组合。这个小型开发集用于功能验收。"])
     (directory / "report.md").write_text("\n".join(header) + "\n", encoding="utf-8")
 
@@ -127,7 +128,7 @@ def summarize(directory: Path) -> dict:
                 "| --- | --- | --- | --- | --- |"]
     for row in sorted(rows, key=lambda item: (item.question.id, item.group)):
         metrics = score(row)
-        if metrics["answer_correct"] is False or metrics["correct_refusal"] is False or row.error_code:
+        if metrics["answer_correct"] is False or metrics["refusal_reason_correct"] is False or row.error_code:
             reason = row.error_code or (row.answer.refusal_reason if row.answer else None)
             reason = reason or f"未通过事实规则或预期拒答，未匹配陈述 {metrics['unmatched_claims']}"
             failures.append(f"| {row.question.id} | {row.group} | {row.question.expected_refusal or 'answer'} "
