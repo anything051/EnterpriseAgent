@@ -1,0 +1,5 @@
+# Holdout Specification Audit
+
+`holdout_specs.json` contains 30 independently authored rows: 16 answerable, 5 no-basis, 4 expired, 3 conflict, and 2 cross-document. Answerable rows emphasize graphics and sampling concepts, formula application, parallel dependencies, statistics, and symbolic branch behavior. Unanswerable rows cite missing non-sensitive inputs; expired and conflict rows cite their explicit status or both incompatible rules. The two synthesis rows require combining evidence from distinct synthetic documents.
+
+The rows avoid the development set's direct parameter lookups, personal/private-field requests, numeric current-policy lookups, numeric policy conflicts, and artifact/time/report joins. Each source excerpt is embedded with a synthetic `syn_holdout_*` document ID and role; `facts[].source_indices` points into that row's `sources` list. This file is a review specification, not a replacement for the runner's JSONL holdout. The synthetic source labels and excerpts are declared here; they are not added to the manifest corpus by this specification.
