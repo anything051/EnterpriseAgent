@@ -151,3 +151,56 @@ def test_refusal_reason_and_review_faults_are_scored_independently():
     assert groups["C"]["correct_refusal"]["value"] == 1
     assert groups["C"]["refusal_reason_accuracy"]["value"] == 0
     assert groups["C"]["refusal_reason_breakdown"] == {"expired": {"no_answer": 1}}
+
+
+def test_hybrid_review_checks_question_issue_for_unbound_claims():
+    from enterprise_rag.core.citations import Candidate, DocumentLocator
+    from enterprise_rag.core.documents import Scope
+    from enterprise_rag.core.generation import Draft, DraftClaim, GeneratedDraft
+    from enterprise_rag.core.ranking import RetrievalTrace
+    from enterprise_rag.core.retrieval import SearchResult
+    from enterprise_rag.core.validation import IssueEvidence, JudgmentBatch, QuestionIssue
+    from enterprise_rag.evaluation.runner import Source, _evaluate
+
+    scope = Scope("fixture", "course")
+    text = "本规则已于 2025 年末废止。"
+    document_id, version_id, unit_id = uuid4(), uuid4(), uuid4()
+    item = Candidate(evidence_id="E1", scope_id=scope.id, source_id=document_id,
+                     source_text=text, content=text,
+                     locator=DocumentLocator(version_id=version_id, unit_id=unit_id, chunk_id=uuid4(),
+                                             parser_profile_id="fixture", paragraph_id="p1", start=0,
+                                             end=len(text)))
+    trace = RetrievalTrace(mode="hybrid", strategy="hybrid_reranked")
+
+    class RetrieverFixture:
+        def retrieve(self, _scope, _question, _k, *, review_k):
+            assert review_k > 0
+            return SearchResult([item], [item], trace)
+
+    class ChatFixture:
+        version = "fixture:v1"
+
+        def __init__(self):
+            self.review_calls = 0
+
+        def generate(self, _question, _candidates):
+            return GeneratedDraft(Draft(claims=[DraftClaim(text="无法确定现行规则。", evidence_ids=[])]), 0, 0)
+
+        def review(self, _question, answer, candidates):
+            self.review_calls += 1
+            assert answer.claims and not answer.citations
+            assert candidates == [item]
+            return JudgmentBatch(claims=[], coverage="incomplete",
+                                 issue=QuestionIssue(kind="expired", evidence=[
+                                     IssueEvidence(evidence_id="E1", quote="废止")]))
+
+    question = Question(id="expired", question="现行规则是什么？", gold_answer="", tags=["fixture"],
+                        answerable=False, expected_refusal="expired")
+    chat = ChatFixture()
+    records = {row.group: row for row in _evaluate(
+        question, scope, RetrieverFixture(), chat,
+        {unit_id: Source("policy.md", document_id, version_id, "p1", text)}, hybrid=True,
+    )}
+    assert chat.review_calls == 1
+    assert records["C"].answer.verification.expired_evidence[0].content == text
+    assert records["D"].answer.refusal_reason == "expired_evidence"

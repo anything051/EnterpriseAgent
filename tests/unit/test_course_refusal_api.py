@@ -85,6 +85,52 @@ def test_empty_draft_still_reviews_expiry_and_exposes_source(monkeypatch):
     assert len(calls) == 2  # no coverage call for an empty draft
 
 
+@pytest.mark.parametrize("evidence_ids", [[], ["invented"]], ids=["no-refs", "unknown-refs"])
+@pytest.mark.parametrize("kind,anchors,texts,reason", [
+    ("expired", [("E1", OLD)], [OLD], "expired_evidence"),
+    ("conflict", [("E1", FIRST), ("E2", SECOND)], [FIRST, SECOND], "contradictory_evidence"),
+])
+def test_unbound_draft_still_reviews_question_issue(monkeypatch, evidence_ids, kind, anchors, texts, reason):
+    unbound = {"claims": [{"text": "尚无法确定适用数值。", "evidence_ids": evidence_ids}]}
+    response, calls = ask(monkeypatch, [unbound, reviewed(None, kind, anchors), COVERAGE], texts)
+    result = response.json()
+    assert response.status_code == 200
+    assert result["refusal_reason"] == reason
+    assert result["claims"] == result["citations"] == []
+    assert result["verification"]["claims"][0]["reason"] == "missing_citation"
+    field = "expired_evidence" if kind == "expired" else "conflict_evidence"
+    assert [item["content"] for item in result["verification"][field]] == texts
+    assert len(calls) == 3
+    payload = json.loads(calls[1]["messages"][1]["content"])
+    assert payload["claims"] == [{"number": 1, "text": "尚无法确定适用数值。", "cited_ids": []}]
+
+
+@pytest.mark.parametrize("mode", ["annotate", "gate"])
+def test_review_cannot_supply_missing_citations_for_unbound_draft(monkeypatch, mode):
+    response, calls = ask(monkeypatch, [{"claims": [{"text": CURRENT, "evidence_ids": []}]},
+                                        reviewed(CURRENT), COVERAGE], [CURRENT], mode=mode)
+    result = response.json()
+    assert response.status_code == 200
+    assert result["refusal_reason"] == "missing_citations"
+    assert result["claims"] == result["citations"] == []
+    assert result["verification"]["claims"][0]["reason"] == "missing_citation"
+    assert len(calls) == 3
+
+
+def test_conflicting_sources_can_have_identical_short_quotes(monkeypatch):
+    opposing = "本期迟交扣分不是 10 分，而是 20 分。"
+    anchors = [("E1", "10 分"), ("E2", "10 分")]
+    response, calls = ask(monkeypatch, [{"claims": []}, reviewed(None, "conflict", anchors)],
+                          [FIRST, opposing], "本期迟交扣几分？")
+    result = response.json()
+    assert response.status_code == 200
+    assert result["refusal_reason"] == "contradictory_evidence"
+    sources = result["verification"]["conflict_evidence"]
+    assert [item["content"] for item in sources] == [FIRST, opposing]
+    assert len({item["locator"]["unit_id"] for item in sources}) == 2
+    assert len(calls) == 2
+
+
 def test_conflict_requires_two_distinct_anchored_sources_when_draft_is_empty(monkeypatch):
     for anchors, reason in [([("E1", FIRST), ("E2", SECOND)], "contradictory_evidence"),
                             ([("E1", FIRST), ("E2", "模型编造的短引文")], "no_draft"),

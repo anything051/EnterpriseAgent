@@ -165,8 +165,7 @@ def validate_answer(answer: Answer, candidates: list[Candidate], judgments: list
                    for item in issue.evidence
                    if item.evidence_id in allowed
                    and (quote := _exact_quote(allowed[item.evidence_id], item.quote)) is not None}
-        if (len(keys) == len(issue.evidence) == len(anchors) >= min_size
-                and len({anchor[3] for anchor in anchors}) >= min_size):
+        if len(keys) == len(issue.evidence) == len(anchors) >= min_size:
             items = {key: evidence_from_candidate(allowed[key]) for key in dict.fromkeys(
                 item.evidence_id for item in issue.evidence)}
             if issue.kind == "conflict":
