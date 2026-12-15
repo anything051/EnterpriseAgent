@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "errors": [],
+  "version": "course-rag-v0.4.1",
+  "fingerprint": "a72ef9ea9c60a665293f18a0510241a461b6c41772cafd40b647f73e6e2ef645",
+  "question_count": 150,
+  "answerable_schema_count": 90,
+  "document_count": 36,
+  "source_hash_checks": 36,
+  "fact_coordinate_checks": 102,
+  "annotation_coordinate_checks": 177,
+  "manifest_parser_profile": "pdf-pypdf-7.1.1__markdown-blocks-v1",
+  "verification_parser_profile": "pdf-pypdf-6.11.0__markdown-blocks-v1",
+  "strict_load_dataset": "not verified: import failed because local environment lacks bm25s; manifest pins pypdf 7.1.1 while installed runtime is pypdf 6.11.0",
+  "class_counts": {
+    "answerable": 80,
+    "no_basis": 25,
+    "conflict": 15,
+    "expired": 20,
+    "cross_document": 10
+  },
+  "split_class_counts": {
+    "development": {
+      "answerable": 64,
+      "no_basis": 20,
+      "conflict": 12,
+      "expired": 16,
+      "cross_document": 8
+    },
+    "holdout": {
+      "answerable": 16,
+      "no_basis": 5,
+      "expired": 4,
+      "conflict": 3,
+      "cross_document": 2
+    }
+  },
+  "split_counts": {
+    "development": 120,
+    "holdout": 30
+  },
+  "holdout_source_docs": 21,
+  "development_source_docs": 15
+}

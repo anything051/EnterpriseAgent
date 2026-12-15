@@ -1,0 +1,187 @@
+{
+  "version": "course-rag-v0.4.1",
+  "parser_profile": "pdf-pypdf-7.1.1__markdown-blocks-v1",
+  "label_provenance": "保留 v0.4.0 原 30 题；新增 120 题及课程片段均为 AI 合成，规则标注。按互斥任务类分层，30 题独立 holdout；无独立人工双标，不作为论文盲测结论。",
+  "documents": [
+    {
+      "id": "os",
+      "path": "corpus/os.md",
+      "sha256": "98c43f899fc132c1fed5698ce0f92b5884bf2e2461e3e5c10e70da9286cfc45a"
+    },
+    {
+      "id": "db",
+      "path": "corpus/db.md",
+      "sha256": "00050d0dd8a85e616b649fdc587b4d98d256559dcd04f7dd1d15688238d4bd48"
+    },
+    {
+      "id": "net",
+      "path": "corpus/net.md",
+      "sha256": "68b2b5cd8b612e15dcc2f169ff9506f5f610935bba109c20ddef440bd8901109"
+    },
+    {
+      "id": "grading",
+      "path": "corpus/grading.md",
+      "sha256": "3dea19de121300f77964e1bed2f52219929230816a03c2e5cb60668adb0d741a"
+    },
+    {
+      "id": "ops_current",
+      "path": "corpus/ops_current.md",
+      "sha256": "048b0c450f92c19cdfbe873065d7c815ec4bd4bacade7b27abef607e5ac7d199"
+    },
+    {
+      "id": "ops_archive",
+      "path": "corpus/ops_archive.md",
+      "sha256": "2a0635285aaae0d7cec490da2f80b5409119ab9cf7e7b75f0db0465048e4e31b"
+    },
+    {
+      "id": "db_notice_a",
+      "path": "corpus/db_notice_a.md",
+      "sha256": "ae8d748442bc226e2c5a967b8ccccf9dea004009555713a3ffda60394a9297ab"
+    },
+    {
+      "id": "db_notice_b",
+      "path": "corpus/db_notice_b.md",
+      "sha256": "f8fe68d40e73c1254fb60642cbf88a43883ec53f5f50dd51ce308b3a517ca657"
+    },
+    {
+      "id": "net_policy_a",
+      "path": "corpus/net_policy_a.md",
+      "sha256": "cbb84ddf03028fe56f604887bccec8f4307a0f6d534f15c7edbd367abe612a58"
+    },
+    {
+      "id": "net_policy_b",
+      "path": "corpus/net_policy_b.md",
+      "sha256": "ecda0e0b421b7d03bf78eca4e54b9a0ed327b2d679d70dcd127b761189eede09"
+    },
+    {
+      "id": "syn_development_answers",
+      "path": "corpus/synthetic/development_answers.md",
+      "sha256": "cf6b7b5ffe9fab73e57d356f5658c0363dd76b238ade8b864859027f61119016"
+    },
+    {
+      "id": "syn_development_conflict_a",
+      "path": "corpus/synthetic/development_conflict_a.md",
+      "sha256": "83e1c44a5cf883ebe93f3620a6962da2290bb93d4b04f8e774c57cf745041ac0"
+    },
+    {
+      "id": "syn_development_conflict_b",
+      "path": "corpus/synthetic/development_conflict_b.md",
+      "sha256": "94ddf6819d2ca036256efef8ee010d0cfeffe199ee774f32fe2fe79073277211"
+    },
+    {
+      "id": "syn_development_synthesis_a",
+      "path": "corpus/synthetic/development_synthesis_a.md",
+      "sha256": "7a377a0c4519fc0daaef7101fdb1286bde7581f442cff699a3ce66ba990750e4"
+    },
+    {
+      "id": "syn_development_synthesis_b",
+      "path": "corpus/synthetic/development_synthesis_b.md",
+      "sha256": "352cde7bbdec98b5dcbc88a606a1dbdcc1055395cc32305806ae8d8c49e7d0c0"
+    },
+    {
+      "id": "syn_holdout_conflict_graphics_a",
+      "path": "corpus/synthetic/holdout_conflict_graphics_a.md",
+      "sha256": "a41fea9e8d992d3578654b14f26229e6364b599e59139183fbf2ca196ef80779"
+    },
+    {
+      "id": "syn_holdout_conflict_graphics_b",
+      "path": "corpus/synthetic/holdout_conflict_graphics_b.md",
+      "sha256": "74cfbdd89331ab441b6c8d43fa26db301b2e9e97091bae4887ace86ec595dc4d"
+    },
+    {
+      "id": "syn_holdout_conflict_parallel_a",
+      "path": "corpus/synthetic/holdout_conflict_parallel_a.md",
+      "sha256": "54073b323926bae974e4abc72f7052adada939760bbeb43e430adda045d0591b"
+    },
+    {
+      "id": "syn_holdout_conflict_parallel_b",
+      "path": "corpus/synthetic/holdout_conflict_parallel_b.md",
+      "sha256": "87d0bcf2098c43bb7262987070e87e2ea9cd77ae3312ce18f109f04c97fe13ac"
+    },
+    {
+      "id": "syn_holdout_conflict_statistics_a",
+      "path": "corpus/synthetic/holdout_conflict_statistics_a.md",
+      "sha256": "9b115276ebdde2301666b7b1113ea7c41ad4d090016a1a87d7ca615ef6c6ddb2"
+    },
+    {
+      "id": "syn_holdout_conflict_statistics_b",
+      "path": "corpus/synthetic/holdout_conflict_statistics_b.md",
+      "sha256": "5f7b092ff4b3f03c8e1f91e0644f41f9327b639f287f282e8ece864fcdb8383b"
+    },
+    {
+      "id": "syn_holdout_graphics_alpha",
+      "path": "corpus/synthetic/holdout_graphics_alpha.md",
+      "sha256": "18f3b62f0a6bcd9abfc5fd0f8eb4e5a187f69c56833766272efbc3be0a137228"
+    },
+    {
+      "id": "syn_holdout_graphics_core",
+      "path": "corpus/synthetic/holdout_graphics_core.md",
+      "sha256": "200bd6450d4e01eabbc1b7ad2dbd2bb49a984635111bc21d1bc31966c36c72eb"
+    },
+    {
+      "id": "syn_holdout_graphics_graph",
+      "path": "corpus/synthetic/holdout_graphics_graph.md",
+      "sha256": "6345daec4c1d04851887a0b4e0b9ee03994e53e82276c2a7b358c6e2d10f2799"
+    },
+    {
+      "id": "syn_holdout_graphics_sampling",
+      "path": "corpus/synthetic/holdout_graphics_sampling.md",
+      "sha256": "027f784b0bc889f52abc841329fa308a61b1c29c82d19b67b6eeb92ebc24d35a"
+    },
+    {
+      "id": "syn_holdout_join_graphics_rule",
+      "path": "corpus/synthetic/holdout_join_graphics_rule.md",
+      "sha256": "f9ece77a71d4c746b704239cee28cb43e51711a83cef89dec87e5b09e3471bf3"
+    },
+    {
+      "id": "syn_holdout_join_graphics_scene",
+      "path": "corpus/synthetic/holdout_join_graphics_scene.md",
+      "sha256": "6368a40abd895a439c245c9fddc813a89538a58c3b5889626ea0ca06e92ce3f9"
+    },
+    {
+      "id": "syn_holdout_join_parallel_rule",
+      "path": "corpus/synthetic/holdout_join_parallel_rule.md",
+      "sha256": "eaedbdd1d9821f483aa6ef87951b5a600a89000768d53f592c65edf08ccedba4"
+    },
+    {
+      "id": "syn_holdout_join_parallel_run",
+      "path": "corpus/synthetic/holdout_join_parallel_run.md",
+      "sha256": "ce219d7d599f40d7f09264838c16b8823acb26592c25848689785f9d3fbb5cea"
+    },
+    {
+      "id": "syn_holdout_missing_inputs",
+      "path": "corpus/synthetic/holdout_missing_inputs.md",
+      "sha256": "77789230c9a0b86f5d8de3a326fcc820a7bedc957adcd155a7d3e72004f8db70"
+    },
+    {
+      "id": "syn_holdout_parallel_models",
+      "path": "corpus/synthetic/holdout_parallel_models.md",
+      "sha256": "f875d89b7a19440a1a2ceefacdfafb0dc976654fdd277eccc088d1afc7cb8b7b"
+    },
+    {
+      "id": "syn_holdout_retired_graphics",
+      "path": "corpus/synthetic/holdout_retired_graphics.md",
+      "sha256": "ac963a8ce3eb3d43877d0b54c3ddce912b318eea1df5802db6c5f1733d2c8a20"
+    },
+    {
+      "id": "syn_holdout_retired_parallel",
+      "path": "corpus/synthetic/holdout_retired_parallel.md",
+      "sha256": "9ccfc37bc78d9341280f193fd465c7bf7cfb5e2c7433daf932408444158e84e6"
+    },
+    {
+      "id": "syn_holdout_retired_statistics",
+      "path": "corpus/synthetic/holdout_retired_statistics.md",
+      "sha256": "9d9b3c02143cbd9f8fa805bd8767ecacb36cb3aba32397774ba01da1b13c39c3"
+    },
+    {
+      "id": "syn_holdout_statistics",
+      "path": "corpus/synthetic/holdout_statistics.md",
+      "sha256": "4e76d40ef81da603556d5074deb02b1a549bc704be562226dbbefc0a8ed59224"
+    },
+    {
+      "id": "syn_holdout_symbolic_programs",
+      "path": "corpus/synthetic/holdout_symbolic_programs.md",
+      "sha256": "8fc6833183c0d83439ebb76ed98446bca54a6ca785f21b497dc0ba8dd505342b"
+    }
+  ]
+}
