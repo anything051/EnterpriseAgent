@@ -33,6 +33,14 @@ class SearchResult:
     trace: RetrievalTrace
 
 
+class RetrievalError(Exception):
+    """A retrieval branch could not run without changing the requested strategy."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
 class Retriever:
     def __init__(self, store: SearchStore, embedding: Embedding, profile: IndexProfile, *,
                  mode: RetrievalMode = "vector", reranker: Reranker | None = None):
@@ -49,20 +57,35 @@ class Retriever:
         trace = RetrievalTrace(mode=self.mode)
         if not self.store.has_ready_documents(scope, self.profile.id):
             return SearchResult([], [], trace)
-        vector, = validate_vectors([self.embedding.embed_query(question)], count=1,
-                                   dimension=self.profile.dimension)
-        if self.mode == "vector":
-            trace.strategy = "vector"
-            ranked = self.store.top_chunks(scope, self.profile.id, vector, max(k, review_k))
-            trace.vector_ids = [item.locator.chunk_id for item in ranked]
+        if self.mode == "bm25":
+            ranked = self._bm25(scope, question, trace)
         else:
-            ranked = self._hybrid(scope, question, vector, trace)
+            vector, = validate_vectors([self.embedding.embed_query(question)], count=1,
+                                       dimension=self.profile.dimension)
+            if self.mode == "vector":
+                trace.strategy = "vector"
+                ranked = self.store.top_chunks(scope, self.profile.id, vector, max(k, review_k))
+                trace.vector_ids = [item.locator.chunk_id for item in ranked]
+            else:
+                ranked = self._hybrid(scope, question, vector, trace)
 
         final = ranked[:k]
         reviewed = ranked[:review_k]
         trace.final_ids = [item.locator.chunk_id for item in final]
         trace.review_ids = [item.locator.chunk_id for item in reviewed]
         return SearchResult(final, reviewed, trace)
+
+    def _bm25(self, scope: Scope, question: str, trace: RetrievalTrace) -> list[Candidate]:
+        with self.store.search_snapshot(scope, self.profile.id) as snapshot:
+            corpus = snapshot.lexical_corpus(LEXICAL_CHUNK_LIMIT + 1)
+            if len(corpus) > LEXICAL_CHUNK_LIMIT:
+                raise RetrievalError("lexical_corpus_limit")
+            trace.lexical_status = "applied"
+            trace.lexical_ids = bm25_rank(question, corpus, BRANCH_LIMIT)
+            ranked = snapshot.candidates(trace.lexical_ids)
+        trace.strategy = "bm25"
+        trace.rerank_status = "disabled"
+        return ranked
 
     def _hybrid(self, scope: Scope, question: str, vector: list[float], trace: RetrievalTrace) -> list[Candidate]:
         with self.store.search_snapshot(scope, self.profile.id) as snapshot:

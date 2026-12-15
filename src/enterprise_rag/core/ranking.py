@@ -10,7 +10,7 @@ import bm25s
 import jieba
 from pydantic import BaseModel, Field
 
-RetrievalMode = Literal["vector", "hybrid"]
+RetrievalMode = Literal["vector", "bm25", "hybrid"]
 RerankStatus = Literal["disabled", "not_run", "applied", "timeout", "unavailable", "invalid_scores"]
 TOKEN = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]+(?:[._:/-][a-z0-9]+)*")
 SEGMENTER = jieba.Tokenizer()
@@ -18,7 +18,7 @@ SEGMENTER = jieba.Tokenizer()
 
 class RetrievalTrace(BaseModel):
     mode: RetrievalMode
-    strategy: Literal["none", "vector", "hybrid_rrf", "hybrid_reranked"] = "none"
+    strategy: Literal["none", "vector", "bm25", "hybrid_rrf", "hybrid_reranked"] = "none"
     lexical_status: Literal["not_run", "applied", "corpus_limit"] = "not_run"
     rerank_status: RerankStatus = "not_run"
     reranker: str | None = None
