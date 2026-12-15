@@ -3,11 +3,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from enterprise_rag.core.citations import Candidate, DocumentLocator, answer_from_draft
+from enterprise_rag.core.citations import Candidate, DocumentLocator, answer_from_draft, insufficient
 from enterprise_rag.core.documents import parse_document
 from enterprise_rag.core.generation import Draft, DraftClaim
 from enterprise_rag.core.ranking import bm25_rank, reciprocal_rank_fusion, tokenize
-from enterprise_rag.core.validation import ClaimJudgment, EvidenceJudgment, validate_answer
+from enterprise_rag.core.validation import (
+    ClaimJudgment, EvidenceJudgment, IssueEvidence, QuestionIssue, validate_answer,
+)
 from enterprise_rag.adapters.pdf_highlight import locate_span
 
 SAMPLES = Path(__file__).resolve().parents[2] / "data" / "samples"
@@ -188,3 +190,21 @@ def test_known_supplemental_conflict_does_not_create_an_extra_citation():
     assert checked.verification.claims[0].status == "contradicted"
     assert [citation.evidence_id for citation in checked.citations] == ["A"]
     assert [item.evidence_id for item in checked.verification.conflict_evidence] == ["B"]
+
+
+@pytest.mark.parametrize("invalid", ["same-anchor", "repeated-quote", "unknown-id"])
+def test_question_conflict_rejects_invalid_or_duplicate_anchors(invalid):
+    a = candidate("A", "本期迟交扣分为 10 分。")
+    b = candidate("B", "本期迟交扣分不是 10 分，而是 20 分。")
+    if invalid == "same-anchor":
+        b = a.model_copy(update={"evidence_id": "B"})
+    elif invalid == "repeated-quote":
+        b = candidate("B", "往期为 10 分；本期不是 10 分，而是 20 分。")
+    issue = QuestionIssue(kind="conflict", evidence=[
+        IssueEvidence(evidence_id="A", quote="10 分"),
+        IssueEvidence(evidence_id="unknown" if invalid == "unknown-id" else "B", quote="10 分"),
+    ])
+    checked = validate_answer(insufficient(uuid4(), "no_draft"), [a, b], [], "gate", "fixture:v1",
+                              coverage="uncertain", issue=issue)
+    assert checked.refusal_reason == "no_draft"
+    assert checked.verification.conflict_evidence == []

@@ -79,7 +79,7 @@ class RAGService:
                                        keep_unbound=review_enabled)
             if self.validation_mode != "off" and self.judge is not None:
                 review_candidates = list(verified_candidates(retrieved.review_candidates, scope.id).values())
-                has_review_inputs = bool(review_candidates and (result.citations or not result.claims))
+                has_review_inputs = bool(review_candidates)
                 review = (self.judge.review(question, result, review_candidates) if has_review_inputs
                           else JudgmentBatch(coverage="uncertain", claims=[]))
                 result = validate_answer(result, review_candidates, review.claims, self.validation_mode,

@@ -148,7 +148,7 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     try:
         with _timed(work.phases, "review"):
             bound = answer_from_draft(draft, candidates, scope.id, answer_id, keep_unbound=True)
-            if reviewed and (bound.citations or not bound.claims):
+            if reviewed:
                 work.usage["semantic"] = Counts()
                 judgment = chat.review(question.question, bound, reviewed)
                 for name, usage in (("semantic", judgment.semantic_usage), ("coverage", judgment.coverage_usage)):
