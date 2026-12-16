@@ -1,0 +1,32 @@
+% 简历可粘贴片段；本文件不含 documentclass、导言区或模板专用宏。
+% CourseRAG 三个版本互斥，按块复制其中一档；EnterpriseAgent 与技能段可单独取用。
+% 1 行版为一句，3 行版为三条，半页版为展开档；实际换行和占高取决于用户模板。
+% 项目核心设计、代码与实验由 AI 完成；不得删去可见的协作与个人贡献说明。
+% TODO: 在独立评测数据库上仅用开发 split 重跑真实模型 A--D，核实回答效果、拒答准确率与拒答原因准确率。
+% TODO: 未取得新模型实测结果前，不补写 A--D 指标或“拒答准确率提升”等结论。
+
+% ===== CourseRAG 本科毕设：1 行版 =====
+\textbf{CourseRAG（本科毕设，AI 协作）}：课程资料混合检索与证据问答；本人提出需求范围，核心设计与实现由 AI 完成。
+
+% ===== CourseRAG 本科毕设：3 行版 =====
+\begin{itemize}
+  \item \textbf{CourseRAG（本科毕设，AI 协作）}：文本 PDF/Markdown 解析与版本化定位；pgvector、BM25S、RRF 混合检索，可选 CrossEncoder 重排。
+  \item 后端绑定引用并校验原文，支持性、冲突和完整性审阅后按证据策略作答或拒答；提供逐例评测与离线汇总。
+  \item 本人提供需求方向与范围，核心设计、代码和实验由 AI 完成。
+\end{itemize}
+
+% ===== CourseRAG 本科毕设：半页版 =====
+\textbf{CourseRAG 课程证据问答（本科毕设，AI 协作开发）}
+\begin{itemize}
+  \item \textbf{资料管理：}基于 Python/FastAPI 提供课程问答服务，支持文本 PDF/Markdown 解析、材料版本管理、原文页码/段落及字符跨度定位。
+  \item \textbf{混合检索：}使用 pgvector 向量检索与中文 BM25S，经 RRF 融合后可选 BGE CrossEncoder 重排；重排失败时返回降级状态并回退至融合排序。
+  \item \textbf{证据链：}答案引用由后端绑定到本次检索候选，并可回查版本化原文及跨度；证据审阅检查陈述支持性、冲突与覆盖完整性，证据不足时按 gate 策略拒答。
+  \item \textbf{评测：}项目配套 150 题评测集（120 题开发、30 题锁定测试），由 AI 合成与规则标注，支持逐例复算和离线消融框架验证。
+  \item \textbf{分工：}本人提供需求方向与范围，核心方案、实现和实验由 AI 完成；本人独立复现与代码改造尚待实际完成。
+\end{itemize}
+
+% ===== EnterpriseAgent 项目段 =====
+\textbf{EnterpriseAgent 合成业务分析（AI 协作开发）}：基于 LangGraph 编排 Supervisor、Data、Knowledge、Report 四角色受控流程，以只读 SQL、白名单库存 API 和授权制度检索生成可回查的三源报告；使用 PostgreSQL 检查点与执行记录支持会话中断恢复。仓库 V1.0 双应用历史验收记录为 90 项常规测试通过、11/11 端到端用例通过、6/6 双库恢复检查通过。业务数据采用合成样例；本人提供需求方向与范围，核心设计、实现和实验由 AI 完成。
+
+% ===== 技能段 =====
+\textbf{项目涉及技术（AI 协作，独立实操待验证）}：Python、FastAPI、PostgreSQL/pgvector；BM25S、RRF、CrossEncoder 与引用/证据校验；LangGraph 受控编排、Function Calling、只读 SQL 与白名单 API；pytest 评测、Docker Compose。
