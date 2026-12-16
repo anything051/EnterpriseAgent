@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from enterprise_rag.evaluation.schema import Question, Record, Span, load_dataset
+from enterprise_rag.evaluation.schema import Question, Record, Span, load_dataset, load_development_export
 from enterprise_rag.evaluation.scoring import aggregate, covers, score
 
 
@@ -128,6 +128,32 @@ def test_expanded_development_set_preserves_old_questions_and_adds_controls():
     assert sum(q.expected_refusal == "expired" for q in expanded.questions) == 5
     assert sum(q.expected_refusal == "conflict" for q in expanded.questions) == 3
     assert len([q for q in expanded.questions if "historical-control" in q.tags and q.answerable]) == 2
+
+
+def test_v041_development_loader_never_opens_holdout_or_combined_export(monkeypatch):
+    from pathlib import Path
+
+    root = Path("data/course_rag/evaluation/v0.4.1").resolve()
+    original = Path.read_bytes
+    opened = []
+
+    def guarded_read(path):
+        resolved = path.resolve()
+        if resolved.is_relative_to(root):
+            relative = resolved.relative_to(root).as_posix()
+            opened.append(relative)
+            if relative in {"holdout.jsonl", "questions.jsonl", "manifest.json", "split_lock.json"}:
+                raise AssertionError(f"development loader touched locked or combined input: {relative}")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read)
+    dataset = load_development_export(root)
+    assert len(dataset.questions) == 120
+    assert all(question.split == "development" for question in dataset.questions)
+    assert "development.jsonl" in opened
+    assert all(not entry.id.startswith("syn_holdout_") for entry in dataset.manifest.documents)
+    assert all(path.startswith("corpus/synthetic/development_") for path in opened
+               if path.startswith("corpus/synthetic/"))
 
 
 def test_refusal_reason_and_review_faults_are_scored_independently():
