@@ -1,0 +1,383 @@
+{
+  "artifact_policy": "Raw samples remain in ignored runs/; only this compact summary is committed. Re-run the documented command to regenerate samples; timing can differ.",
+  "backend_details": {
+    "bm25": {
+      "b": 0.75,
+      "k1": 1.5
+    },
+    "branch_k": 20,
+    "chunk_chars": 450,
+    "chunks": 50,
+    "generation": "tests/conftest.py::GroundedChat (first candidate; 火星 => empty)",
+    "generation_k": 5,
+    "kind": "contract_fixture",
+    "lexical": "reference BM25, single Han character/ASCII tokens; NOT BM25S or jieba",
+    "parser_manifest": "pdf-pypdf-7.1.1__markdown-blocks-v1",
+    "parser_note": "Markdown-only; parser profile may differ due to installed pypdf version; no PDF evaluated",
+    "parser_runtime": "pdf-pypdf-6.11.0__markdown-blocks-v1",
+    "rerank": "mock token-set intersection, NOT BGE",
+    "review": "tests/integration/test_evaluation_runner.py::CountingChat (always unsupported; complete)",
+    "review_k": 10,
+    "rrf_constant": 60,
+    "vector": "tests/conftest.py::TestEmbedding, 3D fixed word rules; in-memory dot product"
+  },
+  "base_git_sha": "84beacd03804794e99be1643c2cee309666e9fd0",
+  "created_at": "2026-12-15T19:48:16.400671+00:00",
+  "dataset_sha256": "0a9997909b69bdbf797f01f9093d516f6b3c838c740cd294b9566d236bcc985f",
+  "dataset_version": "course-rag-v0.4.0",
+  "dirty_tracked_at_run": true,
+  "local_artifacts": {
+    "config.json": {
+      "bytes": 12362,
+      "sha256": "c04d4cddf07997c7da77a69fdd1611fec7f00b7dc45bf31eaedfdbb59d873f60"
+    },
+    "metrics.json": {
+      "bytes": 5280,
+      "sha256": "4c521362e2d1c23108c89f0a380f487f61ee73cd62edd98d1e177e32c5dc8fa1"
+    },
+    "report.md": {
+      "bytes": 1426,
+      "sha256": "f1da20be227f19d65bbdc998045b3ee21f4f57760ca52b0508b06fb9e18f7383"
+    },
+    "samples.jsonl": {
+      "bytes": 1646020,
+      "sha256": "9ba34b545bc3f414589dacadbd4f61afdc212c894cb643ed2a80f52f777da8d7"
+    },
+    "summary.csv": {
+      "bytes": 671,
+      "sha256": "fb379a20760482a73a98d9eb02c340729ba52ef03bf47000384296aa896a2f93"
+    }
+  },
+  "metrics": {
+    "groups": {
+      "bm25/gate": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 13,
+          "value": 1.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.15666650142520666,
+          "p95": 0.2175524306949228
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 3,
+          "value": 0.23076923076923078
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_bm25": 30
+        }
+      },
+      "bm25/off": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 14,
+          "value": 0.8235294117647058
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.15347899170592427,
+          "p95": 0.2149730920791626
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_bm25": 30
+        }
+      },
+      "hybrid/gate": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 13,
+          "value": 1.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.18095900304615498,
+          "p95": 0.25203090626746416
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 3,
+          "value": 0.23076923076923078
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_hybrid": 30
+        }
+      },
+      "hybrid/off": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 5,
+          "value": 0.29411764705882354
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.17820848734118044,
+          "p95": 0.24947003403212875
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_hybrid": 30
+        }
+      },
+      "hybrid_rerank/gate": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 13,
+          "value": 1.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.1981049426831305,
+          "p95": 0.26746995572466403
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 3,
+          "value": 0.23076923076923078
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_hybrid_rerank": 30
+        }
+      },
+      "hybrid_rerank/off": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 12,
+          "value": 0.7058823529411765
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.1953339669853449,
+          "p95": 0.2647223969688639
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_hybrid_rerank": 30
+        }
+      },
+      "vector/gate": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 13,
+          "value": 1.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.020333565771579742,
+          "p95": 0.02715464506763965
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 3,
+          "value": 0.23076923076923078
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_vector": 30
+        }
+      },
+      "vector/off": {
+        "answer_accuracy": {
+          "denominator": 17,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "correct_refusal": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "error_codes": {},
+        "errors": 0,
+        "latency_ms": {
+          "n": 30,
+          "p50": 0.01779201556928456,
+          "p95": 0.022616991191171106
+        },
+        "refusal_reason_accuracy": {
+          "denominator": 13,
+          "numerator": 0,
+          "value": 0.0
+        },
+        "review_faults": 0,
+        "samples": 30,
+        "strategies": {
+          "mock_vector": 30
+        }
+      }
+    },
+    "notice": "框架验证，非真实效果",
+    "schema_version": 1,
+    "scoring_version": "course-v0.4.0-answer-refusal"
+  },
+  "notice": "框架验证，非真实效果",
+  "question_count": 30,
+  "question_ids": [
+    "os-lru",
+    "os-map",
+    "db-atomic",
+    "db-joint",
+    "net-code",
+    "net-mtu",
+    "neg-unknown",
+    "neg-conflict",
+    "neg-expired",
+    "neg-part",
+    "ops-current-deadline",
+    "ops-past-deadline",
+    "ops-evening",
+    "ops-weekend",
+    "ops-proof",
+    "ops-proof-code",
+    "ops-log-encoding",
+    "ops-past-image",
+    "db-checklist-agreement",
+    "net-csv",
+    "net-time-zone",
+    "ops-image-expired",
+    "ops-monitor-expired",
+    "ops-backups-expired",
+    "db-checksum-expired",
+    "db-retest-conflict",
+    "net-retest-conflict",
+    "ops-unknown-host",
+    "db-unknown-venue",
+    "ops-partial-code"
+  ],
+  "repeats": 1,
+  "run_id": "rag-ablation-offline-20261216-final",
+  "runtime": {
+    "packages": {
+      "bm25s": null,
+      "jieba": null,
+      "onnxruntime": null,
+      "pgvector": null,
+      "psycopg": null,
+      "pydantic": "2.13.2",
+      "pypdf": "6.11.0"
+    },
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.13.13"
+  },
+  "schema_version": 1,
+  "seed": 42,
+  "source_sha256": {
+    "src/enterprise_rag/__init__.py": "d9908237f06e1c06898b9bac077349c50932e8e33df742e61d35853894c4421d",
+    "src/enterprise_rag/adapters/models.py": "c8b27b8f1d87517e8e58884bbe8637e89bf20bac28fb23f7e4d2927a67c2bea8",
+    "src/enterprise_rag/adapters/pdf_highlight.py": "55a9b0cc49997950f196eb50387a978e6b97b39a73db27a7f6c6805b3d666cab",
+    "src/enterprise_rag/adapters/postgres.py": "465aa2617eb2ccf8cc292616e7de110247a882633e13e52bf37df762311262c3",
+    "src/enterprise_rag/adapters/reranker.py": "ec0bdbe062e2e68579678fffa745b54d85e8c71fa55722bf79ffea36baff5b3d",
+    "src/enterprise_rag/api/main.py": "90710d6c7b5d03e2ee3342c7d2febd0a2050331733345580ba61fa5e501d977d",
+    "src/enterprise_rag/apps/course_rag/api.py": "19d68197b8ca5cd82f18dc672d4f9557611fafa6291d805350e3faccb1660fb1",
+    "src/enterprise_rag/apps/course_rag/catalog.py": "52241e5361fba7c4ecee77744e37c2215946102c435c8464241a91819abc4bbb",
+    "src/enterprise_rag/apps/course_rag/evaluations.py": "586d5f5ac8dc2848c5fd2a6a92d59d5c9e496d0f3969b5e8693719d3fb3a00a3",
+    "src/enterprise_rag/apps/course_rag/preview.py": "f95e0bc1b1756baba9ee85a2ea776f0f0ba97da75e8ff3064b1531e364615863",
+    "src/enterprise_rag/apps/course_rag/ui.py": "c6db5947ec32babbd424a4642145af1a636493dfa55895380afb167d8a99a323",
+    "src/enterprise_rag/apps/enterprise_agent/agents/planner.py": "d9da26f28b541f28452ce7c452baab2403d77b34be36e6e7d9d259c893b62400",
+    "src/enterprise_rag/apps/enterprise_agent/agents/sessions.py": "9d064aba2817a5d0d8cf44c951919951cf88d9d4cf35a11671aa955ed58b0da0",
+    "src/enterprise_rag/apps/enterprise_agent/agents/state_store.py": "90a25f2f7aec41fd80134314633de6bd8a9b7f9a89d17dceecde25f19820a392",
+    "src/enterprise_rag/apps/enterprise_agent/agents/workflow.py": "11f1a16c48aa11d9f15afe2fd55ef281e08f80c9404114651860ef8696beacce",
+    "src/enterprise_rag/apps/enterprise_agent/api.py": "ab3a349f91e1e4b7e920f22e3c92755f6703153545cd3960cc0e0049f0a6ab58",
+    "src/enterprise_rag/apps/enterprise_agent/contracts.py": "47888e23fc5ad1b50514ac2e0fa5980cb938550172f0c44c392d71f13d4f3807",
+    "src/enterprise_rag/apps/enterprise_agent/evaluate.py": "ebea960543002f5d62f1b3988ae626daa36961ca74eb5d6fcaa3c7b96e7c85a5",
+    "src/enterprise_rag/apps/enterprise_agent/evaluate_reliability.py": "5252aa2c9a6da9bf60bb75aa476456f6770feb04554f63f1162f6d630e53128b",
+    "src/enterprise_rag/apps/enterprise_agent/tools/__init__.py": "d5d0e6ad5c294fa840571fa0fa3088f553fd79b961b08718a77f48f0ab5af4b8",
+    "src/enterprise_rag/apps/enterprise_agent/tools/inventory.py": "5001d7f7b220082ef2a16cb58b4644321c56dad281b49569170c7426f211932c",
+    "src/enterprise_rag/apps/enterprise_agent/ui.py": "37403ed330c328e56cb1ff3727eebaf4516bcb57deb5bcaa0a3ee5419be85c4b",
+    "src/enterprise_rag/config.py": "925bed2d9ae2c2eb62eca92b7a0d83df5043f7ea9d305e54f846ae85c6d104e0",
+    "src/enterprise_rag/core/citations.py": "58f149a8baa4e2e7a0b9e10e7f0ea6504d4abfb4a35984f25980c0651bd358bf",
+    "src/enterprise_rag/core/documents.py": "069822a075a38eea77b45c64e5bc22001be2105c39149210cc4235d9f15f37b3",
+    "src/enterprise_rag/core/embeddings.py": "a59cc20064cebd2d290f7f525cd1b5cb7a0ff59aa507f49dfbbbd005751ac6f2",
+    "src/enterprise_rag/core/generation.py": "c97f60f5457dc3c823cf29adf6ef5488eb68660100b3423abdac40ed9c061547",
+    "src/enterprise_rag/core/ranking.py": "31c05d3b1ee05b82ece0c1798152885acd0b461abcc226dec32ab4e267960335",
+    "src/enterprise_rag/core/retrieval.py": "0a665023a7127844802728ba6cc9886fca140aa61acd67dfb0579f1d23f04601",
+    "src/enterprise_rag/core/service.py": "c9c1099eb8ac1b259cdc0193047e83b86ce5e2a87faced66691f2075ad2162f9",
+    "src/enterprise_rag/core/validation.py": "087c016ab839fa6cf8189e10b38a4cd77d882faa01cd46ce77f2be2c9f2cf517",
+    "src/enterprise_rag/evaluation/__main__.py": "72ba4e1348c8cd28dcab51cd2070fa1208ce8d95ff6916f98cde340a4ffa4672",
+    "src/enterprise_rag/evaluation/ablation.py": "f83ef348acb0aebd137bf35542e110ef7fd23bca2b2b338dcc0d2c70a18c4f19",
+    "src/enterprise_rag/evaluation/ablation_live.py": "3bd2835c2f16a56e66a794ba101bb3b8b18e17dde96f32febe7ea722df28561e",
+    "src/enterprise_rag/evaluation/ablation_offline.py": "18bc4ae73a269acafc5ed3210fca3862b49d81dd851e30345cfc649117180773",
+    "src/enterprise_rag/evaluation/artifacts.py": "88c8ece5a5501d33c96dcb41dc76e3a39415ffd1c8e24218ee5fdeeee3b7f168",
+    "src/enterprise_rag/evaluation/runner.py": "b1f342f46d8f5250bf524b7523685ccf2f6cddc78168670b27a158f17e53f9a3",
+    "src/enterprise_rag/evaluation/schema.py": "2fdc95c27547fbe911d3ba18be50770a801bdefea102ffb08065cb168706f7a4",
+    "src/enterprise_rag/evaluation/scoring.py": "6dff91c441716b34e8602b2174dcd19a04ac9104d1cac8abed0eaa73502795fe"
+  },
+  "timing": "Sequential seeded order; cold process; off/gate share retrieval and draft; backend construction/ingestion excluded; first retrieval includes Jieba/BGE lazy loading"
+}
