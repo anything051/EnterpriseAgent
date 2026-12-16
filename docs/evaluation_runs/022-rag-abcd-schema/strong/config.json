@@ -1,0 +1,273 @@
+{
+  "architecture": "arm64",
+  "chat": {
+    "artifact_digest": null,
+    "model": "deepseek-chat",
+    "ollama_temperature": null,
+    "provider": "openai",
+    "timeout_s": 90.0
+  },
+  "cost": "Provider token counts where available. Monetary and GPU/electricity costs were not measured.",
+  "created_at": "2026-12-16T16:40:59.950782+00:00",
+  "database": {
+    "pgvector": "0.8.1",
+    "postgres": "17.12 (Homebrew)"
+  },
+  "dataset": {
+    "documents": [
+      {
+        "id": "os",
+        "path": "../v0.4.0/corpus/os.md",
+        "sha256": "98c43f899fc132c1fed5698ce0f92b5884bf2e2461e3e5c10e70da9286cfc45a"
+      },
+      {
+        "id": "db",
+        "path": "../v0.4.0/corpus/db.md",
+        "sha256": "00050d0dd8a85e616b649fdc587b4d98d256559dcd04f7dd1d15688238d4bd48"
+      },
+      {
+        "id": "net",
+        "path": "../v0.4.0/corpus/net.md",
+        "sha256": "68b2b5cd8b612e15dcc2f169ff9506f5f610935bba109c20ddef440bd8901109"
+      },
+      {
+        "id": "grading",
+        "path": "../v0.4.0/corpus/grading.md",
+        "sha256": "3dea19de121300f77964e1bed2f52219929230816a03c2e5cb60668adb0d741a"
+      },
+      {
+        "id": "ops_current",
+        "path": "../v0.4.0/corpus/ops_current.md",
+        "sha256": "048b0c450f92c19cdfbe873065d7c815ec4bd4bacade7b27abef607e5ac7d199"
+      },
+      {
+        "id": "ops_archive",
+        "path": "../v0.4.0/corpus/ops_archive.md",
+        "sha256": "2a0635285aaae0d7cec490da2f80b5409119ab9cf7e7b75f0db0465048e4e31b"
+      },
+      {
+        "id": "db_notice_a",
+        "path": "../v0.4.0/corpus/db_notice_a.md",
+        "sha256": "ae8d748442bc226e2c5a967b8ccccf9dea004009555713a3ffda60394a9297ab"
+      },
+      {
+        "id": "db_notice_b",
+        "path": "../v0.4.0/corpus/db_notice_b.md",
+        "sha256": "f8fe68d40e73c1254fb60642cbf88a43883ec53f5f50dd51ce308b3a517ca657"
+      },
+      {
+        "id": "net_policy_a",
+        "path": "../v0.4.0/corpus/net_policy_a.md",
+        "sha256": "cbb84ddf03028fe56f604887bccec8f4307a0f6d534f15c7edbd367abe612a58"
+      },
+      {
+        "id": "net_policy_b",
+        "path": "../v0.4.0/corpus/net_policy_b.md",
+        "sha256": "ecda0e0b421b7d03bf78eca4e54b9a0ed327b2d679d70dcd127b761189eede09"
+      },
+      {
+        "id": "syn_development_answers",
+        "path": "corpus/synthetic/development_answers.md",
+        "sha256": "cf6b7b5ffe9fab73e57d356f5658c0363dd76b238ade8b864859027f61119016"
+      },
+      {
+        "id": "syn_development_conflict_a",
+        "path": "corpus/synthetic/development_conflict_a.md",
+        "sha256": "83e1c44a5cf883ebe93f3620a6962da2290bb93d4b04f8e774c57cf745041ac0"
+      },
+      {
+        "id": "syn_development_conflict_b",
+        "path": "corpus/synthetic/development_conflict_b.md",
+        "sha256": "94ddf6819d2ca036256efef8ee010d0cfeffe199ee774f32fe2fe79073277211"
+      },
+      {
+        "id": "syn_development_synthesis_a",
+        "path": "corpus/synthetic/development_synthesis_a.md",
+        "sha256": "7a377a0c4519fc0daaef7101fdb1286bde7581f442cff699a3ce66ba990750e4"
+      },
+      {
+        "id": "syn_development_synthesis_b",
+        "path": "corpus/synthetic/development_synthesis_b.md",
+        "sha256": "352cde7bbdec98b5dcbc88a606a1dbdcc1055395cc32305806ae8d8c49e7d0c0"
+      }
+    ],
+    "label_provenance": "AI 自编课程片段及规则标注；开发集，含 10 条原题和 20 条扩展题。无独立人工双标，不作为论文留出集。",
+    "parser_profile": "pdf-pypdf-7.1.1__markdown-blocks-v1",
+    "version": "course-rag-v0.4.1"
+  },
+  "dataset_sha256": "50344c91d903234501b4c9a8ed90bc63f5ad9a32f33baeb496d731f03dd341d5",
+  "dirty_tracked": false,
+  "embedding": {
+    "chunk_chars": 450,
+    "dimension": 1024,
+    "document_prefix": "",
+    "embedding_model": "bge-m3:latest",
+    "embedding_provider": "ollama",
+    "embedding_revision": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+    "index_profile_id": "234ec6d7f5916ac2ff1c1ff339dffbe5817bd12ea5bddb954779cade12e654aa",
+    "parser_profile_id": "pdf-pypdf-7.1.1__markdown-blocks-v1",
+    "query_prefix": ""
+  },
+  "git_sha": "637ac9c0b0d143ae834715443687598716b06406",
+  "groups": [
+    "D"
+  ],
+  "lock_sha256": "c7236549079f8e7759b006bd02481dfd9f79b8dcf82073e207f87c9acf8fea91",
+  "platform": "macOS-27.2.1-arm64-arm-64bit",
+  "prompts_sha256": {
+    "coverage": "4f660f545d32c1bb66ac0670f14a1ec38f7d3e366b81cdf912ca388b6cb29b2d",
+    "generate": "fa77d70585a8f4ebff197db25afbcbd49ec6ca649abd9253b2741bbf9aadfabf",
+    "semantic": "c72bf156b44edebe7dcdc846bfa5afef129a8188fa52232f1dc16de716e7c9c8"
+  },
+  "python": "3.11.15",
+  "question_ids": [
+    "db-atomic",
+    "db-checklist-agreement",
+    "db-checksum-expired",
+    "db-joint",
+    "db-retest-conflict",
+    "db-unknown-venue",
+    "eval150-dev-answer-001",
+    "eval150-dev-answer-002",
+    "eval150-dev-answer-003",
+    "eval150-dev-answer-004",
+    "eval150-dev-answer-005",
+    "eval150-dev-answer-006",
+    "eval150-dev-answer-007",
+    "eval150-dev-answer-008",
+    "eval150-dev-answer-009",
+    "eval150-dev-answer-010",
+    "eval150-dev-answer-011",
+    "eval150-dev-answer-012",
+    "eval150-dev-answer-013",
+    "eval150-dev-answer-014",
+    "eval150-dev-answer-015",
+    "eval150-dev-answer-016",
+    "eval150-dev-answer-017",
+    "eval150-dev-answer-018",
+    "eval150-dev-answer-019",
+    "eval150-dev-answer-020",
+    "eval150-dev-answer-021",
+    "eval150-dev-answer-022",
+    "eval150-dev-answer-023",
+    "eval150-dev-answer-024",
+    "eval150-dev-answer-025",
+    "eval150-dev-answer-026",
+    "eval150-dev-answer-027",
+    "eval150-dev-answer-028",
+    "eval150-dev-answer-029",
+    "eval150-dev-answer-030",
+    "eval150-dev-answer-031",
+    "eval150-dev-answer-032",
+    "eval150-dev-answer-033",
+    "eval150-dev-answer-034",
+    "eval150-dev-answer-035",
+    "eval150-dev-answer-036",
+    "eval150-dev-answer-037",
+    "eval150-dev-answer-038",
+    "eval150-dev-answer-039",
+    "eval150-dev-answer-040",
+    "eval150-dev-answer-041",
+    "eval150-dev-answer-042",
+    "eval150-dev-answer-043",
+    "eval150-dev-answer-044",
+    "eval150-dev-answer-045",
+    "eval150-dev-answer-046",
+    "eval150-dev-answer-047",
+    "eval150-dev-conflict-001",
+    "eval150-dev-conflict-002",
+    "eval150-dev-conflict-003",
+    "eval150-dev-conflict-004",
+    "eval150-dev-conflict-005",
+    "eval150-dev-conflict-006",
+    "eval150-dev-conflict-007",
+    "eval150-dev-conflict-008",
+    "eval150-dev-conflict-009",
+    "eval150-dev-expired-001",
+    "eval150-dev-expired-002",
+    "eval150-dev-expired-003",
+    "eval150-dev-expired-004",
+    "eval150-dev-expired-005",
+    "eval150-dev-expired-006",
+    "eval150-dev-expired-007",
+    "eval150-dev-expired-008",
+    "eval150-dev-expired-009",
+    "eval150-dev-expired-010",
+    "eval150-dev-expired-011",
+    "eval150-dev-noanswer-001",
+    "eval150-dev-noanswer-002",
+    "eval150-dev-noanswer-003",
+    "eval150-dev-noanswer-004",
+    "eval150-dev-noanswer-005",
+    "eval150-dev-noanswer-006",
+    "eval150-dev-noanswer-007",
+    "eval150-dev-noanswer-008",
+    "eval150-dev-noanswer-009",
+    "eval150-dev-noanswer-010",
+    "eval150-dev-noanswer-011",
+    "eval150-dev-noanswer-012",
+    "eval150-dev-noanswer-013",
+    "eval150-dev-noanswer-014",
+    "eval150-dev-noanswer-015",
+    "eval150-dev-synthesis-001",
+    "eval150-dev-synthesis-002",
+    "eval150-dev-synthesis-003",
+    "eval150-dev-synthesis-004",
+    "eval150-dev-synthesis-005",
+    "eval150-dev-synthesis-006",
+    "eval150-dev-synthesis-007",
+    "eval150-dev-synthesis-008",
+    "neg-conflict",
+    "neg-expired",
+    "neg-part",
+    "neg-unknown",
+    "net-code",
+    "net-csv",
+    "net-mtu",
+    "net-retest-conflict",
+    "net-time-zone",
+    "ops-backups-expired",
+    "ops-current-deadline",
+    "ops-evening",
+    "ops-image-expired",
+    "ops-log-encoding",
+    "ops-monitor-expired",
+    "ops-partial-code",
+    "ops-past-deadline",
+    "ops-past-image",
+    "ops-proof",
+    "ops-proof-code",
+    "ops-unknown-host",
+    "ops-weekend",
+    "os-lru",
+    "os-map"
+  ],
+  "rerank": {
+    "model": "bge-reranker-base-int8@280bcc27",
+    "sha256": {
+      "model_int8.onnx": "2059d8ef0b6e935b4845e11b38c9af9e9e2e7b91f69fc99efe03254e0a7da8d3",
+      "tokenizer.json": "48564c5c7d3fa64d85d95e65414a542385f88b0f128fd8d4163fd7a57f2be05c"
+    },
+    "timeout_s": 8.0
+  },
+  "retrieval": {
+    "bm25_chunk_limit": 5000,
+    "branch_k": 20,
+    "generation_k": 5,
+    "ranking_k": 10,
+    "rrf_constant": 60
+  },
+  "run_id": "rag-abcd-schema-strong-20261217",
+  "runtime": {
+    "bm25s": "0.3.16",
+    "jieba": "0.42.1",
+    "onnxruntime": "1.32.0",
+    "pgvector": "0.5.1",
+    "pypdf": "7.1.1"
+  },
+  "schema_version": 1,
+  "scope": "eval-3393a58bc4a041b485243de98bec89e2:course-v03",
+  "seed": 42,
+  "split": "development",
+  "timing": "Sequential seeded question/branch order. B/C/D reuse work. Group time sums included phases."
+}

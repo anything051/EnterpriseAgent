@@ -1,0 +1,43 @@
+{
+  "archived_files": {
+    "config.json": {
+      "bytes": 8994,
+      "sha256": "8295dc71c5db8980f62658a657108dc5d55d40230bfb43f8230e9fb9bb66e7f8"
+    },
+    "failures.md": {
+      "bytes": 16102,
+      "sha256": "9b775069e12623dc36f65cc2e9731025f28f1bcfe684f8219b67c8f80f637eb8"
+    },
+    "metrics.json": {
+      "bytes": 17119,
+      "sha256": "863200c7d91e1c029fec20358476ce955770f8a5db5800e76868220430b666e5"
+    },
+    "report.md": {
+      "bytes": 1000,
+      "sha256": "a8aa822daad291d6fa7652fbe1fc1c972962ded02c8bf0b12f9b3f39804a418f"
+    },
+    "scored-summary.jsonl": {
+      "bytes": 473763,
+      "sha256": "d532ffa217fd96735fb33b5a0b069b297c2272bcf3c908d0fcdb35d294cbfbe3"
+    },
+    "verification.json": {
+      "bytes": 933,
+      "sha256": "1272fb483288abc4b09206019d41e0c375197fc6bf5d94f0111ba59cb53acfdd"
+    }
+  },
+  "groups": {
+    "A": 120,
+    "B": 120,
+    "C": 120,
+    "D": 120
+  },
+  "raw_samples": {
+    "archived": false,
+    "bytes": 4251484,
+    "reason": "Source samples exceed the repository's 1 MB single-file limit and include full question/answer/source text.",
+    "sha256": "a4fe50048861f4f3043398e75ac6d9960eed3a786822e90fcfd49a31a808666e"
+  },
+  "rows": 480,
+  "run_id": "rag-abcd-schema-local-20261216",
+  "split": "development"
+}

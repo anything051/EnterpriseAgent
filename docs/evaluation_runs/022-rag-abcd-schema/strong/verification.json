@@ -1,0 +1,27 @@
+{
+  "groups": {
+    "D": 120
+  },
+  "metrics_match": true,
+  "reaggregated_metrics_sha256": "6118a0db0fd5a709ed4fe25cae2291080d369dcb7393bb655a64dbee6eda8b36",
+  "rows": 120,
+  "run_id": "rag-abcd-schema-strong-20261217",
+  "source_config_sha256": "a65b1b60a2c4c6678ca555fb882ccbdca3d0e0ba1b3f50981b40939af9323442",
+  "source_metrics_sha256": "6118a0db0fd5a709ed4fe25cae2291080d369dcb7393bb655a64dbee6eda8b36",
+  "source_samples_bytes": 1122614,
+  "source_samples_sha256": "c2e55591239f4989b47b3a9515143a1ee696f9c07429eaa39a06bd3655167baf",
+  "split": "development",
+  "statuses": {
+    "answered": 71,
+    "insufficient_evidence": 49
+  },
+  "summary_bytes": 128621,
+  "summary_excludes": [
+    "question text",
+    "gold answer",
+    "generated answer",
+    "source passages",
+    "credentials"
+  ],
+  "summary_sha256": "14b08d7dc346b7d881f92c5c2e7a264d9546a0e93ed6a40b09d2aed20b737b74"
+}
