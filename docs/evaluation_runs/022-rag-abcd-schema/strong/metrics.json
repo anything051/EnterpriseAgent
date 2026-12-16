@@ -1,0 +1,705 @@
+{
+  "groups": {
+    "A": {
+      "all_evidence": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "answer_coverage": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "answered_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_coverage": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_precision": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_support": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "correct_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "hit": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        },
+        "success": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "recall": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "refusal_reason_breakdown": {},
+      "review_unavailable": 0,
+      "samples": 0,
+      "source_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "strategies": {},
+      "timeouts": 0,
+      "unjudged_cited_claims": 0,
+      "usage": {
+        "coverage": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "generation": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 0,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 0,
+        "semantic": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        }
+      },
+      "validator_agreement": {}
+    },
+    "B": {
+      "all_evidence": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "answer_coverage": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "answered_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_coverage": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_precision": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_support": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "correct_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "hit": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        },
+        "success": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "recall": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "refusal_reason_breakdown": {},
+      "review_unavailable": 0,
+      "samples": 0,
+      "source_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "strategies": {},
+      "timeouts": 0,
+      "unjudged_cited_claims": 0,
+      "usage": {
+        "coverage": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "generation": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 0,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 0,
+        "semantic": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        }
+      },
+      "validator_agreement": {}
+    },
+    "C": {
+      "all_evidence": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "answer_coverage": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "answered_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_coverage": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_precision": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "citation_support": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "correct_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "hit": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        },
+        "success": {
+          "n": 0,
+          "p50": null,
+          "p95": null
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "recall": {
+        "10": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        },
+        "5": {
+          "denominator": 0,
+          "numerator": 0,
+          "value": null
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "refusal_reason_breakdown": {},
+      "review_unavailable": 0,
+      "samples": 0,
+      "source_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "strategies": {},
+      "timeouts": 0,
+      "unjudged_cited_claims": 0,
+      "usage": {
+        "coverage": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "generation": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 0,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 0,
+        "semantic": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        }
+      },
+      "validator_agreement": {}
+    },
+    "D": {
+      "all_evidence": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 70,
+          "value": 0.9722222222222222
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": 57,
+        "value": 0.7916666666666666
+      },
+      "answer_coverage": {
+        "denominator": 120,
+        "numerator": 71,
+        "value": 0.5916666666666667
+      },
+      "answered_accuracy": {
+        "denominator": 71,
+        "numerator": 57,
+        "value": 0.8028169014084507
+      },
+      "citation_coverage": {
+        "denominator": 84,
+        "numerator": 62,
+        "value": 0.7380952380952381
+      },
+      "citation_precision": {
+        "denominator": 64,
+        "numerator": 60,
+        "value": 0.9375
+      },
+      "citation_support": {
+        "denominator": 62,
+        "numerator": 62,
+        "value": 1.0
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 47,
+        "value": 0.9791666666666666
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 72,
+        "numerator": 2,
+        "value": 0.027777777777777776
+      },
+      "hit": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 120,
+          "p50": 1866.0042069968767,
+          "p95": 3156.1986754648387
+        },
+        "success": {
+          "n": 120,
+          "p50": 1866.0042069968767,
+          "p95": 3156.1986754648387
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 86,
+        "numerator": 86,
+        "value": 1.0
+      },
+      "recall": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72.0,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 71.0,
+          "value": 0.9861111111111112
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 48,
+        "numerator": 45,
+        "value": 0.9375
+      },
+      "refusal_reason_breakdown": {
+        "conflict": {
+          "conflict": 11,
+          "no_answer": 1
+        },
+        "expired": {
+          "expired": 16
+        },
+        "no_answer": {
+          "expired": 1,
+          "no_answer": 17
+        },
+        "partial": {
+          "answered": 1,
+          "partial": 1
+        }
+      },
+      "review_unavailable": 0,
+      "samples": 120,
+      "source_validity": {
+        "denominator": 86,
+        "numerator": 86,
+        "value": 1.0
+      },
+      "strategies": {
+        "hybrid_reranked": 120
+      },
+      "timeouts": 0,
+      "unjudged_cited_claims": 22,
+      "usage": {
+        "coverage": {
+          "calls": 81,
+          "input": {
+            "missing": 0,
+            "observed": 81,
+            "sum": 25288
+          },
+          "output": {
+            "missing": 0,
+            "observed": 81,
+            "sum": 2551
+          }
+        },
+        "generation": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 57794
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 3323
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 120,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 2400,
+        "semantic": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 140629
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 7829
+          }
+        }
+      },
+      "validator_agreement": {
+        "supported:supported": 62
+      }
+    }
+  },
+  "pairs": {
+    "B-A": {
+      "answer_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "correct_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "count": 0,
+      "latency_ms_mean": null
+    },
+    "C-B": {
+      "answer_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "correct_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "count": 0,
+      "latency_ms_mean": null
+    },
+    "D-C": {
+      "answer_accuracy": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "correct_refusal": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "count": 0,
+      "latency_ms_mean": null
+    }
+  },
+  "scoring_version": "course-v0.4.0"
+}

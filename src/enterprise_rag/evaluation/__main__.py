@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 from hashlib import sha256
 from importlib.metadata import version
 import json
+import os
+import stat
 from pathlib import Path
 import platform
 import subprocess
@@ -23,7 +25,7 @@ from enterprise_rag.core.retrieval import BRANCH_LIMIT, LEXICAL_CHUNK_LIMIT
 
 from .artifacts import RUN_ID, write_manifest
 from .runner import FINAL_K, RANK_K, run_cases
-from .schema import Record, load_dataset
+from .schema import Record, load_dataset, load_development_export
 from .scoring import GROUPS, aggregate, score
 
 DEFAULT_DATASET = Path("data/course_rag/evaluation/v0.4.0")
@@ -68,7 +70,7 @@ def _config(settings, dataset, questions, scope, seed, split, reranker, run_id) 
         "run_id": run_id, "created_at": datetime.now(timezone.utc).isoformat(), "schema_version": 1,
         "dataset": dataset.manifest.model_dump(mode="json"), "dataset_sha256": dataset.fingerprint,
         "split": split, "question_ids": sorted(question.id for question in questions),
-        "seed": seed, "scope": scope.id, "groups": list(GROUPS),
+        "seed": seed, "scope": scope.id,
         "git_sha": _git("rev-parse", "HEAD"), "dirty_tracked": bool(_git("status", "--porcelain", "-uno")),
         "lock_sha256": sha256(lock.read_bytes()).hexdigest() if lock.is_file() else None,
         "platform": platform.platform(), "architecture": platform.machine(), "python": platform.python_version(),
@@ -110,7 +112,8 @@ def summarize(directory: Path) -> dict:
         "", "| 组 | Recall@5 | Recall@10 | 正确率 | 正确拒答 | 拒答原因正确 | 误拒答 | 引用支持 | 错误 | P50 / P95 毫秒 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
-    for name, value in report["groups"].items():
+    for name in config["groups"]:
+        value = report["groups"][name]
         ms = value["latency_ms"]["all"]
         timings = "NA" if ms["p50"] is None else f"{ms['p50']:.0f} / {ms['p95']:.0f}"
         cells = [name, _display(value["recall"]["5"]), _display(value["recall"]["10"]),
@@ -140,7 +143,9 @@ def summarize(directory: Path) -> dict:
 
 
 def run(args) -> int:
-    dataset = load_dataset(args.dataset)
+    dataset = load_development_export(args.dataset) if args.development_export else load_dataset(args.dataset)
+    if args.development_export and args.split != "development":
+        raise ValueError("The v0.4.1 export loader only accepts development")
     questions = [item for item in dataset.questions if item.split == args.split]
     if not questions:
         raise ValueError(f"No questions in {args.split} split")
@@ -148,7 +153,27 @@ def run(args) -> int:
     if RUN_ID.fullmatch(run_id) is None:
         raise ValueError("Invalid run ID")
     scope = Scope(f"eval-{uuid4().hex}", "course-v03")
-    settings = Settings(app_id=scope.app_id, collection_tokens={scope.collection_id: "offline-evaluation-fixture-token"})
+    settings_kwargs = {
+        "app_id": scope.app_id,
+        "collection_tokens": {scope.collection_id: "offline-evaluation-fixture-token"},
+    }
+    if args.env_file is not None:
+        if any(name.startswith("RAG_") for name in os.environ):
+            raise ValueError("Unset inherited RAG_* variables when selecting an evaluation env file")
+        env_path = Path(args.env_file)
+        if not env_path.is_absolute():
+            env_path = Path.cwd() / env_path
+        if env_path.is_symlink():
+            raise ValueError("Evaluation env file must be a regular private file")
+        env_path = env_path.resolve()
+        repo_root = Path(__file__).resolve().parents[3]
+        if not env_path.is_relative_to(repo_root) or not env_path.is_file():
+            raise ValueError("Evaluation env file must be inside the repository")
+        if stat.S_IMODE(env_path.stat().st_mode) & 0o077:
+            raise ValueError("Evaluation env file permissions must be 0600")
+        settings = Settings(_env_file=env_path, **settings_kwargs)
+    else:
+        settings = Settings(**settings_kwargs)
     if settings.reranker_dir is None:
         raise ValueError("Set RAG_RERANKER_DIR for the strict A–D comparison")
     embedding, chat = create_models(settings)
@@ -157,11 +182,12 @@ def run(args) -> int:
     reranker = OnnxReranker(settings.reranker_dir, settings.reranker_timeout)
     try:
         config = _config(settings, dataset, questions, scope, args.seed, args.split, reranker, run_id)
+        config["groups"] = list(args.groups)
         destination.mkdir(parents=True, exist_ok=False)
         _write_json(destination / "config.json", config)
         with (destination / "samples.jsonl").open("w", encoding="utf-8") as stream:
             for row in run_cases(dataset, store, embedding, chat, settings.index_profile(), reranker, scope,
-                                 questions=questions, seed=args.seed):
+                                 questions=questions, seed=args.seed, groups=tuple(args.groups)):
                 stream.write(row.model_dump_json() + "\n")
                 stream.flush()
                 print(f"{row.question.id} {row.group} {row.status}", flush=True)
@@ -180,6 +206,11 @@ def main() -> int:
     experiment.add_argument("--output", type=Path, default=Path("runs"))
     experiment.add_argument("--run-id")
     experiment.add_argument("--split", choices=("development", "holdout"), default="development")
+    experiment.add_argument("--development-export", action="store_true",
+                            help="Read only v0.4.1/development.jsonl and development sources")
+    experiment.add_argument("--groups", nargs="+", choices=GROUPS, default=list(GROUPS))
+    experiment.add_argument("--env-file", type=Path,
+                            help="Private env file inside the repository, for example .env.strong")
     experiment.add_argument("--seed", type=int, default=42)
     replay = commands.add_parser("summarize")
     replay.add_argument("directory", type=Path)

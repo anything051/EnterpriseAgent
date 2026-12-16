@@ -169,7 +169,10 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
 
 
 def run_cases(dataset: Dataset, store, embedding, chat, profile, reranker,
-              scope: Scope, *, questions: list[Question], seed: int):
+              scope: Scope, *, questions: list[Question], seed: int,
+              groups: tuple[Group, ...] = ("A", "B", "C", "D")):
+    if not groups or len(set(groups)) != len(groups) or any(group not in ("A", "B", "C", "D") for group in groups):
+        raise ValueError("Select one or more unique A-D groups")
     sources = _prepare(dataset, store, embedding, chat, profile, scope)
     dense = Retriever(store, embedding, profile)
     mixed = Retriever(store, embedding, profile, mode="hybrid", reranker=reranker)
@@ -180,4 +183,8 @@ def run_cases(dataset: Dataset, store, embedding, chat, profile, reranker,
         order = [(False, dense), (True, mixed)]
         rng.shuffle(order)
         for hybrid, retriever in order:
-            yield from _evaluate(question, scope, retriever, chat, sources, hybrid=hybrid)
+            if (hybrid and not set(groups).intersection(("B", "C", "D"))) or (not hybrid and "A" not in groups):
+                continue
+            for record in _evaluate(question, scope, retriever, chat, sources, hybrid=hybrid):
+                if record.group in groups:
+                    yield record
