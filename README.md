@@ -96,6 +96,20 @@ uv run --locked --extra course streamlit run src/enterprise_rag/apps/course_rag/
 
 打开 `http://127.0.0.1:8501`，输入课程令牌，上传示例课程 PDF，询问“在 LRU 页面置换算法中，优先淘汰哪个页面？”。预期答案是最长时间未被访问的页面，引用可回到 PDF 第 2 页。新建空课程后问同一问题，预期返回 `insufficient_evidence`。以上是实时服务演示步骤；离线回放不验证 API、模型判断或 PDF 高亮。
 
+### CourseRAG FastAPI 一键演示
+
+任务卡用的本地演示脚本会先运行完整就绪检查，再启动 CourseRAG FastAPI，创建一门临时课程、上传示例 PDF，发送问答请求，并按返回的 `evidence[].locator` 读取原文。它还发送一个无依据问题，打印实际的 `answer_status` 和 `refusal_reason`。脚本不使用 mock；缺少 PostgreSQL、课程目录表或 Ollama 模型时会列出缺件并停止。
+
+脚本只从 `~/agent-work/.rag-dsn` 读取 `rag_app` DSN，值不会打印、写入报告或传给日志。先设置课程 API 的本地令牌，再运行：
+
+~~~bash
+export COURSE_RAG_TOKEN="$(openssl rand -hex 24)"
+UV_CACHE_DIR=/tmp/uv-cache uv run python scripts/demo_course_rag.py --preflight-only
+UV_CACHE_DIR=/tmp/uv-cache uv run python scripts/demo_course_rag.py
+~~~
+
+预检核对 PostgreSQL 17+、`course_rag` 数据库和目录表、pgvector、`rag.collections`、当前角色 `rag_app`、Ollama `qwen3.5:9b`、`bge-m3` 以及 1024 维 Embedding。服务固定绑定 `127.0.0.1`，默认端口为 `8001`，可用 `--port` 调整。`--preflight-only` 只检查环境，不会启动服务。
+
 ## 检索、重排与证据策略
 
 默认 `RAG_RETRIEVAL_MODE=hybrid` 和 `RAG_VALIDATION_MODE=gate`。中文 BM25S 与 pgvector 在同一发布快照内各取最多 20 条，使用 RRF 融合。语义审阅检查每条引用、组合支撑、其他候选中的冲突，并单独判断问题是否回答完整。没有可绑定引用的陈述会触发统一拒答。研究用的 `annotate` 保留有引用的草稿和判定，`off` 仅做基础引用绑定。设为 `vector` 和 `off` 可复现 V0.1 基线。
