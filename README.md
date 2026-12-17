@@ -150,30 +150,33 @@ curl -fsS http://127.0.0.1:8000/questions \
 
 ## CourseRAG A–D 对照评测
 
-默认 V0.4 开发集有 30 道自编题与 10 份课程材料，包含过期、冲突及应正常作答的历史/现行对照。既报拒答率，也单列拒答原因准确率；审阅格式故障不算正确拒答。可用 `--dataset data/course_rag/evaluation/v0.3.0` 复现旧版 10 题输入。运行器为每轮创建独立数据库作用域，B/C/D 共享混合检索、排序和生成。C 加审阅，D 加拒答。使用已启动的 PostgreSQL、声明在 .env 的本地模型和已核验的 BGE 文件。
+022 已在 `course-rag-v0.4.1` 的 **development split** 上完成真实模型 A–D 运行：每组 120 道题（72 道可回答、48 道应拒答），未读取 holdout。运行器为每轮创建独立数据库作用域，B/C/D 共享混合检索、排序和生成；C 加支持性审阅，D 加拒答门槛。使用已启动的 PostgreSQL、声明在 `.env` 的本地模型和已核验的 BGE 文件。
 
 ~~~bash
-run_id="course-dev-$(date -u +%Y%m%dT%H%M%SZ)"
-RAG_RERANKER_DIR=.rag-models/bge uv run --locked --extra rerank python -m enterprise_rag.evaluation run --run-id "$run_id" --seed 42
+run_id="rag-abcd-$(date -u +%Y%m%dT%H%M%SZ)"
+RAG_RERANKER_DIR=.rag-models/bge UV_CACHE_DIR=/tmp/uv-cache uv run --extra rerank python -m enterprise_rag.evaluation run \
+  --dataset data/course_rag/evaluation/v0.4.1 --development-export --split development \
+  --groups A B C D --run-id "$run_id"
 uv run --locked python -m enterprise_rag.evaluation summarize "runs/$run_id"
 ~~~
 
-第一条命令保存配置、逐例记录、指标和失败说明。若任一组遇到模型、数据库或重排故障，运行器仍保存各组结果并以非零状态退出。第二条命令无需数据库和模型即可重算。公开开发集的实际结果见 [A–D 报告](docs/evaluation_runs/course-dev-20261120/report.md)。该结果用于发现工程缺陷，正式毕设应另建独立测试集并进行人工复核。
+第一条命令保存配置、逐例记录、指标和失败说明。若任一组遇到模型、数据库或重排故障，运行器仍保存各组结果并以非零状态退出。第二条命令无需数据库和模型即可重算。公开开发集的实际结果见 [022 A–D 报告](docs/evaluation_runs/022-rag-abcd-schema/report.md)。该结果用于发现工程缺陷，正式毕设应另建独立测试集并进行人工复核。
 
-### 已有评测数字与核实状态
+### 022 归档评测数字（development）
 
-下表来自 2026-11-20 归档运行 `course-dev-20261120`，数据集 `course-rag-v0.3.0`，每组 10 题，代码 `9efd55d`，Chat 为 `qwen3.5:9b`。**本任务未复跑真实模型，当前效果未核实。**
+下表来自 022 归档运行 `rag-abcd-schema-local-20261216` 和 `rag-abcd-schema-strong-20261217`，数据集 `course-rag-v0.4.1`，**全部为 development split**；本任务没有重跑模型。每组 120 题，代码提交为 `637ac9c`，本地 Chat 为 Ollama `qwen3.5:9b`，强模型 D 为 OpenAI-compatible `deepseek-chat`。
 
-| 组 | 配置 | Recall@5 | 回答正确率 | 正确拒答率 | 误拒答率 | 错误 | P50 / P95 ms |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| A | 向量 + 基础引用 | 83.3% | 83.3% | 50.0% | 16.7% | 2 | 5008 / 50852 |
-| B | 混合检索 + 重排 | 100.0% | 100.0% | 25.0% | 0.0% | 2 | 5312 / 7161 |
-| C | B + 支持性审阅 | 100.0% | 66.7% | 25.0% | 0.0% | 4 | 20204 / 27570 |
-| D | C + 拒答门槛 | 100.0% | 66.7% | 25.0% | 0.0% | 4 | 20204 / 27569 |
+| 组 | Chat 模型 | 回答正确率（72 可答） | 正确拒答（48 应拒答） | 拒答原因正确 | 误拒答（72 可答） | Recall@5 / @10 | 引用支持 | 错误 / 超时 | P50 / P95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | `qwen3.5:9b` | 63/72（87.5%） | 28/48（58.3%） | 18/48（37.5%） | 2/72（2.8%） | 98.6% / 100% | 69/69（100%） | 0 / 0 | 4506 / 8391 |
+| B | `qwen3.5:9b` | 61/72（84.7%） | 23/48（47.9%） | 17/48（35.4%） | 1/72（1.4%） | 98.6% / 100% | 68/68（100%） | 0 / 0 | 5080 / 8287 |
+| C | `qwen3.5:9b` | 61/72（84.7%） | 23/48（47.9%） | 17/48（35.4%） | 1/72（1.4%） | 98.6% / 100% | 68/68（100%） | 0 / 0 | 21587 / 48323 |
+| D | `qwen3.5:9b` | 60/72（83.3%） | 43/48（89.6%） | 29/48（60.4%） | 4/72（5.6%） | 98.6% / 100% | 66/66（100%） | 0 / 0 | 21587 / 48322 |
+| D（强模型） | `deepseek-chat` | 57/72（79.2%） | 47/48（97.9%） | 45/48（93.8%） | 2/72（2.8%） | 98.6% / 100% | 62/62（100%） | 0 / 0 | 1866 / 3156 |
 
-正确率以 6 道可回答题为分母，拒答率按 4 道不可回答题或 6 道可回答题分别计算。引用支持率只统计可由 gold 规则判断的陈述。B/C/D 复用部分工作，延迟是实际测量阶段之和。[运行报告](docs/evaluation_runs/course-dev-20261120/report.md) · [指标与分母](docs/evaluation_runs/course-dev-20261120/metrics.json) · [失败样例](docs/evaluation_runs/course-dev-20261120/failures.md)
+回答正确率以 72 道可回答题为分母；正确拒答和拒答原因准确率以 48 道应拒答题为分母；误拒答以 72 道可回答题为分母。引用支持率只统计可由 gold 规则判定的陈述。B/C/D 复用部分工作，延迟是实际测量阶段之和。两轮均为 development 运行，不能替代 holdout、人工复核或生产 SLA。[022 运行报告](docs/evaluation_runs/022-rag-abcd-schema/report.md) · [本地指标](docs/evaluation_runs/022-rag-abcd-schema/local/metrics.json) · [强模型指标](docs/evaluation_runs/022-rag-abcd-schema/strong/metrics.json)
 
-该旧运行中 C/D 正确率低于 B，D 的正确拒答率与 C 相同，且有错误和拒答失败；不能据此声称拒答改善总体效果。当前默认 V0.4 数据集有 30 题、10 份资料（17 可答、13 拒答），真实模型 A–D 数字**未核实**，详见[阶段记录](docs/handoff/CourseRAG-evidence-v0.4.md)。其他历史开发结果：EnterpriseAgent E0/E1 成功任务分别为 1/4、4/4（[报告](docs/evaluation_runs/enterprise/enterprise-dev-20261120/report.md)）；E1/E2 为 4/6、5/6（[可靠性报告](docs/evaluation_runs/enterprise/enterprise-reliability-20261120/report.md)）；V1.0 固定端到端用例 11/11、恢复 6/6（[发布验收](docs/evaluation_runs/release/v1.0.0/report.md)）。这些小样本仅用于相应历史功能验收，未在本任务复跑，不能外推总体效果或生产性能。
+本地 D 相比本地 C 多正确拒答 20/48 题，同时可回答题正确数少 1/72、误拒答多 3/72；强模型 D 的拒答表现更高，但其提供方和模型版本不同。以上差异只描述这次小型 development 运行，不能作因果或泛化结论。旧版 10 题运行仍保留在 [历史报告](docs/evaluation_runs/course-dev-20261120/report.md)，不应与本表直接比较。其他历史开发结果：EnterpriseAgent E0/E1 成功任务分别为 1/4、4/4（[报告](docs/evaluation_runs/enterprise/enterprise-dev-20261120/report.md)）；E1/E2 为 4/6、5/6（[可靠性报告](docs/evaluation_runs/enterprise/enterprise-reliability-20261120/report.md)）；V1.0 固定端到端用例 11/11、恢复 6/6（[发布验收](docs/evaluation_runs/release/v1.0.0/report.md)）。这些小样本仅用于相应历史功能验收，不能外推总体效果或生产性能。
 
 可选 Ragas 在独立环境中复核既有回答，记录附加审阅用量。该命令只接受本机 Ollama，评分单列。运行前用实际目录替换示例中的 `runs/<运行ID>`。
 
