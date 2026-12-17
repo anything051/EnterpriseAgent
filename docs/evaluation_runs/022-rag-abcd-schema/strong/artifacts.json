@@ -1,0 +1,40 @@
+{
+  "archived_files": {
+    "config.json": {
+      "bytes": 8912,
+      "sha256": "a65b1b60a2c4c6678ca555fb882ccbdca3d0e0ba1b3f50981b40939af9323442"
+    },
+    "failures.md": {
+      "bytes": 1998,
+      "sha256": "661961f1ea4f34133f1f20433650b74ab89e5b10e747e3265f6a9bf547c374b8"
+    },
+    "metrics.json": {
+      "bytes": 15085,
+      "sha256": "6118a0db0fd5a709ed4fe25cae2291080d369dcb7393bb655a64dbee6eda8b36"
+    },
+    "report.md": {
+      "bytes": 754,
+      "sha256": "19b11569f04068f4f1e94744c560dd991eb92201820399ad1abd5cbfcc5ec9b5"
+    },
+    "scored-summary.jsonl": {
+      "bytes": 128621,
+      "sha256": "14b08d7dc346b7d881f92c5c2e7a264d9546a0e93ed6a40b09d2aed20b737b74"
+    },
+    "verification.json": {
+      "bytes": 890,
+      "sha256": "07b2af4ecde3066001398fe0c08ee08284b95f7c5fe2732e4cd550be778a714d"
+    }
+  },
+  "groups": {
+    "D": 120
+  },
+  "raw_samples": {
+    "archived": false,
+    "bytes": 1122614,
+    "reason": "Source samples exceed the repository's 1 MB single-file limit and include full question/answer/source text.",
+    "sha256": "c2e55591239f4989b47b3a9515143a1ee696f9c07429eaa39a06bd3655167baf"
+  },
+  "rows": 120,
+  "run_id": "rag-abcd-schema-strong-20261217",
+  "split": "development"
+}

@@ -140,7 +140,7 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     yield work.record(group, question, base)
     if not hybrid:
         return
-    if not draft.claims:
+    if not candidates:
         yield work.record("C", question, base)
         yield work.record("D", question, base)
         return
@@ -148,12 +148,12 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     try:
         with _timed(work.phases, "review"):
             bound = answer_from_draft(draft, candidates, scope.id, answer_id, keep_unbound=True)
-            if bound.citations:
+            if reviewed:
                 work.usage["semantic"] = Counts()
                 judgment = chat.review(question.question, bound, reviewed)
                 for name, usage in (("semantic", judgment.semantic_usage), ("coverage", judgment.coverage_usage)):
                     if usage is not None:
-                        work.usage[name] = Counts(input=usage.input, output=usage.output)
+                        work.usage[name] = Counts(input=usage.input, output=usage.output, calls=usage.calls)
             else:
                 judgment = JudgmentBatch(coverage="uncertain", claims=[])
     except EXPECTED_FAILURES as exc:
@@ -164,12 +164,15 @@ def _evaluate(question: Question, scope: Scope, retriever: Retriever, chat,
     for item, mode in (("C", "annotate"), ("D", "gate")):
         with _timed(work.phases, "policy"):
             verdict = validate_answer(bound, reviewed, judgment.claims, mode, chat.version,
-                                      coverage=judgment.coverage)
+                                      coverage=judgment.coverage, issue=judgment.issue, review_error=judgment.review_error)
         yield work.record(item, question, verdict)
 
 
 def run_cases(dataset: Dataset, store, embedding, chat, profile, reranker,
-              scope: Scope, *, questions: list[Question], seed: int):
+              scope: Scope, *, questions: list[Question], seed: int,
+              groups: tuple[Group, ...] = ("A", "B", "C", "D")):
+    if not groups or len(set(groups)) != len(groups) or any(group not in ("A", "B", "C", "D") for group in groups):
+        raise ValueError("Select one or more unique A-D groups")
     sources = _prepare(dataset, store, embedding, chat, profile, scope)
     dense = Retriever(store, embedding, profile)
     mixed = Retriever(store, embedding, profile, mode="hybrid", reranker=reranker)
@@ -180,4 +183,8 @@ def run_cases(dataset: Dataset, store, embedding, chat, profile, reranker,
         order = [(False, dense), (True, mixed)]
         rng.shuffle(order)
         for hybrid, retriever in order:
-            yield from _evaluate(question, scope, retriever, chat, sources, hybrid=hybrid)
+            if (hybrid and not set(groups).intersection(("B", "C", "D"))) or (not hybrid and "A" not in groups):
+                continue
+            for record in _evaluate(question, scope, retriever, chat, sources, hybrid=hybrid):
+                if record.group in groups:
+                    yield record

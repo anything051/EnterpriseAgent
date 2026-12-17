@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from enterprise_rag.evaluation.schema import Question, Record, Span, load_dataset
+from enterprise_rag.evaluation.schema import Question, Record, Span, load_dataset, load_development_export
 from enterprise_rag.evaluation.scoring import aggregate, covers, score
 
 
@@ -117,3 +117,116 @@ def test_offline_summarize_rebuilds_identical_files(tmp_path):
     first = [path.read_bytes() for path in files]
     summarize(tmp_path)
     assert [path.read_bytes() for path in files] == first
+
+
+def test_expanded_development_set_preserves_old_questions_and_adds_controls():
+    old = load_dataset("data/course_rag/evaluation/v0.3.0")
+    expanded = load_dataset("data/course_rag/evaluation/v0.4.0")
+    assert len(expanded.questions) == 30 and len(expanded.documents) == 10
+    assert expanded.questions[:10] == old.questions
+    assert {q.split for q in expanded.questions} == {"development"}
+    assert sum(q.expected_refusal == "expired" for q in expanded.questions) == 5
+    assert sum(q.expected_refusal == "conflict" for q in expanded.questions) == 3
+    assert len([q for q in expanded.questions if "historical-control" in q.tags and q.answerable]) == 2
+
+
+def test_v041_development_loader_never_opens_holdout_or_combined_export(monkeypatch):
+    from pathlib import Path
+
+    root = Path("data/course_rag/evaluation/v0.4.1").resolve()
+    original = Path.read_bytes
+    opened = []
+
+    def guarded_read(path):
+        resolved = path.resolve()
+        if resolved.is_relative_to(root):
+            relative = resolved.relative_to(root).as_posix()
+            opened.append(relative)
+            if relative in {"holdout.jsonl", "questions.jsonl", "manifest.json", "split_lock.json"}:
+                raise AssertionError(f"development loader touched locked or combined input: {relative}")
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", guarded_read)
+    dataset = load_development_export(root)
+    assert len(dataset.questions) == 120
+    assert all(question.split == "development" for question in dataset.questions)
+    assert "development.jsonl" in opened
+    assert all(not entry.id.startswith("syn_holdout_") for entry in dataset.manifest.documents)
+    assert all(path.startswith("corpus/synthetic/development_") for path in opened
+               if path.startswith("corpus/synthetic/"))
+
+
+def test_refusal_reason_and_review_faults_are_scored_independently():
+    from enterprise_rag.core.citations import insufficient
+
+    q = Question(id="expired", question="现在规则？", gold_answer="", tags=["expired"], answerable=False,
+                 expected_refusal="expired")
+    r = Question(id="partial", question="期限和人数？", gold_answer="", tags=["partial"], answerable=False,
+                 expected_refusal="partial")
+    groups = aggregate([
+        record("D", q, "insufficient_evidence", answer=insufficient(uuid4(), "expired_evidence"),
+               usage={"semantic": {"calls": 2}}),
+        record("D", r, "insufficient_evidence", answer=insufficient(uuid4(), "review_unavailable")),
+        record("C", q, "insufficient_evidence", answer=insufficient(uuid4(), "no_draft")),
+    ])["groups"]
+    assert groups["D"]["correct_refusal"]["value"] == 0.5
+    assert groups["D"]["refusal_reason_accuracy"]["value"] == 0.5
+    assert groups["D"]["review_unavailable"] == 1
+    assert groups["D"]["usage"]["semantic"]["calls"] == 2
+    assert groups["D"]["usage"]["semantic"]["input"]["missing"] == 2
+    assert groups["C"]["correct_refusal"]["value"] == 1
+    assert groups["C"]["refusal_reason_accuracy"]["value"] == 0
+    assert groups["C"]["refusal_reason_breakdown"] == {"expired": {"no_answer": 1}}
+
+
+def test_hybrid_review_checks_question_issue_for_unbound_claims():
+    from enterprise_rag.core.citations import Candidate, DocumentLocator
+    from enterprise_rag.core.documents import Scope
+    from enterprise_rag.core.generation import Draft, DraftClaim, GeneratedDraft
+    from enterprise_rag.core.ranking import RetrievalTrace
+    from enterprise_rag.core.retrieval import SearchResult
+    from enterprise_rag.core.validation import IssueEvidence, JudgmentBatch, QuestionIssue
+    from enterprise_rag.evaluation.runner import Source, _evaluate
+
+    scope = Scope("fixture", "course")
+    text = "本规则已于 2025 年末废止。"
+    document_id, version_id, unit_id = uuid4(), uuid4(), uuid4()
+    item = Candidate(evidence_id="E1", scope_id=scope.id, source_id=document_id,
+                     source_text=text, content=text,
+                     locator=DocumentLocator(version_id=version_id, unit_id=unit_id, chunk_id=uuid4(),
+                                             parser_profile_id="fixture", paragraph_id="p1", start=0,
+                                             end=len(text)))
+    trace = RetrievalTrace(mode="hybrid", strategy="hybrid_reranked")
+
+    class RetrieverFixture:
+        def retrieve(self, _scope, _question, _k, *, review_k):
+            assert review_k > 0
+            return SearchResult([item], [item], trace)
+
+    class ChatFixture:
+        version = "fixture:v1"
+
+        def __init__(self):
+            self.review_calls = 0
+
+        def generate(self, _question, _candidates):
+            return GeneratedDraft(Draft(claims=[DraftClaim(text="无法确定现行规则。", evidence_ids=[])]), 0, 0)
+
+        def review(self, _question, answer, candidates):
+            self.review_calls += 1
+            assert answer.claims and not answer.citations
+            assert candidates == [item]
+            return JudgmentBatch(claims=[], coverage="incomplete",
+                                 issue=QuestionIssue(kind="expired", evidence=[
+                                     IssueEvidence(evidence_id="E1", quote="废止")]))
+
+    question = Question(id="expired", question="现行规则是什么？", gold_answer="", tags=["fixture"],
+                        answerable=False, expected_refusal="expired")
+    chat = ChatFixture()
+    records = {row.group: row for row in _evaluate(
+        question, scope, RetrieverFixture(), chat,
+        {unit_id: Source("policy.md", document_id, version_id, "p1", text)}, hybrid=True,
+    )}
+    assert chat.review_calls == 1
+    assert records["C"].answer.verification.expired_evidence[0].content == text
+    assert records["D"].answer.refusal_reason == "expired_evidence"

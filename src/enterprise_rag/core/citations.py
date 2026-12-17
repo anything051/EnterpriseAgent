@@ -15,7 +15,7 @@ ValidationMode = Literal["off", "annotate", "gate"]
 Coverage = Literal["complete", "incomplete", "uncertain"]
 RefusalReason = Literal[
     "no_candidates", "no_draft", "missing_citations", "unsupported_claims", "contradictory_evidence",
-    "incomplete_answer",
+    "incomplete_answer", "expired_evidence", "review_unavailable",
 ]
 
 
@@ -91,6 +91,8 @@ class VerificationTrace(BaseModel):
     claims: list[ClaimCheck]
     coverage: Coverage
     conflict_evidence: list[Evidence] = Field(default_factory=list)
+    expired_evidence: list[Evidence] = Field(default_factory=list)
+    review_error: Literal["invalid_semantic_json", "invalid_coverage_json"] | None = None
 
 
 class Answer(BaseModel):
@@ -108,6 +110,8 @@ class Answer(BaseModel):
 def insufficient(answer_id: UUID, reason: RefusalReason = "missing_citations") -> Answer:
     messages = {
         "contradictory_evidence": "检索到的资料对关键事实存在冲突，无法给出可靠答案。",
+        "expired_evidence": "检索到的相关资料已过期，且没有找到可用的现行依据。",
+        "review_unavailable": "暂未能核验证据，请稍后重试。",
         "incomplete_answer": "现有资料不足以完整回答这个问题。",
     }
     message = messages.get(reason, "现有资料中没有足够的可引用证据回答这个问题。")

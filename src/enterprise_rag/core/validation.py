@@ -31,10 +31,28 @@ class ClaimJudgment(BaseModel):
     conflict_ids: list[str] = Field(max_length=10)
 
 
+class IssueEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    evidence_id: str
+    quote: str = Field(min_length=1, max_length=900)
+
+
+class QuestionIssue(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["expired", "conflict"]
+    evidence: list[IssueEvidence] = Field(min_length=1, max_length=10)
+
+
+ReviewError = Literal["invalid_semantic_json", "invalid_coverage_json"]
+
+
 class SemanticReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     claims: list[ClaimJudgment] = Field(max_length=8)
+    issue: QuestionIssue | None
 
 
 class CoveragePart(BaseModel):
@@ -59,10 +77,13 @@ class CoverageReport(BaseModel):
 class CallUsage(BaseModel):
     input: int | None = None
     output: int | None = None
+    calls: int = 1
 
 
 class JudgmentBatch(SemanticReview):
+    issue: QuestionIssue | None = None
     coverage: Coverage
+    review_error: ReviewError | None = None
     semantic_usage: CallUsage | None = None
     coverage_usage: CallUsage | None = None
 
@@ -85,7 +106,8 @@ def _exact_quote(item: Candidate, quote: str) -> QuoteSpan | None:
 
 
 def validate_answer(answer: Answer, candidates: list[Candidate], judgments: list[ClaimJudgment],
-                    mode: ReviewMode, version: str, *, coverage: Coverage) -> Answer:
+                    mode: ReviewMode, version: str, *, coverage: Coverage,
+                    issue: QuestionIssue | None = None, review_error: ReviewError | None = None) -> Answer:
     now = datetime.now(timezone.utc)
     allowed = {candidate.evidence_id: candidate for candidate in candidates}
     citations_by_claim = defaultdict(list)
@@ -135,12 +157,35 @@ def validate_answer(answer: Answer, candidates: list[Candidate], judgments: list
             conflicts_seen[evidence_id] = evidence_from_candidate(allowed[evidence_id])
         checked.append(check)
 
+    expired = {}
+    if issue is not None:
+        keys = {item.evidence_id for item in issue.evidence}
+        min_size = 2 if issue.kind == "conflict" else 1
+        anchors = {(allowed[item.evidence_id].locator.unit_id, quote.start, quote.end, quote.excerpt)
+                   for item in issue.evidence
+                   if item.evidence_id in allowed
+                   and (quote := _exact_quote(allowed[item.evidence_id], item.quote)) is not None}
+        if len(keys) == len(issue.evidence) == len(anchors) >= min_size:
+            items = {key: evidence_from_candidate(allowed[key]) for key in dict.fromkeys(
+                item.evidence_id for item in issue.evidence)}
+            if issue.kind == "conflict":
+                conflicts_seen.update(items)
+            else:
+                expired.update(items)
+
     trace = VerificationTrace(mode=mode, validator_version=version, checked_at=now, claims=checked,
-                              coverage=coverage, conflict_evidence=list(conflicts_seen.values()))
-    if not answer.citations or any(item.reason == "missing_citation" for item in checked):
-        result = insufficient(answer.answer_id, "missing_citations")
-    elif mode == "gate" and any(item.status == "contradicted" for item in checked):
+                              coverage=coverage, conflict_evidence=list(conflicts_seen.values()),
+                              expired_evidence=list(expired.values()), review_error=review_error)
+    if mode == "gate" and conflicts_seen:
         result = insufficient(answer.answer_id, "contradictory_evidence")
+    elif mode == "gate" and expired:
+        result = insufficient(answer.answer_id, "expired_evidence")
+    elif mode == "gate" and review_error is not None:
+        result = insufficient(answer.answer_id, "review_unavailable")
+    elif not answer.claims:
+        result = answer.model_copy()
+    elif not answer.citations or any(item.reason == "missing_citation" for item in checked):
+        result = insufficient(answer.answer_id, "missing_citations")
     elif mode == "gate" and any(item.status != "supported" for item in checked):
         result = insufficient(answer.answer_id, "unsupported_claims")
     elif mode == "gate" and coverage != "complete":

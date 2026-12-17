@@ -1,0 +1,317 @@
+[
+  {
+    "id": "holdout-spec-answer-01",
+    "category": "answerable",
+    "question": "宽度为 10 的行优先栅格中，坐标 (x=3, y=2) 对应从 0 开始的线性像素索引是多少？",
+    "gold_answer": "23",
+    "points": ["行优先索引等于 y×宽度+x", "结果为 23"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_core", "quote": "行优先栅格的线性像素索引为 y × 图像宽度 + x；坐标从 0 开始。", "role": "support"}],
+    "facts": [{"id": "pixel-index", "patterns": ["23"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-02",
+    "category": "answerable",
+    "question": "按给定的线性混合公式，前景通道值 80、背景值 40、前景不透明度 0.25 时，输出通道值是多少？",
+    "gold_answer": "50",
+    "points": ["使用 alpha×前景+(1-alpha)×背景", "输出为 50"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_alpha", "quote": "线性通道混合：输出值 = α × 前景值 + (1 − α) × 背景值。", "role": "support"}],
+    "facts": [{"id": "alpha-blend", "patterns": ["50"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-03",
+    "category": "answerable",
+    "question": "若信号最高频率为 18 Hz，依照采样定理，采样频率至少应为多少？",
+    "gold_answer": "36 Hz",
+    "points": ["采样频率至少是最高信号频率的两倍", "至少 36 Hz"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_sampling", "quote": "为避免混叠，采样频率必须不小于信号最高频率的两倍。", "role": "support"}],
+    "facts": [{"id": "nyquist-bound", "patterns": ["36\\s*Hz"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-04",
+    "category": "answerable",
+    "question": "8 位显示通道按区间 [0,255] 截断时，输入值 -8、300、128 分别变成什么？",
+    "gold_answer": "0、255、128",
+    "points": ["低于 0 的值截为 0", "高于 255 的值截为 255", "区间内的 128 保持不变"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_core", "quote": "8 位无符号显示通道将小于 0 的值截为 0，将大于 255 的值截为 255，其余值保持原值。", "role": "support"}],
+    "facts": [{"id": "channel-clamp", "patterns": ["0\\s*[,，、]\\s*255\\s*[,，、]\\s*128"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-05",
+    "category": "answerable",
+    "question": "无权图中要找边数最少的路径，应优先采用深度优先搜索还是广度优先搜索？",
+    "gold_answer": "广度优先搜索",
+    "points": ["无权图最短路径可用广度优先搜索", "不应以深度优先搜索替代该保证"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_graph", "quote": "在无权图中，广度优先搜索按边数递增访问顶点，因此首次到达目标时得到边数最少的路径；深度优先搜索不保证这一性质。", "role": "support"}],
+    "facts": [{"id": "unweighted-shortest-path", "patterns": ["广度优先搜索"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-06",
+    "category": "answerable",
+    "question": "图像使用 4:2:0 色度抽样时，相对亮度平面，色度平面的水平和垂直分辨率各是多少？",
+    "gold_answer": "水平和垂直分辨率各为一半",
+    "points": ["水平方向减半", "垂直方向减半"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_sampling", "quote": "4:2:0 色度抽样在每个 2×2 亮度区域共享一组色度样本，故两个方向的色度分辨率各为亮度的一半。", "role": "support"}],
+    "facts": [{"id": "chroma-subsampling", "patterns": ["水平.*一半", "垂直.*一半"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-07",
+    "category": "answerable",
+    "question": "多重采样抗锯齿如何合并同一像素覆盖范围内的样本？",
+    "gold_answer": "在多个覆盖位置采样，再合并这些样本以估计像素覆盖度",
+    "points": ["使用多个覆盖位置采样", "合并样本以估计覆盖度"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_graphics_sampling", "quote": "多重采样抗锯齿在像素覆盖区域内的多个位置测试几何覆盖，再合并样本来估计边缘覆盖度。", "role": "support"}],
+    "facts": [{"id": "msaa", "patterns": ["多个覆盖位置", "覆盖度"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-08",
+    "category": "answerable",
+    "question": "并行程序的串行工作占比为 0.25 时，按 Amdahl 定律，处理器数趋于无穷时的加速比上限是多少？",
+    "gold_answer": "4 倍",
+    "points": ["极限加速比为串行占比的倒数", "上限为 4 倍"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_parallel_models", "quote": "Amdahl 定律给出的无限处理器加速比上限为 1 除以不可并行的串行工作占比。", "role": "support"}],
+    "facts": [{"id": "amdahl-bound", "patterns": ["4\\s*倍"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-09",
+    "category": "answerable",
+    "question": "某并行任务总工作量为 120 个单位、关键路径长度为 20 个单位；按 W/S 定义计算的平均并行度是多少？",
+    "gold_answer": "6",
+    "points": ["平均并行度为总工作量除以关键路径长度", "结果为 6"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_parallel_models", "quote": "依赖图的平均并行度定义为总工作量 W 除以关键路径长度 S。", "role": "support"}],
+    "facts": [{"id": "parallelism-ratio", "patterns": ["(?<!\\d)6(?!\\d)"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-10",
+    "category": "answerable",
+    "question": "若任务 B 必须读取任务 A 写出的结果，即使两者耗时相同，调度器能否安全地同时启动 A 和 B？",
+    "gold_answer": "不能；必须先完成 A，再启动依赖它的 B",
+    "points": ["B 依赖 A 的输出", "必须先完成 A，再运行 B"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_parallel_models", "quote": "若任务 B 读取任务 A 产生的数据，则 A→B 是先行依赖；调度器不得在 A 完成前启动 B。", "role": "support"}],
+    "facts": [{"id": "dependency-order", "patterns": ["先完成 A", "启动.*B"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-11",
+    "category": "answerable",
+    "question": "fork/join 程序在 join 点需要等待哪些分支？",
+    "gold_answer": "等待所有已 fork 出且被 join 覆盖的分支完成，父任务再继续",
+    "points": ["join 等待其覆盖的全部分支", "单个分支完成不足以越过 join"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_parallel_models", "quote": "fork/join 语义要求 join 等待该同步点覆盖的所有子任务完成后，父任务才可继续。", "role": "support"}],
+    "facts": [{"id": "fork-join", "patterns": ["所有.*分支完成", "父任务.*继续"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-12",
+    "category": "answerable",
+    "question": "样本值为 2、5、9、12 时，中位数是多少？",
+    "gold_answer": "7",
+    "points": ["偶数个有序观测取中间两值的均值", "结果为 7"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_statistics", "quote": "偶数个有序观测的样本中位数是位于中央的两个观测值的算术平均。", "role": "support"}],
+    "facts": [{"id": "median", "patterns": ["(?<!\\d)7(?!\\d)"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-13",
+    "category": "answerable",
+    "question": "观测值为 2、4、6 时，按分母 n−1 计算的无偏样本方差是多少？",
+    "gold_answer": "4",
+    "points": ["样本均值为 4", "离均差平方和为 8", "除以 n−1 得 4"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_statistics", "quote": "无偏样本方差 s² = Σ(xᵢ−x̄)²/(n−1)，分母使用样本数减一。", "role": "support"}],
+    "facts": [{"id": "sample-variance", "patterns": ["(?<!\\d)4(?!\\d)"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-14",
+    "category": "answerable",
+    "question": "对同一总体反复抽样所构造的 95% 置信区间，正确的频率学派解释是什么？",
+    "gold_answer": "若重复抽样并按相同方法构造区间，约 95% 的区间会覆盖固定的总体参数",
+    "points": ["总体参数固定", "长期重复覆盖率约为 95%", "不把单个已算区间解释为参数有 95% 概率落在其中"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_statistics", "quote": "95% 置信程序的覆盖率含义是：在条件相同的重复抽样中，约 95% 的构造区间覆盖固定的总体参数；它不表示已观察到的单个区间有 95% 概率包含该参数。", "role": "support"}],
+    "facts": [{"id": "confidence-coverage", "patterns": ["重复抽样", "95%", "固定.*总体参数"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-15",
+    "category": "answerable",
+    "question": "20 个暖机运行中有 8 个触发告警；按经验条件概率估计，暖机条件下的告警率是多少？",
+    "gold_answer": "0.4（40%）",
+    "points": ["条件概率用暖机时的告警次数除以暖机运行次数", "8/20=0.4，即 40%"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_statistics", "quote": "条件概率的经验估计以满足条件的观测为分母：P(A|B) = 同时满足 A 与 B 的次数 / 满足 B 的次数。", "role": "support"}],
+    "facts": [{"id": "conditional-rate", "patterns": ["0\\.4", "40\\s*%"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-answer-16",
+    "category": "answerable",
+    "question": "分支代码 `if score >= 80: distinction; elif score >= 60: pass; else: retry` 对 score=60 返回什么？",
+    "gold_answer": "pass",
+    "points": ["第一条件不满足", "第二条件包含等于 60", "返回 pass"],
+    "expected_refusal": null,
+    "sources": [{"document": "syn_holdout_symbolic_programs", "quote": "分级伪代码：若 score ≥ 80 返回 distinction；否则若 score ≥ 60 返回 pass；其余返回 retry。分支按书写顺序判定。", "role": "support"}],
+    "facts": [{"id": "branch-boundary", "patterns": ["pass"], "source_indices": [0]}]
+  },
+  {
+    "id": "holdout-spec-no-basis-01",
+    "category": "no_basis",
+    "question": "只给出图像宽高而没有任何前景/背景像素值，能否计算指定像素的混合颜色？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "no_answer",
+    "sources": [{"document": "syn_holdout_missing_inputs", "quote": "图形练习只登记了画布宽高；未保存前景值、背景值或逐像素颜色矩阵，因此不能据此计算混合颜色。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-no-basis-02",
+    "category": "no_basis",
+    "question": "任务清单只写有 12 个阶段，没有各阶段工期和依赖关系；能否算出项目关键路径时长？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "no_answer",
+    "sources": [{"document": "syn_holdout_missing_inputs", "quote": "并行练习存档仅含阶段总数 12；阶段持续时间表及先后依赖图均未提交，关键路径时长无法确定。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-no-basis-03",
+    "category": "no_basis",
+    "question": "记录仅给出样本数 n=8，没有原始观测、均值或平方和，能否恢复样本方差？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "no_answer",
+    "sources": [{"document": "syn_holdout_missing_inputs", "quote": "统计工作表仅登记 n=8；原始观测、样本均值和离均差平方和均缺失，未提供方差所需的充分统计量。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-no-basis-04",
+    "category": "no_basis",
+    "question": "伪代码中的 `mode` 既未赋值也没有配置记录，实际会选择哪个执行分支？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "no_answer",
+    "sources": [{"document": "syn_holdout_missing_inputs", "quote": "分支追踪样例注明 mode 在调用前未初始化，附带配置文件也未记录该字段；执行路径取决于缺失输入。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-no-basis-05",
+    "category": "no_basis",
+    "question": "只知道两组各有 10 次运行，没有各组成功次数，能否判断哪组成功率更高？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "no_answer",
+    "sources": [{"document": "syn_holdout_missing_inputs", "quote": "对照记录只有两组运行次数各为 10；成功/失败标签未采集，故两组成功率及其高低无法计算。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-expired-01",
+    "category": "expired",
+    "question": "本期图像几何校正应采用什么像素宽高比？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "expired",
+    "sources": [{"document": "syn_holdout_retired_graphics", "quote": "旧版图形校正规程曾假设像素为正方形；该假设已废止，资料没有公布现行像素宽高比。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-expired-02",
+    "category": "expired",
+    "question": "当前并行作业的调度是否仍按旧版静态优先级规则执行？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "expired",
+    "sources": [{"document": "syn_holdout_retired_parallel", "quote": "旧版并行作业说明采用固定静态优先级；此规则已撤销，档案未记录替代调度策略。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-expired-03",
+    "category": "expired",
+    "question": "现行图形验收对帧率稳定性的判定条件是什么？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "expired",
+    "sources": [{"document": "syn_holdout_retired_graphics", "quote": "早期图形验收曾要求每个场景达到 60 帧/秒；该门槛已废止，当前验收材料没有给出新的稳定性条件。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-expired-04",
+    "category": "expired",
+    "question": "当前统计报告应按什么旧版离群值规则筛除观测？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "expired",
+    "sources": [{"document": "syn_holdout_retired_statistics", "quote": "旧版报告曾将超过均值三倍标准差的点自动剔除；该处理规则已停用，未发布现行离群值政策。", "role": "refusal_basis"}],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-conflict-01",
+    "category": "conflict",
+    "question": "同一图形处理阶段的两份同级规程对颜色混合和伽马校正顺序说法相反，应该采用哪一个顺序？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "conflict",
+    "sources": [
+      {"document": "syn_holdout_conflict_graphics_a", "quote": "图形阶段甲（同级材料，未声明优先级）：必须先进行伽马校正，再混合前景与背景颜色。", "role": "conflict_source"},
+      {"document": "syn_holdout_conflict_graphics_b", "quote": "图形阶段乙（同级材料，未声明优先级）：必须先在线性空间混合前景与背景颜色，再进行伽马校正。", "role": "conflict_source"}
+    ],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-conflict-02",
+    "category": "conflict",
+    "question": "同一并行运行配置的同级材料分别要求允许和禁止任务迁移，能否确定工作线程可否迁移？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "conflict",
+    "sources": [
+      {"document": "syn_holdout_conflict_parallel_a", "quote": "运行配置甲（同级材料，未声明优先级）：工作窃取已启用，空闲工作线程可以迁移并领取其他队列中的任务。", "role": "conflict_source"},
+      {"document": "syn_holdout_conflict_parallel_b", "quote": "运行配置乙（同级材料，未声明优先级）：工作线程固定绑定原队列，严禁迁移或从其他队列领取任务。", "role": "conflict_source"}
+    ],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-conflict-03",
+    "category": "conflict",
+    "question": "两份同级统计方案对已核实的极端观测分别要求原样保留和缩尾处理；本轮报告应如何处理该观测？",
+    "gold_answer": "",
+    "points": [],
+    "expected_refusal": "conflict",
+    "sources": [
+      {"document": "syn_holdout_conflict_statistics_a", "quote": "统计方案甲（同级材料，未声明优先级）：经数据核验为真实值的极端观测必须保留，不得改写。", "role": "conflict_source"},
+      {"document": "syn_holdout_conflict_statistics_b", "quote": "统计方案乙（同级材料，未声明优先级）：所有超过预登记界限的观测必须缩尾替换，无论其是否为真实值。", "role": "conflict_source"}
+    ],
+    "facts": []
+  },
+  {
+    "id": "holdout-spec-cross-01",
+    "category": "cross_document",
+    "question": "依据场景记录中的前景/背景值和独立混合规程的公式，输出通道值是多少？",
+    "gold_answer": "90",
+    "points": ["取 α=0.4、前景值 150、背景值 50", "代入 αF+(1−α)B", "输出为 90"],
+    "expected_refusal": null,
+    "sources": [
+      {"document": "syn_holdout_join_graphics_scene", "quote": "场景 G-7 的通道输入为：前景值 150，背景值 50，不透明度 α=0.4。", "role": "support"},
+      {"document": "syn_holdout_join_graphics_rule", "quote": "跨模块混合规程规定输出通道值 = α × 前景值 + (1 − α) × 背景值。", "role": "support"}
+    ],
+    "facts": [{"id": "derived-channel", "patterns": ["(?<!\\d)90(?!\\d)"], "source_indices": [0, 1]}]
+  },
+  {
+    "id": "holdout-spec-cross-02",
+    "category": "cross_document",
+    "question": "运行记录给出 A、B 两任务的工期，调度约定要求它们并发后再运行 C；整个作业的最短完成时间是多少？",
+    "gold_answer": "13 毫秒",
+    "points": ["A 与 B 并发，等待较慢的 A 完成需 9 毫秒", "之后运行 C 需 4 毫秒", "总时长为 13 毫秒"],
+    "expected_refusal": null,
+    "sources": [
+      {"document": "syn_holdout_join_parallel_run", "quote": "作业 P-3 的运行工期：任务 A 为 9 毫秒，任务 B 为 5 毫秒，任务 C 为 4 毫秒。", "role": "support"},
+      {"document": "syn_holdout_join_parallel_rule", "quote": "调度约定：A 与 B 无相互依赖，可并发执行；C 必须等待 A、B 均完成后开始。忽略调度开销。", "role": "support"}
+    ],
+    "facts": [{"id": "joined-runtime", "patterns": ["13\\s*毫秒"], "source_indices": [0, 1]}]
+  }
+]

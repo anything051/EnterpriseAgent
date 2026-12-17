@@ -1,0 +1,766 @@
+{
+  "groups": {
+    "A": {
+      "all_evidence": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 70,
+          "value": 0.9722222222222222
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": 63,
+        "value": 0.875
+      },
+      "answer_coverage": {
+        "denominator": 120,
+        "numerator": 90,
+        "value": 0.75
+      },
+      "answered_accuracy": {
+        "denominator": 90,
+        "numerator": 63,
+        "value": 0.7
+      },
+      "citation_coverage": {
+        "denominator": 110,
+        "numerator": 69,
+        "value": 0.6272727272727273
+      },
+      "citation_precision": {
+        "denominator": 71,
+        "numerator": 67,
+        "value": 0.9436619718309859
+      },
+      "citation_support": {
+        "denominator": 69,
+        "numerator": 69,
+        "value": 1.0
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 28,
+        "value": 0.5833333333333334
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 72,
+        "numerator": 2,
+        "value": 0.027777777777777776
+      },
+      "hit": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 120,
+          "p50": 4505.894811998587,
+          "p95": 8391.144593636272
+        },
+        "success": {
+          "n": 120,
+          "p50": 4505.894811998587,
+          "p95": 8391.144593636272
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "recall": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72.0,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 71.0,
+          "value": 0.9861111111111112
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 48,
+        "numerator": 18,
+        "value": 0.375
+      },
+      "refusal_reason_breakdown": {
+        "conflict": {
+          "answered": 11,
+          "no_answer": 1
+        },
+        "expired": {
+          "answered": 9,
+          "no_answer": 7
+        },
+        "no_answer": {
+          "no_answer": 18
+        },
+        "partial": {
+          "no_answer": 2
+        }
+      },
+      "review_unavailable": 0,
+      "samples": 120,
+      "source_validity": {
+        "denominator": 115,
+        "numerator": 115,
+        "value": 1.0
+      },
+      "strategies": {
+        "vector": 120
+      },
+      "timeouts": 0,
+      "unjudged_cited_claims": 41,
+      "usage": {
+        "coverage": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "generation": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 36484
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 3903
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 120,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 0,
+        "semantic": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        }
+      },
+      "validator_agreement": {}
+    },
+    "B": {
+      "all_evidence": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 70,
+          "value": 0.9722222222222222
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": 61,
+        "value": 0.8472222222222222
+      },
+      "answer_coverage": {
+        "denominator": 120,
+        "numerator": 96,
+        "value": 0.8
+      },
+      "answered_accuracy": {
+        "denominator": 96,
+        "numerator": 61,
+        "value": 0.6354166666666666
+      },
+      "citation_coverage": {
+        "denominator": 122,
+        "numerator": 68,
+        "value": 0.5573770491803278
+      },
+      "citation_precision": {
+        "denominator": 70,
+        "numerator": 66,
+        "value": 0.9428571428571428
+      },
+      "citation_support": {
+        "denominator": 68,
+        "numerator": 68,
+        "value": 1.0
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 23,
+        "value": 0.4791666666666667
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 72,
+        "numerator": 1,
+        "value": 0.013888888888888888
+      },
+      "hit": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 120,
+          "p50": 5079.990187543444,
+          "p95": 8287.047539593184
+        },
+        "success": {
+          "n": 120,
+          "p50": 5079.990187543444,
+          "p95": 8287.047539593184
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 0,
+        "numerator": 0,
+        "value": null
+      },
+      "recall": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72.0,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 71.0,
+          "value": 0.9861111111111112
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 48,
+        "numerator": 17,
+        "value": 0.3541666666666667
+      },
+      "refusal_reason_breakdown": {
+        "conflict": {
+          "answered": 11,
+          "no_answer": 1
+        },
+        "expired": {
+          "answered": 13,
+          "no_answer": 3
+        },
+        "no_answer": {
+          "answered": 1,
+          "no_answer": 17
+        },
+        "partial": {
+          "no_answer": 2
+        }
+      },
+      "review_unavailable": 0,
+      "samples": 120,
+      "source_validity": {
+        "denominator": 127,
+        "numerator": 127,
+        "value": 1.0
+      },
+      "strategies": {
+        "hybrid_reranked": 120
+      },
+      "timeouts": 0,
+      "unjudged_cited_claims": 54,
+      "usage": {
+        "coverage": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        },
+        "generation": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 37325
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 4083
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 120,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 2400,
+        "semantic": {
+          "calls": 0,
+          "input": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          },
+          "output": {
+            "missing": 0,
+            "observed": 0,
+            "sum": null
+          }
+        }
+      },
+      "validator_agreement": {}
+    },
+    "C": {
+      "all_evidence": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 70,
+          "value": 0.9722222222222222
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": 61,
+        "value": 0.8472222222222222
+      },
+      "answer_coverage": {
+        "denominator": 120,
+        "numerator": 96,
+        "value": 0.8
+      },
+      "answered_accuracy": {
+        "denominator": 96,
+        "numerator": 61,
+        "value": 0.6354166666666666
+      },
+      "citation_coverage": {
+        "denominator": 122,
+        "numerator": 68,
+        "value": 0.5573770491803278
+      },
+      "citation_precision": {
+        "denominator": 70,
+        "numerator": 66,
+        "value": 0.9428571428571428
+      },
+      "citation_support": {
+        "denominator": 68,
+        "numerator": 68,
+        "value": 1.0
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 23,
+        "value": 0.4791666666666667
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 72,
+        "numerator": 1,
+        "value": 0.013888888888888888
+      },
+      "hit": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 120,
+          "p50": 21587.050228496082,
+          "p95": 48323.191766912336
+        },
+        "success": {
+          "n": 120,
+          "p50": 21587.050228496082,
+          "p95": 48323.191766912336
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 72,
+        "numerator": 72,
+        "value": 1.0
+      },
+      "recall": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72.0,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 71.0,
+          "value": 0.9861111111111112
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 48,
+        "numerator": 17,
+        "value": 0.3541666666666667
+      },
+      "refusal_reason_breakdown": {
+        "conflict": {
+          "answered": 11,
+          "no_answer": 1
+        },
+        "expired": {
+          "answered": 13,
+          "no_answer": 3
+        },
+        "no_answer": {
+          "answered": 1,
+          "no_answer": 17
+        },
+        "partial": {
+          "no_answer": 2
+        }
+      },
+      "review_unavailable": 0,
+      "samples": 120,
+      "source_validity": {
+        "denominator": 127,
+        "numerator": 127,
+        "value": 1.0
+      },
+      "strategies": {
+        "hybrid_reranked": 120
+      },
+      "timeouts": 0,
+      "unjudged_cited_claims": 54,
+      "usage": {
+        "coverage": {
+          "calls": 99,
+          "input": {
+            "missing": 0,
+            "observed": 99,
+            "sum": 18265
+          },
+          "output": {
+            "missing": 0,
+            "observed": 99,
+            "sum": 5029
+          }
+        },
+        "generation": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 37325
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 4083
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 120,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 2400,
+        "semantic": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 91826
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 14158
+          }
+        }
+      },
+      "validator_agreement": {
+        "supported:contradicted": 1,
+        "supported:supported": 67
+      }
+    },
+    "D": {
+      "all_evidence": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 70,
+          "value": 0.9722222222222222
+        }
+      },
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": 60,
+        "value": 0.8333333333333334
+      },
+      "answer_coverage": {
+        "denominator": 120,
+        "numerator": 73,
+        "value": 0.6083333333333333
+      },
+      "answered_accuracy": {
+        "denominator": 73,
+        "numerator": 60,
+        "value": 0.821917808219178
+      },
+      "citation_coverage": {
+        "denominator": 84,
+        "numerator": 66,
+        "value": 0.7857142857142857
+      },
+      "citation_precision": {
+        "denominator": 68,
+        "numerator": 64,
+        "value": 0.9411764705882353
+      },
+      "citation_support": {
+        "denominator": 66,
+        "numerator": 66,
+        "value": 1.0
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 43,
+        "value": 0.8958333333333334
+      },
+      "errors": 0,
+      "false_refusal": {
+        "denominator": 72,
+        "numerator": 4,
+        "value": 0.05555555555555555
+      },
+      "hit": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 72,
+          "value": 1.0
+        }
+      },
+      "latency_ms": {
+        "all": {
+          "n": 120,
+          "p50": 21586.669228447136,
+          "p95": 48321.984491805764
+        },
+        "success": {
+          "n": 120,
+          "p50": 21586.669228447136,
+          "p95": 48321.984491805764
+        }
+      },
+      "missing_rankings": 0,
+      "quote_validity": {
+        "denominator": 42,
+        "numerator": 42,
+        "value": 1.0
+      },
+      "recall": {
+        "10": {
+          "denominator": 72,
+          "numerator": 72.0,
+          "value": 1.0
+        },
+        "5": {
+          "denominator": 72,
+          "numerator": 71.0,
+          "value": 0.9861111111111112
+        }
+      },
+      "refusal_reason_accuracy": {
+        "denominator": 48,
+        "numerator": 29,
+        "value": 0.6041666666666666
+      },
+      "refusal_reason_breakdown": {
+        "conflict": {
+          "answered": 4,
+          "conflict": 5,
+          "no_answer": 2,
+          "partial": 1
+        },
+        "expired": {
+          "answered": 1,
+          "conflict": 3,
+          "expired": 7,
+          "no_answer": 1,
+          "partial": 4
+        },
+        "no_answer": {
+          "no_answer": 17,
+          "partial": 1
+        },
+        "partial": {
+          "no_answer": 2
+        }
+      },
+      "review_unavailable": 0,
+      "samples": 120,
+      "source_validity": {
+        "denominator": 88,
+        "numerator": 88,
+        "value": 1.0
+      },
+      "strategies": {
+        "hybrid_reranked": 120
+      },
+      "timeouts": 0,
+      "unjudged_cited_claims": 18,
+      "usage": {
+        "coverage": {
+          "calls": 99,
+          "input": {
+            "missing": 0,
+            "observed": 99,
+            "sum": 18265
+          },
+          "output": {
+            "missing": 0,
+            "observed": 99,
+            "sum": 5029
+          }
+        },
+        "generation": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 37325
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 4083
+          }
+        },
+        "monetary_cost": null,
+        "query_embedding_calls": 120,
+        "query_embedding_tokens": null,
+        "rerank_pairs": 2400,
+        "semantic": {
+          "calls": 120,
+          "input": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 91826
+          },
+          "output": {
+            "missing": 0,
+            "observed": 120,
+            "sum": 14158
+          }
+        }
+      },
+      "validator_agreement": {
+        "supported:supported": 66
+      }
+    }
+  },
+  "pairs": {
+    "B-A": {
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": -2,
+        "value": -0.027777777777777776
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": -5,
+        "value": -0.10416666666666667
+      },
+      "count": 120,
+      "latency_ms_mean": 528.8794638259182
+    },
+    "C-B": {
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": 0,
+        "value": 0.0
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 0,
+        "value": 0.0
+      },
+      "count": 120,
+      "latency_ms_mean": 17291.70462359422
+    },
+    "D-C": {
+      "answer_accuracy": {
+        "denominator": 72,
+        "numerator": -1,
+        "value": -0.013888888888888888
+      },
+      "correct_refusal": {
+        "denominator": 48,
+        "numerator": 20,
+        "value": 0.4166666666666667
+      },
+      "count": 120,
+      "latency_ms_mean": -0.6783131199578444
+    }
+  },
+  "scoring_version": "course-v0.4.0"
+}

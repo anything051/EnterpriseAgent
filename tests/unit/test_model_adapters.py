@@ -82,3 +82,37 @@ def test_openai_adapter_with_provider_protocol_and_no_network():
         result = generator.generate("meaning?", [ev])
         assert result.draft.claims[0].evidence_ids == ["real-id"]
         assert (result.input_tokens, result.output_tokens) == (11, 3)
+
+
+def test_openai_review_validates_schema_and_recovers_after_malformed_json():
+    from enterprise_rag.core.citations import insufficient
+
+    calls = []
+    text = "已于 2025 年末废止"
+    candidate = Candidate(evidence_id="current-scope-id", scope_id="app:scope", source_id=uuid4(),
+                          locator=DocumentLocator(version_id=uuid4(), parser_profile_id="fixture",
+                                                  unit_id=uuid4(), paragraph_id="p1", start=0, end=len(text),
+                                                  chunk_id=uuid4()), content=text, source_text=text)
+
+    def send(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        schema = body["response_format"]["json_schema"]["schema"]
+        assert set(schema["required"]) == {"claims", "issue"}
+        reply = {"claims": [], "issue": {"kind": "expired", "evidence": [{"evidence_id": "E1", "quote": text}]}}
+        content = '{"claims":' if len(calls) == 1 else "```json\n" + json.dumps(reply) + "\n```"
+        return httpx.Response(200, json={
+            "id": "chatcmpl-fixture", "object": "chat.completion", "created": 1, "model": "test-chat",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 11, "completion_tokens": 5, "total_tokens": 16},
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(send)) as client:
+        adapter = ModelChat(ChatOpenAI(model="test-chat", api_key="local-stub-token",
+                                       base_url="https://test.invalid/v1", http_client=client, max_retries=0))
+        review = adapter.review("现行规则？", insufficient(uuid4(), "no_draft"), [candidate])
+    assert len(calls) == 2
+    assert review.review_error is None
+    assert review.issue.evidence[0].evidence_id == candidate.evidence_id
+    assert review.semantic_usage.calls == 2
+    assert review.semantic_usage.input is None
