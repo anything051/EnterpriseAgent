@@ -24,6 +24,7 @@ from .agents.state_store import AgentThread, SessionConflict, SessionRun, Sessio
 from .agents.workflow import AgentWorkflow
 from .contracts import AgentReport, Role, TaskInput
 from .tools import BusinessTools, InventoryClient, POLICY_FILENAME, POLICY_PATH, SalesRepository
+from .tool_calling.agent import ToolCallingAgent, ToolQueryRequest, ToolQueryResponse
 
 LOGGER = logging.getLogger(__name__)
 
@@ -77,6 +78,7 @@ def create_enterprise_app(
     enable_sessions: bool = True,
     session_retry: bool = True,
     inventory_client: InventoryClient | None = None,
+    tool_calling: ToolCallingAgent | None = None,
 ) -> FastAPI:
     config = None
     if settings is None or tools is None or analyst_token is None or viewer_token is None:
@@ -133,6 +135,16 @@ def create_enterprise_app(
                         request.state.request_id, result.task_id, role, result.status, result.model_calls,
                         len(result.audit), result.stop_reason)
             return result
+
+        if tool_calling is not None:
+            @router.post("/tool-query", max_body_size=16 * 1024)
+            def tool_query(request: Request, data: ToolQueryRequest,
+                           role: Annotated[Role, Depends(authenticate)]) -> ToolQueryResponse:
+                result = tool_calling.run(data.question, role=role)
+                LOGGER.info("agent_tool_query request_id=%s role=%s selected=%s model_calls=%d audit=%d reason=%s",
+                            request.state.request_id, role, result.selected_tools, result.model_calls,
+                            len(result.audit), result.stop_reason)
+                return result
 
         @router.post("/demo/policy", status_code=201, max_body_size=1024)
         def seed(response: Response, role: Annotated[Role, Depends(authenticate)]) -> IngestResponse:
