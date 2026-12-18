@@ -4,11 +4,13 @@ from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
 import logging
+import os
+from pathlib import Path
 import re
-from typing import Annotated
+from typing import Annotated, Callable, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -19,12 +21,14 @@ from enterprise_rag.core.documents import Scope, SourceView
 from enterprise_rag.core.service import RAGService
 
 from .agents.planner import Planner, create_planner
-from .agents.sessions import SessionService
 from .agents.state_store import AgentThread, SessionConflict, SessionRun, SessionStore
-from .agents.workflow import AgentWorkflow
 from .contracts import AgentReport, Role, TaskInput
-from .tools import BusinessTools, InventoryClient, POLICY_FILENAME, POLICY_PATH, SalesRepository
+from .memory import (
+    MemoryContext, MemoryItem, MemoryList, MemoryMessage, MemoryService,
+    SessionEndRequest, SessionEndResponse, SQLiteMemoryStore,
+)
 from .tool_calling.agent import ToolCallingAgent, ToolQueryRequest, ToolQueryResponse
+from .tools import BusinessTools, InventoryClient, POLICY_FILENAME, POLICY_PATH, SalesRepository
 
 LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +54,7 @@ class EnterpriseSettings(BaseSettings):
     reader_url: SecretStr
     rag_database_url: SecretStr | None = None
     inventory_url: str = "http://127.0.0.1:8003"
+    memory_db_path: Path | None = None
 
     @model_validator(mode="after")
     def validate_role_tokens(self):
@@ -78,6 +83,9 @@ def create_enterprise_app(
     enable_sessions: bool = True,
     session_retry: bool = True,
     inventory_client: InventoryClient | None = None,
+    memory_store: SQLiteMemoryStore | None = None,
+    memory_db_path: str | Path | None = None,
+    enable_memory: bool = True,
     tool_calling: ToolCallingAgent | None = None,
 ) -> FastAPI:
     config = None
@@ -98,6 +106,7 @@ def create_enterprise_app(
         raise ValueError("EnterpriseAgent role tokens must differ")
     settings = settings.model_copy(update={"embedding_timeout": min(settings.embedding_timeout, 8)})
     roles = [("analyst", analyst_token.encode()), ("viewer", viewer_token.encode())]
+    shutdown_hooks: list[Callable[[], None]] = []
 
     def operator(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Operator:
         if credentials:
@@ -118,21 +127,64 @@ def create_enterprise_app(
             business = BusinessTools(SalesRepository(config.reader_url.get_secret_value()),
                                      inventory_client or InventoryClient.from_url(config.inventory_url), rag, scope)
         plan = planner or create_planner(settings)
-        workflow = AgentWorkflow(plan, business, include_policy=include_policy)
         router = APIRouter(prefix="/agent")
         store = session_store if include_policy and enable_sessions else None
         if store is None and include_policy and enable_sessions and service is None:
             store = SessionStore(settings.database_url.get_secret_value(), settings.app_id)
+
+        memory = None
+        owned_memory_store = None
+        if enable_memory:
+            resolved_store = memory_store
+            if resolved_store is None:
+                configured = memory_db_path or os.environ.get("ENTERPRISE_MEMORY_DB_PATH")
+                if configured is None and config is not None and config.memory_db_path is not None:
+                    configured = config.memory_db_path
+                if configured is None:
+                    configured = Path("runs/enterprise-memory") / f"{settings.app_id}.sqlite3"
+                resolved_store = SQLiteMemoryStore(configured)
+                owned_memory_store = resolved_store
+            if owned_memory_store is not None:
+                shutdown_hooks.append(owned_memory_store.close)
+
+            def working_loader(owner_id: str, thread_id: str) -> list[dict]:
+                if store is None:
+                    return []
+                try:
+                    thread = UUID(thread_id)
+                except ValueError:
+                    return []
+                return store.working_memory(owner_id, thread)
+
+            memory = MemoryService(resolved_store, working_loader=working_loader)
 
         @router.get("/session")
         def session(role: Annotated[Role, Depends(authenticate)]) -> SessionInfo:
             return SessionInfo(role=role, threads_enabled=store is not None)
 
         @router.post("/tasks", max_body_size=16 * 1024)
-        def task(request: Request, data: TaskInput, role: Annotated[Role, Depends(authenticate)]) -> AgentReport:
-            result = workflow.run(data, role)
+        def task(request: Request, data: TaskInput,
+                 identity: Annotated[Operator, Depends(operator)]) -> AgentReport:
+            from .agents.workflow import AgentWorkflow
+
+            agent_workflow = AgentWorkflow(plan, business, include_policy=include_policy)
+            memory_context = []
+            if memory is not None:
+                memory_context = [
+                    item.model_dump(mode="json")
+                    for item in memory.context(identity.owner_id, data.question, limit=8).items
+                ]
+            result = agent_workflow.run(data, identity.role, memory_context=memory_context)
+            if memory is not None and result.status in {"completed", "partial"}:
+                messages = [MemoryMessage(role="user", content=data.question)]
+                sections = "；".join(section.text for section in result.sections)
+                if sections:
+                    messages.append(MemoryMessage(role="assistant", content=sections[:4000]))
+                memory.record_session(
+                    identity.owner_id, f"task:{result.task_id}", str(result.task_id), messages,
+                )
             LOGGER.info("agent_task request_id=%s task_id=%s role=%s status=%s model_calls=%d tool_calls=%d reason=%s",
-                        request.state.request_id, result.task_id, role, result.status, result.model_calls,
+                        request.state.request_id, result.task_id, identity.role, result.status, result.model_calls,
                         len(result.audit), result.stop_reason)
             return result
 
@@ -163,7 +215,9 @@ def create_enterprise_app(
             return business.policy_source(document_id, version_id, unit_id)
 
         if store is not None:
-            sessions = SessionService(store, plan, business, retry=session_retry)
+            from .agents.sessions import SessionService
+
+            sessions = SessionService(store, plan, business, retry=session_retry, memory_service=memory)
 
             @app.exception_handler(SessionConflict)
             async def thread_conflict(request: Request, error: SessionConflict):
@@ -191,9 +245,58 @@ def create_enterprise_app(
                        identity: Annotated[Operator, Depends(operator)]) -> SessionRun:
                 return sessions.resume(identity.owner_id, identity.role, thread_id, run_id)
 
+        if memory is not None:
+            @router.get("/memories")
+            def list_memories(
+                identity: Annotated[Operator, Depends(operator)],
+                thread_id: str | None = Query(default=None, max_length=128),
+                tier: Literal["working", "episodic", "semantic"] | None = Query(default=None),
+                query: str | None = Query(default=None, max_length=500),
+                include_inactive: bool = Query(default=False),
+                limit: int = Query(default=50, ge=1, le=200),
+            ) -> MemoryList:
+                return memory.list_memories(
+                    identity.owner_id, thread_id=thread_id, tier=tier, query=query,
+                    include_inactive=include_inactive, limit=limit,
+                )
+
+            @router.get("/memories/context")
+            def get_memory_context(
+                identity: Annotated[Operator, Depends(operator)],
+                query: str = Query(min_length=1, max_length=1000),
+                thread_id: str | None = Query(default=None, max_length=128),
+                limit: int = Query(default=8, ge=1, le=20),
+            ) -> MemoryContext:
+                return memory.context(identity.owner_id, query, thread_id=thread_id, limit=limit)
+
+            @router.post("/memories/sessions", status_code=201, max_body_size=64 * 1024)
+            def record_session(
+                data: SessionEndRequest,
+                identity: Annotated[Operator, Depends(operator)],
+            ) -> SessionEndResponse:
+                return memory.record_session(
+                    identity.owner_id, data.thread_id, data.run_id, data.messages,
+                    occurred_at=data.occurred_at, explicit_facts=data.facts,
+                )
+
+            @router.get("/memories/{memory_id}")
+            def get_memory(memory_id: str,
+                           identity: Annotated[Operator, Depends(operator)]) -> MemoryItem:
+                item = memory.get(identity.owner_id, memory_id)
+                if item is None:
+                    raise HTTPException(404, "Memory not found.")
+                return item
+
+            @router.delete("/memories/{memory_id}", status_code=204)
+            def delete_memory(memory_id: str,
+                              identity: Annotated[Operator, Depends(operator)]) -> Response:
+                if not memory.delete(identity.owner_id, memory_id):
+                    raise HTTPException(404, "Memory not found.")
+                return Response(status_code=204)
+
         app.include_router(router)
 
     state_ready = enable_sessions and include_policy and (session_store is not None or service is None)
     relations = (("enterprise_agent", "runs"), ("enterprise_agent", "checkpoints")) if state_ready else ()
     return create_app(settings, service, expose_core=False, register=register, title="EnterpriseAgent",
-                      ready_relations=relations)
+                      ready_relations=relations, shutdown_hooks=shutdown_hooks)
