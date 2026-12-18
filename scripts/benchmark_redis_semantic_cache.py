@@ -5,13 +5,13 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import platform
-from time import perf_counter
+from time import perf_counter, sleep
 from uuid import uuid4
 
 from redis import Redis
 
 from enterprise_rag.adapters.models import create_models
-from enterprise_rag.adapters.redis_features import SemanticAnswerCache
+from enterprise_rag.adapters.redis_features import FixedWindowRateLimiter, SemanticAnswerCache
 from enterprise_rag.config import Settings
 from enterprise_rag.core.citations import Answer
 from enterprise_rag.core.embeddings import validate_vectors
@@ -46,6 +46,10 @@ def percentile(values: list[float], fraction: float) -> float:
     return round(ordered[min(len(ordered) - 1, int((len(ordered) - 1) * fraction))], 3)
 
 
+def latency_summary(values: list[float]) -> dict[str, float]:
+    return {"p50": percentile(values, 0.50), "p95": percentile(values, 0.95)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path)
@@ -71,20 +75,46 @@ def main() -> None:
             cache.store(scope_id, profile_id, version, question, vectors[index * 2],
                         Answer(answer_id=uuid4(), answer_status="answered", answer=f"benchmark-case-{index}"))
 
-        hit_ms, miss_ms = [], []
+        hit_ms, miss_ms, semantic_lookup_ms = [], [], []
         correct_hits = 0
-        for index, (_question, paraphrase) in enumerate(PAIRS):
-            vector = vectors[index * 2 + 1]
-            started = perf_counter()
-            hit = cache.lookup(scope_id, profile_id, version, vector)
-            hit_ms.append((perf_counter() - started) * 1000)
-            correct_hits += int(hit is not None and hit.answer == f"benchmark-case-{index}")
+        for index, (question, paraphrase) in enumerate(PAIRS):
+            exact_vector = vectors[index * 2]
+            semantic_vector = vectors[index * 2 + 1]
 
             started = perf_counter()
-            miss = cache.lookup(scope_id, profile_id, f"{version}:empty", vector)
+            exact_hit = cache.lookup(scope_id, profile_id, version, exact_vector)
+            hit_ms.append((perf_counter() - started) * 1000)
+            if exact_hit is None or exact_hit.answer != f"benchmark-case-{index}":
+                raise RuntimeError(f"Expected an exact cache hit for case {index}: {question}")
+
+            started = perf_counter()
+            semantic_hit = cache.lookup(scope_id, profile_id, version, semantic_vector)
+            semantic_lookup_ms.append((perf_counter() - started) * 1000)
+            correct_hits += int(semantic_hit is not None and semantic_hit.answer == f"benchmark-case-{index}")
+
+            started = perf_counter()
+            miss = cache.lookup(scope_id, profile_id, f"{version}:empty", semantic_vector)
             miss_ms.append((perf_counter() - started) * 1000)
             if miss is not None:
                 raise RuntimeError(f"Expected an empty namespace miss for case {index}: {paraphrase}")
+
+        limiter = FixedWindowRateLimiter(redis_client, requests=3, window_seconds=2)
+        limiter_identity = f"benchmark:{run_id}:principal"
+        rate_limit_attempts = []
+        for attempt in range(4):
+            allowed, remaining, ttl = limiter.check(limiter_identity)
+            rate_limit_attempts.append({
+                "attempt": attempt + 1,
+                "allowed": allowed,
+                "remaining": remaining,
+                "retry_after_seconds": ttl,
+            })
+        blocked_attempts = [item for item in rate_limit_attempts if not item["allowed"]]
+        if len(blocked_attempts) != 1:
+            raise RuntimeError(f"Expected one blocked rate-limit attempt: {rate_limit_attempts}")
+        recovery_wait_seconds = blocked_attempts[0]["retry_after_seconds"] + 0.2
+        sleep(recovery_wait_seconds)
+        recovered_allowed, recovered_remaining, recovered_ttl = limiter.check(limiter_identity)
 
         result = {
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -95,11 +125,24 @@ def main() -> None:
                       "max_entries": settings.semantic_cache_max_entries,
                       "ttl_seconds": settings.semantic_cache_ttl_seconds},
             "case_count": len(PAIRS),
+            "exact_hit_count": len(PAIRS),
             "correct_semantic_hits": correct_hits,
             "hit_rate": round(correct_hits / len(PAIRS), 4),
-            "redis_lookup_hit_ms": {"p50": percentile(hit_ms, 0.50), "p95": percentile(hit_ms, 0.95)},
-            "redis_lookup_miss_ms": {"p50": percentile(miss_ms, 0.50), "p95": percentile(miss_ms, 0.95)},
-            "latency_scope": "Redis cache lookup only; excludes embedding, retrieval, and answer generation",
+            "redis_lookup_hit_ms": latency_summary(hit_ms),
+            "redis_lookup_miss_ms": latency_summary(miss_ms),
+            "redis_lookup_semantic_attempt_ms": latency_summary(semantic_lookup_ms),
+            "rate_limit": {
+                "requests": limiter.requests,
+                "window_seconds": limiter.window_seconds,
+                "attempts": rate_limit_attempts,
+                "allowed_count": sum(item["allowed"] for item in rate_limit_attempts),
+                "blocked_count": len(blocked_attempts),
+                "recovery_wait_seconds": recovery_wait_seconds,
+                "recovered_after_window": recovered_allowed,
+                "recovered_remaining": recovered_remaining,
+                "recovered_retry_after_seconds": recovered_ttl,
+            },
+            "latency_scope": "Redis cache lookup only; excludes embedding, retrieval, and answer generation. Exact-hit and empty-namespace miss latencies are measured separately from semantic attempts.",
             "answer_payload": "synthetic labels used only to identify the matched question; no answer quality is measured",
         }
         output = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
