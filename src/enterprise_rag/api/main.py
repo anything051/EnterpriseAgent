@@ -124,7 +124,7 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, error: StarletteHTTPException):
-        codes = {401: "unauthorized", 404: "not_found", 413: "document_too_large"}
+        codes = {401: "unauthorized", 403: "forbidden", 404: "not_found", 413: "document_too_large"}
         return _error(request, error.status_code, codes.get(error.status_code, "invalid_request"),
                       str(error.detail), error.headers)
 
