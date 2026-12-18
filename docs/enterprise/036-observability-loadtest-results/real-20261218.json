@@ -1,0 +1,407 @@
+{
+  "schema_version": 1,
+  "card": "036-observability-loadtest",
+  "mode": "real",
+  "started_at": "2026-12-18T13:04:28.357304+00:00",
+  "finished_at": "2026-12-18T13:06:48.746492+00:00",
+  "app_id": "loadtest-036-d191bca6",
+  "requests_per_level": 20,
+  "concurrency_levels": [
+    1,
+    5,
+    10,
+    20
+  ],
+  "retrieval_mode": "hybrid",
+  "validation_mode": "off",
+  "reranker": "disabled (RAG_RERANKER_DIR not configured)",
+  "chat_model": "qwen3.5:9b",
+  "embedding_model": "nomic-embed-text:latest",
+  "embedding_dimension": 768,
+  "document_sha256": "34afde4d64912c0f69d727b9ae772064cfa34fe8979571e54fdfbc244406c4f8",
+  "question": "LRU 页面置换算法优先淘汰哪个页面？",
+  "warmup_status_code": 200,
+  "warmup_trace_lookup_status": 200,
+  "levels": [
+    {
+      "concurrency": 1,
+      "requests": 20,
+      "wall_ms": 34277.52,
+      "throughput_rps": 0.583,
+      "success_throughput_rps": 0.583,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "latency_ms": {
+        "count": 20,
+        "p50_ms": 1511.26,
+        "p95_ms": 3124.4,
+        "max_ms": 3864.05,
+        "mean_ms": 1713.83
+      },
+      "success_latency_ms": {
+        "count": 20,
+        "p50_ms": 1511.26,
+        "p95_ms": 3124.4,
+        "max_ms": 3864.05,
+        "mean_ms": 1713.83
+      },
+      "answer_statuses": {
+        "answered": 20
+      },
+      "trace_count": 20,
+      "stage_ms": {
+        "retrieval_ms": {
+          "count": 20,
+          "p50_ms": 61.06,
+          "p95_ms": 85.24,
+          "max_ms": 86.23,
+          "mean_ms": 60.26
+        },
+        "embedding_ms": {
+          "count": 20,
+          "p50_ms": 31.05,
+          "p95_ms": 46.14,
+          "max_ms": 47.66,
+          "mean_ms": 31.05
+        },
+        "vector_search_ms": {
+          "count": 20,
+          "p50_ms": 5.46,
+          "p95_ms": 8.74,
+          "max_ms": 10.07,
+          "mean_ms": 5.67
+        },
+        "lexical_search_ms": {
+          "count": 20,
+          "p50_ms": 1.55,
+          "p95_ms": 2.5,
+          "max_ms": 2.89,
+          "mean_ms": 1.63
+        },
+        "fusion_ms": {
+          "count": 20,
+          "p50_ms": 1.9,
+          "p95_ms": 6.41,
+          "max_ms": 46.18,
+          "mean_ms": 4.18
+        },
+        "rerank_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "generation_ms": {
+          "count": 20,
+          "p50_ms": 1452.69,
+          "p95_ms": 3047.95,
+          "max_ms": 3824.91,
+          "mean_ms": 1649.31
+        },
+        "validation_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "total_ms": {
+          "count": 20,
+          "p50_ms": 1506.71,
+          "p95_ms": 3121.32,
+          "max_ms": 3861.46,
+          "mean_ms": 1709.92
+        }
+      },
+      "trace_lookup_status": 200
+    },
+    {
+      "concurrency": 5,
+      "requests": 20,
+      "wall_ms": 31555.94,
+      "throughput_rps": 0.634,
+      "success_throughput_rps": 0.634,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "latency_ms": {
+        "count": 20,
+        "p50_ms": 7796.97,
+        "p95_ms": 7994.06,
+        "max_ms": 7995.09,
+        "mean_ms": 7109.37
+      },
+      "success_latency_ms": {
+        "count": 20,
+        "p50_ms": 7796.97,
+        "p95_ms": 7994.06,
+        "max_ms": 7995.09,
+        "mean_ms": 7109.37
+      },
+      "answer_statuses": {
+        "answered": 20
+      },
+      "trace_count": 20,
+      "stage_ms": {
+        "retrieval_ms": {
+          "count": 20,
+          "p50_ms": 65.84,
+          "p95_ms": 81.45,
+          "max_ms": 105.67,
+          "mean_ms": 68.7
+        },
+        "embedding_ms": {
+          "count": 20,
+          "p50_ms": 45.26,
+          "p95_ms": 59.24,
+          "max_ms": 85.92,
+          "mean_ms": 47.39
+        },
+        "vector_search_ms": {
+          "count": 20,
+          "p50_ms": 3.91,
+          "p95_ms": 6.3,
+          "max_ms": 7.02,
+          "mean_ms": 4.31
+        },
+        "lexical_search_ms": {
+          "count": 20,
+          "p50_ms": 1.34,
+          "p95_ms": 2.18,
+          "max_ms": 2.24,
+          "mean_ms": 1.5
+        },
+        "fusion_ms": {
+          "count": 20,
+          "p50_ms": 1.42,
+          "p95_ms": 2.4,
+          "max_ms": 2.61,
+          "mean_ms": 1.59
+        },
+        "rerank_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "generation_ms": {
+          "count": 20,
+          "p50_ms": 7727.37,
+          "p95_ms": 7918.23,
+          "max_ms": 7924.41,
+          "mean_ms": 7033.9
+        },
+        "validation_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "total_ms": {
+          "count": 20,
+          "p50_ms": 7792.93,
+          "p95_ms": 7989.69,
+          "max_ms": 7990.82,
+          "mean_ms": 7102.87
+        }
+      },
+      "trace_lookup_status": 200
+    },
+    {
+      "concurrency": 10,
+      "requests": 20,
+      "wall_ms": 32022.64,
+      "throughput_rps": 0.625,
+      "success_throughput_rps": 0.625,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "latency_ms": {
+        "count": 20,
+        "p50_ms": 15715.44,
+        "p95_ms": 16057.18,
+        "max_ms": 16075.8,
+        "mean_ms": 12384.66
+      },
+      "success_latency_ms": {
+        "count": 20,
+        "p50_ms": 15715.44,
+        "p95_ms": 16057.18,
+        "max_ms": 16075.8,
+        "mean_ms": 12384.66
+      },
+      "answer_statuses": {
+        "answered": 20
+      },
+      "trace_count": 20,
+      "stage_ms": {
+        "retrieval_ms": {
+          "count": 20,
+          "p50_ms": 100.21,
+          "p95_ms": 163.06,
+          "max_ms": 192.45,
+          "mean_ms": 100.18
+        },
+        "embedding_ms": {
+          "count": 20,
+          "p50_ms": 53.91,
+          "p95_ms": 116.25,
+          "max_ms": 146.06,
+          "mean_ms": 67.08
+        },
+        "vector_search_ms": {
+          "count": 20,
+          "p50_ms": 4.96,
+          "p95_ms": 7.21,
+          "max_ms": 8.23,
+          "mean_ms": 5.03
+        },
+        "lexical_search_ms": {
+          "count": 20,
+          "p50_ms": 1.22,
+          "p95_ms": 2.23,
+          "max_ms": 2.39,
+          "mean_ms": 1.37
+        },
+        "fusion_ms": {
+          "count": 20,
+          "p50_ms": 1.69,
+          "p95_ms": 2.77,
+          "max_ms": 2.82,
+          "mean_ms": 1.7
+        },
+        "rerank_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "generation_ms": {
+          "count": 20,
+          "p50_ms": 15628.49,
+          "p95_ms": 15985.32,
+          "max_ms": 16004.16,
+          "mean_ms": 12279.2
+        },
+        "validation_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "total_ms": {
+          "count": 20,
+          "p50_ms": 15711.53,
+          "p95_ms": 16052.13,
+          "max_ms": 16071.45,
+          "mean_ms": 12379.61
+        }
+      },
+      "trace_lookup_status": 200
+    },
+    {
+      "concurrency": 20,
+      "requests": 20,
+      "wall_ms": 38799.95,
+      "throughput_rps": 0.515,
+      "success_throughput_rps": 0.515,
+      "error_count": 0,
+      "error_rate": 0.0,
+      "refusal_count": 0,
+      "refusal_rate": 0.0,
+      "latency_ms": {
+        "count": 20,
+        "p50_ms": 20956.15,
+        "p95_ms": 36477.5,
+        "max_ms": 38792.77,
+        "mean_ms": 21073.53
+      },
+      "success_latency_ms": {
+        "count": 20,
+        "p50_ms": 20956.15,
+        "p95_ms": 36477.5,
+        "max_ms": 38792.77,
+        "mean_ms": 21073.53
+      },
+      "answer_statuses": {
+        "answered": 20
+      },
+      "trace_count": 20,
+      "stage_ms": {
+        "retrieval_ms": {
+          "count": 20,
+          "p50_ms": 316.23,
+          "p95_ms": 547.49,
+          "max_ms": 573.95,
+          "mean_ms": 322.7
+        },
+        "embedding_ms": {
+          "count": 20,
+          "p50_ms": 278.97,
+          "p95_ms": 486.36,
+          "max_ms": 514.33,
+          "mean_ms": 285.02
+        },
+        "vector_search_ms": {
+          "count": 20,
+          "p50_ms": 3.78,
+          "p95_ms": 5.19,
+          "max_ms": 6.17,
+          "mean_ms": 3.87
+        },
+        "lexical_search_ms": {
+          "count": 20,
+          "p50_ms": 1.01,
+          "p95_ms": 1.52,
+          "max_ms": 1.73,
+          "mean_ms": 1.05
+        },
+        "fusion_ms": {
+          "count": 20,
+          "p50_ms": 1.17,
+          "p95_ms": 1.73,
+          "max_ms": 3.84,
+          "mean_ms": 1.33
+        },
+        "rerank_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "generation_ms": {
+          "count": 20,
+          "p50_ms": 20618.51,
+          "p95_ms": 35905.18,
+          "max_ms": 38193.56,
+          "mean_ms": 20730.01
+        },
+        "validation_ms": {
+          "count": 20,
+          "p50_ms": 0.0,
+          "p95_ms": 0.0,
+          "max_ms": 0.0,
+          "mean_ms": 0.0
+        },
+        "total_ms": {
+          "count": 20,
+          "p50_ms": 20937.71,
+          "p95_ms": 36454.07,
+          "max_ms": 38769.69,
+          "mean_ms": 21054.33
+        }
+      },
+      "trace_lookup_status": 200
+    }
+  ]
+}
