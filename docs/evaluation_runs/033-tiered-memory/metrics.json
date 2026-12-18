@@ -1,0 +1,28 @@
+{
+  "cases_file": "data/enterprise_agent/evaluation/v0.7.0/memory_cases.jsonl",
+  "cases_sha256": "72797842bcd713d4d05dc34db9ebecf2d1498c7d0070e6e004398dad5a2d3df7",
+  "case_count": 25,
+  "question_count": 25,
+  "recall_correct": 25,
+  "recall_accuracy": 1.0,
+  "conflict_cases": 12,
+  "conflict_correct": 12,
+  "conflict_accuracy": 1.0,
+  "expiry_cases": 1,
+  "expiry_correct": 1,
+  "expiry_accuracy": 1.0,
+  "active_state_cases": 2,
+  "active_state_correct": 2,
+  "active_state_accuracy": 1.0,
+  "by_tier": {
+    "semantic": {
+      "total": 15,
+      "correct": 15
+    },
+    "episodic": {
+      "total": 10,
+      "correct": 10
+    }
+  },
+  "failures": []
+}
