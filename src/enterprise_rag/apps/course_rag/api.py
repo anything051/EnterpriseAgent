@@ -16,6 +16,7 @@ from enterprise_rag.adapters.pdf_highlight import Highlight, locate_span
 from enterprise_rag.api.main import IngestResponse, QuestionResponse, bearer, create_app
 from enterprise_rag.config import SLUG_RE, TOKEN_RE, Settings
 from enterprise_rag.core.documents import DocumentInputError, DocumentNotFound, SourceView
+from enterprise_rag.core.observability import QueryTrace, TRACE_ID_RE
 from enterprise_rag.core.service import RAGService
 
 from .catalog import ChapterInput, CourseCatalog, CourseInput, MaterialInput, PointInput, logical_name
@@ -122,7 +123,19 @@ def create_course_app(settings: Settings | None = None, service: RAGService | No
         @router.post("/courses/{course_id}/questions", max_body_size=16 * 1024)
         def ask(request: Request, course_id: UUID, data: Question) -> QuestionResponse:
             answer = rag.ask(catalog.scope(course_id), data.question, data.k, request.state.request_id)
-            return QuestionResponse(**answer.model_dump(), request_id=request.state.request_id)
+            payload = answer.model_dump()
+            payload["trace_id"] = answer.trace_id or request.state.trace_id
+            return QuestionResponse(**payload, request_id=request.state.request_id)
+
+        @router.get("/traces/{trace_id}", response_model=QueryTrace)
+        def trace(trace_id: str) -> QueryTrace:
+            if not TRACE_ID_RE.fullmatch(trace_id):
+                raise DocumentNotFound()
+            store = getattr(rag, "trace_store", None)
+            record = store.get(trace_id) if store is not None else None
+            if record is None or record.app_id != settings.app_id:
+                raise DocumentNotFound()
+            return record
 
         @router.get("/courses/{course_id}/sources/{document_id}/{version_id}/{unit_id}")
         def source(course_id: UUID, document_id: UUID, version_id: UUID, unit_id: UUID) -> SourceView:
