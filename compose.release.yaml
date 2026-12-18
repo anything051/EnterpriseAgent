@@ -129,6 +129,7 @@ services:
       ENTERPRISE_VIEWER_TOKEN: ${ENTERPRISE_VIEWER_TOKEN:?Set enterprise viewer token}
       ENTERPRISE_RAG_DATABASE_URL: postgresql://rag_app:${ENTERPRISE_DB_APP_PASSWORD}@enterprise-db:5432/${ENTERPRISE_RELEASE_DB_NAME:-enterprise_rag}
       ENTERPRISE_READER_URL: postgresql://enterprise_reader:${ENTERPRISE_DB_READER_PASSWORD}@enterprise-db:5432/${ENTERPRISE_RELEASE_DB_NAME:-enterprise_rag}
+      ENTERPRISE_MEMORY_DB_PATH: /tmp/enterprise-memory/${ENTERPRISE_APP_ID:-enterprise-agent-v05}.sqlite3
     ports: ["127.0.0.1:${ENTERPRISE_RELEASE_API_PORT:-8002}:8000"]
     networks: [enterprise]
     depends_on:

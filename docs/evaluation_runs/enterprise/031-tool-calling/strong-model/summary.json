@@ -1,0 +1,41 @@
+{
+  "case_count": 36,
+  "case_outcomes": {
+    "both": 28
+  },
+  "dataset_split": "development",
+  "dataset_version": "enterprise-tool-calling-v031",
+  "elapsed_seconds": 30.44,
+  "execution_accuracy": 1.0,
+  "execution_correct": 28,
+  "generated_at": "2026-12-18T13:14:39.415898+00:00",
+  "knowledge_case_count": 14,
+  "knowledge_hit_accuracy": 1.0,
+  "knowledge_hit_correct": 14,
+  "max_rounds": 1,
+  "model": {
+    "max_output_tokens": 512,
+    "model": "deepseek-chat",
+    "provider": "openai"
+  },
+  "preflight": {
+    "database": "enterprise_rag",
+    "role": "enterprise_reader",
+    "row_counts": {
+      "customers": 12,
+      "inventory_snapshots": 16,
+      "products": 8,
+      "sales_orders": 30,
+      "support_tickets": 16
+    },
+    "transaction_read_only": "on"
+  },
+  "run_id": "strong-model",
+  "sql_case_count": 28,
+  "sql_generation_attempts": 28,
+  "tool_selection_accuracy": 1.0,
+  "tool_selection_correct": 36,
+  "tool_selection_model_calls": 36,
+  "total_model_calls": 64,
+  "total_repair_attempts": 0
+}

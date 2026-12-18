@@ -27,6 +27,12 @@ class RetrievalTrace(BaseModel):
     lexical_ids: list[UUID] = Field(default_factory=list)
     final_ids: list[UUID] = Field(default_factory=list)
     review_ids: list[UUID] = Field(default_factory=list)
+    embedding_ms: float = 0.0
+    vector_search_ms: float = 0.0
+    lexical_search_ms: float = 0.0
+    fusion_ms: float = 0.0
+    rerank_ms: float = 0.0
+    elapsed_ms: float = 0.0
 
 
 class RerankError(Exception):

@@ -5,8 +5,6 @@ from datetime import datetime
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-from langgraph.checkpoint.postgres import PostgresSaver
-from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
@@ -54,6 +52,9 @@ class SessionStore:
 
     @staticmethod
     def checkpointer(conn):
+        from langgraph.checkpoint.postgres import PostgresSaver
+        from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+
         return PostgresSaver(conn, serde=JsonPlusSerializer(allowed_msgpack_modules=[]))
 
     def create_thread(self, owner: str, role: Role) -> AgentThread:
@@ -124,11 +125,20 @@ class SessionStore:
     @staticmethod
     def memory(conn, thread: UUID) -> list[dict]:
         rows = conn.execute(
-            "SELECT task,report->>'status' AS status FROM runs WHERE thread_id=%s AND report IS NOT NULL "
-            "ORDER BY started_at DESC,run_id DESC LIMIT 3", (thread,),
+            "SELECT run_id,task,started_at,report->>'status' AS status FROM runs "
+            "WHERE thread_id=%s AND report IS NOT NULL ORDER BY started_at DESC,run_id DESC LIMIT 3",
+            (thread,),
         ).fetchall()
-        return [{"task": {**row["task"], "question": row["task"]["question"][:160]}, "status": row["status"]}
+        return [{"run_id": str(row["run_id"]),
+                 "started_at": row["started_at"].isoformat() if hasattr(row["started_at"], "isoformat")
+                 else str(row["started_at"]),
+                 "task": {**row["task"], "question": row["task"]["question"][:160]}, "status": row["status"]}
                 for row in reversed(rows)]
+
+    def working_memory(self, owner: str, thread: UUID) -> list[dict]:
+        with self.connect() as conn:
+            self._role(conn, owner, thread)
+            return self.memory(conn, thread)
 
     @staticmethod
     def save_report(conn, thread: UUID, run: UUID, report: AgentReport) -> None:
