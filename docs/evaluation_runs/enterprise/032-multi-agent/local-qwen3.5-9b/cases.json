@@ -1,0 +1,2972 @@
+[
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "order_count": 26
+        }
+      ],
+      "duration_ms": 5437.91,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-01-completed-count",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "order_count": 26
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 10625.07,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 219,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 71,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-7e473326664444d38f655a267c644252"
+    },
+    "question": "2026年6月已完成的订单共有多少笔？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "total_sales_cents": 5520000
+        }
+      ],
+      "duration_ms": 6531.92,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(quantity * unit_price_cents) AS total_sales_cents FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-02-completed-revenue",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "total_sales_cents": 5520000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 5143.41,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 223,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 72,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(quantity * unit_price_cents) AS total_sales_cents FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-54ead9fede1a480abc8b42335c0ad958"
+    },
+    "question": "2026年6月已完成订单的总销售额是多少分？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "total_quantity": 57
+        }
+      ],
+      "duration_ms": 5578.69,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(quantity) AS total_quantity FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-03-completed-units",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "total_quantity": 57
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 5387.35,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 223,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 73,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(quantity) AS total_quantity FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-08db522e1a6b42dcb687de87d9eaff3d"
+    },
+    "question": "2026年6月已完成订单一共卖出了多少件？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "region": "华东",
+          "total_quantity": 16,
+          "total_sales_cents": 1480000
+        },
+        {
+          "region": "华北",
+          "total_quantity": 15,
+          "total_sales_cents": 1410000
+        },
+        {
+          "region": "华南",
+          "total_quantity": 14,
+          "total_sales_cents": 1480000
+        },
+        {
+          "region": "西南",
+          "total_quantity": 12,
+          "total_sales_cents": 1150000
+        }
+      ],
+      "duration_ms": 7427.41,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT region, SUM(quantity * unit_price_cents) AS total_sales_cents, SUM(quantity) AS total_quantity FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed' GROUP BY region ORDER BY region",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-04-revenue-by-region",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "region": "华东",
+          "total_quantity": 16,
+          "total_sales_cents": 1480000
+        },
+        {
+          "region": "华北",
+          "total_quantity": 15,
+          "total_sales_cents": 1410000
+        },
+        {
+          "region": "华南",
+          "total_quantity": 14,
+          "total_sales_cents": 1480000
+        },
+        {
+          "region": "西南",
+          "total_quantity": 12,
+          "total_sales_cents": 1150000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 6553.02,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 232,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 84,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT region, SUM(quantity * unit_price_cents) AS total_sales_cents, SUM(quantity) AS total_quantity FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed' GROUP BY region ORDER BY region",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-66faa66abb594317ba131a456e29c8e0"
+    },
+    "question": "按区域统计2026年6月已完成订单的销售额，按区域排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "category": "存储",
+          "total_quantity": 16,
+          "total_sales_cents": 1740000
+        },
+        {
+          "category": "服务器",
+          "total_quantity": 13,
+          "total_sales_cents": 1940000
+        },
+        {
+          "category": "网络",
+          "total_quantity": 28,
+          "total_sales_cents": 1840000
+        }
+      ],
+      "duration_ms": 8786.96,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT p.category, SUM(so.quantity * so.unit_price_cents) AS total_sales_cents, SUM(so.quantity) AS total_quantity FROM enterprise_demo.sales_orders so JOIN enterprise_demo.products p ON so.product_id = p.product_id WHERE so.status = 'completed' AND EXTRACT(YEAR FROM so.order_date) = 2026 AND EXTRACT(MONTH FROM so.order_date) = 6 GROUP BY p.category ORDER BY p.category",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-05-revenue-by-category",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "category": "存储",
+          "total_quantity": 16,
+          "total_sales_cents": 1740000
+        },
+        {
+          "category": "服务器",
+          "total_quantity": 13,
+          "total_sales_cents": 1940000
+        },
+        {
+          "category": "网络",
+          "total_quantity": 28,
+          "total_sales_cents": 1840000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 7743.93,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 235,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 107,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT p.category, SUM(so.quantity * so.unit_price_cents) AS total_sales_cents, SUM(so.quantity) AS total_quantity FROM enterprise_demo.sales_orders so JOIN enterprise_demo.products p ON so.product_id = p.product_id WHERE so.status = 'completed' AND EXTRACT(YEAR FROM so.order_date) = 2026 AND EXTRACT(MONTH FROM so.order_date) = 6 GROUP BY p.category ORDER BY p.category",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-227934167647499c8c68facca9e895e8"
+    },
+    "question": "按产品类别统计2026年6月已完成订单的销售额，按类别排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "product_id": "P005",
+          "product_name": "青禾N100交换机",
+          "total_sales_cents": 1200000
+        },
+        {
+          "product_id": "P003",
+          "product_name": "青禾C300存储",
+          "total_sales_cents": 990000
+        },
+        {
+          "product_id": "P008",
+          "product_name": "青禾A200服务器",
+          "total_sales_cents": 800000
+        }
+      ],
+      "duration_ms": 9884.56,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT p.product_id, p.product_name, SUM(so.quantity * so.unit_price_cents) AS total_sales_cents FROM enterprise_demo.sales_orders so JOIN enterprise_demo.products p ON so.product_id = p.product_id WHERE so.status = 'completed' AND so.order_date >= '2026-06-01' AND so.order_date < '2026-07-01' GROUP BY p.product_id, p.product_name ORDER BY total_sales_cents DESC LIMIT 3",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-06-top-products",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "product_id": "P005",
+          "product_name": "青禾N100交换机",
+          "total_sales_cents": 1200000
+        },
+        {
+          "product_id": "P003",
+          "product_name": "青禾C300存储",
+          "total_sales_cents": 990000
+        },
+        {
+          "product_id": "P008",
+          "product_name": "青禾A200服务器",
+          "total_sales_cents": 800000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 10115.02,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 258,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 109,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT p.product_id, p.product_name, SUM(so.quantity * so.unit_price_cents) AS total_sales_cents FROM enterprise_demo.sales_orders so JOIN enterprise_demo.products p ON so.product_id = p.product_id WHERE so.status = 'completed' AND so.order_date >= '2026-06-01' AND so.order_date < '2026-07-01' GROUP BY p.product_id, p.product_name ORDER BY total_sales_cents DESC LIMIT 3",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-6a24678e144f4bf29481e1c54ccc0d4d"
+    },
+    "question": "列出2026年6月已完成订单销售额最高的3个产品的产品编号、产品名称及其销售额，按销售额降序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "customer_count": 3,
+          "tier": "战略"
+        },
+        {
+          "customer_count": 5,
+          "tier": "普通"
+        },
+        {
+          "customer_count": 4,
+          "tier": "重点"
+        }
+      ],
+      "duration_ms": 5086.65,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT tier, COUNT(*) AS customer_count FROM enterprise_demo.customers GROUP BY tier ORDER BY tier",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-07-customers-by-tier",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "customer_count": 3,
+          "tier": "战略"
+        },
+        {
+          "customer_count": 5,
+          "tier": "普通"
+        },
+        {
+          "customer_count": 4,
+          "tier": "重点"
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 3874.04,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 218,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 55,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT tier, COUNT(*) AS customer_count FROM enterprise_demo.customers GROUP BY tier ORDER BY tier",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-f3fbc6c4843f4fbeaf36311f479f0cc2"
+    },
+    "question": "每个客户等级各有多少客户？按等级排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "count": 7
+        }
+      ],
+      "duration_ms": 5181.78,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) FROM enterprise_demo.products WHERE active = true",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-08-active-products",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "count": 7
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 2901.69,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 211,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 52,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) FROM enterprise_demo.products WHERE active = true",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-dbf1015273a44ed287deca279b2435f4"
+    },
+    "question": "目前在售的活跃产品有多少个？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "avg_unit_price_cents": 96666.66666666667,
+          "category": "存储"
+        },
+        {
+          "avg_unit_price_cents": 153333.33333333334,
+          "category": "服务器"
+        },
+        {
+          "avg_unit_price_cents": 70000,
+          "category": "网络"
+        }
+      ],
+      "duration_ms": 6951.59,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT category, AVG(unit_price_cents) AS avg_unit_price_cents FROM enterprise_demo.products GROUP BY category ORDER BY category",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-09-avg-price-by-category",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "avg_unit_price_cents": 96666.66666666667,
+          "category": "存储"
+        },
+        {
+          "avg_unit_price_cents": 153333.33333333334,
+          "category": "服务器"
+        },
+        {
+          "avg_unit_price_cents": 70000,
+          "category": "网络"
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 6210.57,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 242,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 61,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT category, AVG(unit_price_cents) AS avg_unit_price_cents FROM enterprise_demo.products GROUP BY category ORDER BY category",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-6af26921a92245d2b3d6458a6568def8"
+    },
+    "question": "所有产品（包括未在售产品）按产品类别计算平均目录单价（分），按类别排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "order_count": 2,
+          "status": "cancelled"
+        },
+        {
+          "order_count": 26,
+          "status": "completed"
+        },
+        {
+          "order_count": 2,
+          "status": "returned"
+        }
+      ],
+      "duration_ms": 10129.99,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT status, COUNT(*) AS order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' GROUP BY status ORDER BY status",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-10-orders-by-status",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "order_count": 2,
+          "status": "cancelled"
+        },
+        {
+          "order_count": 26,
+          "status": "completed"
+        },
+        {
+          "order_count": 2,
+          "status": "returned"
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 9037.5,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 233,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 65,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT status, COUNT(*) AS order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' GROUP BY status ORDER BY status",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-46eb618009da4772b2ad51c2df87c7d6"
+    },
+    "question": "按订单状态统计2026年6月各有多少笔订单，按状态排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "available_inventory": 15
+        }
+      ],
+      "duration_ms": 12009.22,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(i.on_hand - i.reserved) AS available_inventory FROM enterprise_demo.inventory_snapshots i JOIN enterprise_demo.products p ON i.product_id = p.product_id WHERE i.snapshot_date <= '2026-06-30' AND i.warehouse = '上海仓' AND p.product_name LIKE '%A100%'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-11-shanghai-a100-available",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "available_inventory": 15
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 9759.32,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 228,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 82,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(i.on_hand - i.reserved) AS available_inventory FROM enterprise_demo.inventory_snapshots i JOIN enterprise_demo.products p ON i.product_id = p.product_id WHERE i.snapshot_date <= '2026-06-30' AND i.warehouse = '上海仓' AND p.product_name LIKE '%A100%'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-7ccde5152f7141f791397e136d12b3cc"
+    },
+    "question": "2026-06-30上海仓A100产品的可用库存是多少？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "product_id": "P002",
+          "warehouse": "上海仓"
+        },
+        {
+          "product_id": "P004",
+          "warehouse": "上海仓"
+        },
+        {
+          "product_id": "P001",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P005",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P008",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P001",
+          "warehouse": "深圳仓"
+        },
+        {
+          "product_id": "P002",
+          "warehouse": "深圳仓"
+        },
+        {
+          "product_id": "P004",
+          "warehouse": "深圳仓"
+        }
+      ],
+      "duration_ms": 18988.5,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 3,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT warehouse, product_id FROM enterprise_demo.inventory_snapshots WHERE (on_hand - reserved) < safety_stock AND snapshot_date = '2026-06-30' ORDER BY warehouse, product_id",
+      "sql_attempts": 2,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-12-below-safety-stock",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "product_id": "P002",
+          "warehouse": "上海仓"
+        },
+        {
+          "product_id": "P004",
+          "warehouse": "上海仓"
+        },
+        {
+          "product_id": "P001",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P005",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P008",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P001",
+          "warehouse": "深圳仓"
+        },
+        {
+          "product_id": "P002",
+          "warehouse": "深圳仓"
+        },
+        {
+          "product_id": "P004",
+          "warehouse": "深圳仓"
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 7713.59,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 266,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 65,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT warehouse, product_id FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' AND (on_hand - reserved) < safety_stock ORDER BY warehouse, product_id",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-b9496351a1514d0fb97028c9703de5aa"
+    },
+    "question": "2026-06-30哪些仓库和产品编号的可用库存低于安全库存？只返回仓库和产品编号，按仓库、产品编号排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "total_quantity": 36,
+          "warehouse": "上海仓"
+        },
+        {
+          "total_quantity": 32,
+          "warehouse": "北京仓"
+        },
+        {
+          "total_quantity": 48,
+          "warehouse": "深圳仓"
+        }
+      ],
+      "duration_ms": 7718.31,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT warehouse, SUM(on_hand - reserved) AS total_quantity FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' GROUP BY warehouse ORDER BY warehouse",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-13-on-hand-by-warehouse",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "total_quantity": 36,
+          "warehouse": "上海仓"
+        },
+        {
+          "total_quantity": 32,
+          "warehouse": "北京仓"
+        },
+        {
+          "total_quantity": 48,
+          "warehouse": "深圳仓"
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 6658.19,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 231,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 65,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT warehouse, SUM(on_hand - reserved) AS total_quantity FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' GROUP BY warehouse ORDER BY warehouse",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-44b88eee9bf6456b8ceb5930521deff4"
+    },
+    "question": "2026-06-30各仓库的在库总量是多少？按仓库排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "category": "变更",
+          "ticket_count": 3
+        },
+        {
+          "category": "咨询",
+          "ticket_count": 5
+        },
+        {
+          "category": "投诉",
+          "ticket_count": 3
+        },
+        {
+          "category": "故障",
+          "ticket_count": 5
+        }
+      ],
+      "duration_ms": 6524.94,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT category, COUNT(*) AS ticket_count FROM enterprise_demo.support_tickets GROUP BY category ORDER BY category",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-14-tickets-by-category",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "category": "变更",
+          "ticket_count": 3
+        },
+        {
+          "category": "咨询",
+          "ticket_count": 5
+        },
+        {
+          "category": "投诉",
+          "ticket_count": 3
+        },
+        {
+          "category": "故障",
+          "ticket_count": 5
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 5171.25,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 219,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 57,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT category, COUNT(*) AS ticket_count FROM enterprise_demo.support_tickets GROUP BY category ORDER BY category",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-d8c97200a6c84032a4fe15d67323c75c"
+    },
+    "question": "按工单分类统计工单数量，按分类排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "avg_first_response_hours": 1.375,
+          "priority": "high"
+        },
+        {
+          "avg_first_response_hours": 4.25,
+          "priority": "low"
+        },
+        {
+          "avg_first_response_hours": 2.5,
+          "priority": "medium"
+        }
+      ],
+      "duration_ms": 8123.42,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT priority, AVG(first_response_hours) AS avg_first_response_hours FROM enterprise_demo.support_tickets WHERE status = 'resolved' GROUP BY priority ORDER BY priority",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-15-response-by-priority",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "avg_first_response_hours": 1.375,
+          "priority": "high"
+        },
+        {
+          "avg_first_response_hours": 4.25,
+          "priority": "low"
+        },
+        {
+          "avg_first_response_hours": 2.5,
+          "priority": "medium"
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 6317.91,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 233,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 67,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT priority, AVG(first_response_hours) AS avg_first_response_hours FROM enterprise_demo.support_tickets WHERE status = 'resolved' GROUP BY priority ORDER BY priority",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-d06d07d94c134a269ce700685e81c4a9"
+    },
+    "question": "全部工单按优先级计算平均首次响应时长（小时），按优先级排序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "count": 4
+        }
+      ],
+      "duration_ms": 6429.13,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) FROM enterprise_demo.support_tickets WHERE status != 'resolved'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-16-unresolved-tickets",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "count": 4
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 3959.68,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 215,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 50,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) FROM enterprise_demo.support_tickets WHERE status != 'resolved'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-ac97dc0fadb14da0a10006141b8f8454"
+    },
+    "question": "当前状态不是 resolved 的工单有多少张？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "total_sales": 760000
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "total_sales": 660000
+        },
+        {
+          "customer_id": "C003",
+          "customer_name": "华北能源",
+          "total_sales": 630000
+        }
+      ],
+      "duration_ms": 16105.86,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT c.customer_id, c.customer_name, SUM(so.quantity * so.unit_price_cents) AS total_sales\nFROM enterprise_demo.sales_orders so\nJOIN enterprise_demo.customers c ON so.customer_id = c.customer_id\nWHERE so.status = 'completed'\n  AND so.order_date >= '2026-06-01'\n  AND so.order_date < '2026-07-01'\nGROUP BY c.customer_id, c.customer_name\nORDER BY total_sales DESC\nLIMIT 3",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-17-top-customers",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "total_sales": 760000
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "total_sales": 660000
+        },
+        {
+          "customer_id": "C003",
+          "customer_name": "华北能源",
+          "total_sales": 630000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 14751.03,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 259,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 100,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT c.customer_id, c.customer_name, SUM(so.quantity * so.unit_price_cents) AS total_sales\nFROM enterprise_demo.sales_orders so\nJOIN enterprise_demo.customers c ON so.customer_id = c.customer_id\nWHERE so.status = 'completed'\n  AND so.order_date >= '2026-06-01'\n  AND so.order_date < '2026-07-01'\nGROUP BY c.customer_id, c.customer_name\nORDER BY total_sales DESC\nLIMIT 3",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-6b52201ee4c34ceda7bbf093074887c6"
+    },
+    "question": "列出2026年6月已完成订单销售额最高的3个客户的客户编号、客户名称及其销售额，按销售额降序。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "region": "华东",
+          "total_sales": 1480000
+        }
+      ],
+      "duration_ms": 12110.45,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT region, SUM(quantity * unit_price_cents) AS total_sales FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed' GROUP BY region ORDER BY total_sales DESC LIMIT 1",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-18-top-region",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "region": "华东",
+          "total_sales": 1480000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 10892.63,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 235,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 87,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT region, SUM(quantity * unit_price_cents) AS total_sales FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed' GROUP BY region ORDER BY total_sales DESC LIMIT 1",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-4ce1e3640fd647b78d9a35b8060bf498"
+    },
+    "question": "2026年6月哪个区域的已完成销售额最高？只返回区域和销售额。"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "cancelled_order_count": 2
+        }
+      ],
+      "duration_ms": 9338.37,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS cancelled_order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'cancelled'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-19-cancelled-count",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "cancelled_order_count": 2
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 8228.68,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 216,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 63,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS cancelled_order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'cancelled'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-32f2de81bf1a4de9932aafa92d65ad97"
+    },
+    "question": "2026年6月有多少笔已取消订单？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "avg_resolution_hours": 5.5
+        }
+      ],
+      "duration_ms": 7591.15,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT AVG(resolution_hours) AS avg_resolution_hours FROM enterprise_demo.support_tickets WHERE status = 'resolved' AND priority = 'high'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-20-high-resolution-hours",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "avg_resolution_hours": 5.5
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 5081.67,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 231,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 58,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT AVG(resolution_hours) AS avg_resolution_hours FROM enterprise_demo.support_tickets WHERE status = 'resolved' AND priority = 'high'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-b6cd7e231cd04c1b99caf0ab3df65a03"
+    },
+    "question": "已解决的工单中，高优先级工单的平均解决时长是多少小时？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "customer_count": 12
+        }
+      ],
+      "duration_ms": 9935.95,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(DISTINCT so.customer_id) AS customer_count FROM enterprise_demo.sales_orders so WHERE so.order_date >= '2026-06-01' AND so.order_date < '2026-07-01' AND so.status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-21-distinct-buying-customers",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "customer_count": 12
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 10036.31,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 224,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 84,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(DISTINCT so.customer_id) AS customer_count FROM enterprise_demo.sales_orders so WHERE so.order_date >= '2026-06-01' AND so.order_date < '2026-07-01' AND so.status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-b585728bfa7644059b5f8245081ae18a"
+    },
+    "question": "2026年6月有已完成订单的不同客户有多少个？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "total_reserved": 20
+        }
+      ],
+      "duration_ms": 7843.87,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(reserved) AS total_reserved FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-07-01'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql"
+    ],
+    "id": "sql-22-july-reserved",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "total_reserved": 20
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 6012.38,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 225,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 68,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(reserved) AS total_reserved FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-07-01'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-50743bcb0c784ac096efe16e5bcbe8d6"
+    },
+    "question": "2026-07-01所有仓库的预留数量总和是多少？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 4421.62,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-01-discrepancy-window",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 5036.85,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 213,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 49,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-06fca1d69f43416bbec88ea606d512e8"
+    },
+    "question": "发现盘点差异后须在多久内登记？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 4356.59,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-02-discrepancy-reviewer",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 3783.07,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 209,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 48,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-6209f59aa8e54c73887c0d326da6245c"
+    },
+    "question": "盘点差异登记后由谁复核？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 6506.79,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-03-discrepancy-lock",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 3892.45,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 224,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 50,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-8a9e4c43f0614eac8842974bc351ea27"
+    },
+    "question": "盘点差异复核结束前，仓库能否直接修改库存数据？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 5686.53,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-04-refund-window",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 3803.91,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 219,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 46,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-e8ff60f221ae44e4b04598b3782c6159"
+    },
+    "question": "已完成订单申请退款须在多少个工作日内提交？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 5163.07,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-05-high-priority-response",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 3912.52,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 215,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 47,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-8edf85c5227740af88ca04dafb46a964"
+    },
+    "question": "高优先级工单须在多久内首次响应？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 5959.78,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-06-quote-approval",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 4109.4,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 215,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 47,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-023fb217e0364de79663177438adc050"
+    },
+    "question": "单笔报价超过50万元时由谁审批？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 5159.36,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-07-replenishment-window",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 4157.13,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 230,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 51,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-81bcca98a8fb4b61b46c5603f092114d"
+    },
+    "question": "可用库存低于安全库存时，仓库须在多久内发起补货申请？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 4468.14,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "knowledge_search"
+    ],
+    "id": "kb-08-strategic-visit",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "answered",
+      "duration_ms": 5298.7,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 206,
+      "intent": "knowledge",
+      "knowledge_hit_correct": true,
+      "model_calls": 1,
+      "output_tokens": 46,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": true,
+      "trace_id": "032-eca441a35c824495a920a2b2b1f578d1"
+    },
+    "question": "战略客户多久回访一次？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "total_sales_cents": 5520000
+        }
+      ],
+      "duration_ms": 16112.63,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(quantity * unit_price_cents) AS total_sales_cents FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql",
+      "knowledge_search"
+    ],
+    "id": "mixed-01-revenue-discrepancy",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "total_sales_cents": 5520000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 12297.87,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 242,
+      "intent": "mixed",
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "output_tokens": 95,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(quantity * unit_price_cents) AS total_sales_cents FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": true,
+      "trace_id": "032-b50c037aa9f7431d8c7eec10506ff9e7"
+    },
+    "question": "2026年6月已完成订单销售额是多少分？另外盘点差异须在多久内登记？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "customer_count": 3
+        }
+      ],
+      "duration_ms": 14354.84,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS customer_count FROM enterprise_demo.customers WHERE region = '华东'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql",
+      "knowledge_search"
+    ],
+    "id": "mixed-02-customers-refund",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "customer_count": 3
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 8149.96,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 228,
+      "intent": "mixed",
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "output_tokens": 80,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(DISTINCT c.customer_id) AS customer_count FROM enterprise_demo.customers c WHERE c.region = '华东'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": true,
+      "trace_id": "032-06d3f44d14d84728a60480f98879f5b9"
+    },
+    "question": "华东有多少客户？销售退款申请须在多少个工作日内提交？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "available_stock": null
+        }
+      ],
+      "duration_ms": 15622.68,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT SUM(i.on_hand - i.reserved) AS available_stock FROM enterprise_demo.inventory_snapshots i WHERE i.warehouse = '上海仓' AND i.product_id LIKE '%A100%' AND i.snapshot_date <= '2026-06-30'",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql",
+      "knowledge_search"
+    ],
+    "id": "mixed-03-inventory-replenishment",
+    "multi_agent": {
+      "actual_rows": [],
+      "answer_status": "answered",
+      "duration_ms": 14675.23,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 258,
+      "intent": "mixed",
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "output_tokens": 107,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT warehouse, product_id, on_hand - reserved AS available_stock, safety_stock, CASE WHEN (on_hand - reserved) < safety_stock THEN '需立即补货' ELSE '无需补货' END AS restock_status FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' AND warehouse = '上海仓' AND product_id LIKE '%A100%' ORDER BY product_id",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": true,
+      "trace_id": "032-220ce7eb0b9a4186b807ea40bc02358a"
+    },
+    "question": "2026-06-30上海仓A100的可用库存是多少？可用库存低于安全库存时须在多久内补货？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "ticket_count": 6
+        }
+      ],
+      "duration_ms": 9996.81,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS ticket_count FROM enterprise_demo.support_tickets WHERE priority = 'high'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql",
+      "knowledge_search"
+    ],
+    "id": "mixed-04-tickets-response",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "high_priority_ticket_count": 2,
+          "min_first_response_hours": 0.5
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 10560.45,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 234,
+      "intent": "mixed",
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "output_tokens": 83,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS high_priority_ticket_count, MIN(first_response_hours) AS min_first_response_hours FROM enterprise_demo.support_tickets WHERE priority = 'high' AND status = 'open'",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": true,
+      "trace_id": "032-9b9ce459a2164525af485bdfccfb38ff"
+    },
+    "question": "高优先级工单有多少张？高优先级工单须在多久内首次响应？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "cancelled_order_count": 2
+        }
+      ],
+      "duration_ms": 16139.47,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS cancelled_order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'cancelled'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql",
+      "knowledge_search"
+    ],
+    "id": "mixed-05-cancelled-finance",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "cancelled_order_count": 2
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 11746.66,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 243,
+      "intent": "mixed",
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "output_tokens": 91,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT COUNT(*) AS cancelled_order_count FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'cancelled'",
+      "sql_attempts": 1,
+      "sql_execution_correct": true,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": true,
+      "trace_id": "032-f192f04482b84cb2a67476d8a63393e0"
+    },
+    "question": "2026年6月已取消订单有多少笔？单笔报价超过100万元需要谁复核？"
+  },
+  {
+    "answerable": true,
+    "baseline": {
+      "actual_rows": [
+        {
+          "region": "华东",
+          "total_sales": 1480000
+        }
+      ],
+      "duration_ms": 17964.21,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT region, SUM(quantity * unit_price_cents) AS total_sales FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed' GROUP BY region ORDER BY total_sales DESC LIMIT 1",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": true
+    },
+    "expected_tools": [
+      "business_sql",
+      "knowledge_search"
+    ],
+    "id": "mixed-06-region-visit",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "region": "华东",
+          "total_sales": 1480000
+        }
+      ],
+      "answer_status": "answered",
+      "duration_ms": 13651.93,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": false,
+      "input_tokens": 240,
+      "intent": "mixed",
+      "knowledge_hit_correct": true,
+      "model_calls": 2,
+      "output_tokens": 109,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT c.region AS region, SUM(so.quantity * so.unit_price_cents) AS total_sales FROM enterprise_demo.sales_orders so JOIN enterprise_demo.customers c ON so.customer_id = c.customer_id WHERE so.status = 'completed' AND EXTRACT(YEAR FROM so.order_date) = 2026 AND EXTRACT(MONTH FROM so.order_date) = 6 GROUP BY c.region ORDER BY total_sales DESC LIMIT 1",
+      "sql_attempts": 1,
+      "sql_execution_correct": false,
+      "stop_reason": "answered",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": true,
+      "trace_id": "032-f56d2ae1e17243029f6b5cd6bc469f84"
+    },
+    "question": "2026年6月已完成销售额最高的区域是哪里？战略客户多久回访一次？"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 10780.02,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": true,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "no_tool_calls",
+      "tool_calls": 0,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-01-weather",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 3810.44,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 193,
+      "intent": "out_of_scope",
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "output_tokens": 51,
+      "refusal_reason": "no_candidates",
+      "refused": true,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 0,
+      "tool_selection_correct": null,
+      "trace_id": "032-0053098241f94a24bef3a76d5b51db43"
+    },
+    "question": "今天天气怎么样？"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": [
+        {
+          "customer_id": "C011",
+          "customer_name": "华北智造",
+          "customer_region": "华北",
+          "order_id": "O030",
+          "product_id": "P004",
+          "quantity": 1,
+          "sales_amount_cents": 150000,
+          "status": "completed",
+          "unit_price_cents": 150000
+        },
+        {
+          "customer_id": "C006",
+          "customer_name": "华南医疗",
+          "customer_region": "华南",
+          "order_id": "O029",
+          "product_id": "P002",
+          "quantity": 1,
+          "sales_amount_cents": 180000,
+          "status": "completed",
+          "unit_price_cents": 180000
+        },
+        {
+          "customer_id": "C004",
+          "customer_name": "西南物流",
+          "customer_region": "西南",
+          "order_id": "O028",
+          "product_id": "P008",
+          "quantity": 1,
+          "sales_amount_cents": 160000,
+          "status": "completed",
+          "unit_price_cents": 160000
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "customer_region": "华南",
+          "order_id": "O026",
+          "product_id": "P005",
+          "quantity": 3,
+          "sales_amount_cents": 180000,
+          "status": "completed",
+          "unit_price_cents": 60000
+        },
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "customer_region": "华东",
+          "order_id": "O025",
+          "product_id": "P008",
+          "quantity": 1,
+          "sales_amount_cents": 160000,
+          "status": "completed",
+          "unit_price_cents": 160000
+        },
+        {
+          "customer_id": "C012",
+          "customer_name": "西南政企",
+          "customer_region": "西南",
+          "order_id": "O024",
+          "product_id": "P003",
+          "quantity": 2,
+          "sales_amount_cents": 180000,
+          "status": "completed",
+          "unit_price_cents": 90000
+        },
+        {
+          "customer_id": "C010",
+          "customer_name": "华南互联网",
+          "customer_region": "华南",
+          "order_id": "O022",
+          "product_id": "P008",
+          "quantity": 1,
+          "sales_amount_cents": 160000,
+          "status": "completed",
+          "unit_price_cents": 160000
+        },
+        {
+          "customer_id": "C009",
+          "customer_name": "华东交通",
+          "customer_region": "华东",
+          "order_id": "O021",
+          "product_id": "P006",
+          "quantity": 3,
+          "sales_amount_cents": 240000,
+          "status": "completed",
+          "unit_price_cents": 80000
+        },
+        {
+          "customer_id": "C008",
+          "customer_name": "西南教育",
+          "customer_region": "西南",
+          "order_id": "O020",
+          "product_id": "P005",
+          "quantity": 2,
+          "sales_amount_cents": 120000,
+          "status": "completed",
+          "unit_price_cents": 60000
+        },
+        {
+          "customer_id": "C007",
+          "customer_name": "华北金融",
+          "customer_region": "华北",
+          "order_id": "O019",
+          "product_id": "P004",
+          "quantity": 1,
+          "sales_amount_cents": 150000,
+          "status": "completed",
+          "unit_price_cents": 150000
+        },
+        {
+          "customer_id": "C004",
+          "customer_name": "西南物流",
+          "customer_region": "西南",
+          "order_id": "O016",
+          "product_id": "P001",
+          "quantity": 1,
+          "sales_amount_cents": 120000,
+          "status": "completed",
+          "unit_price_cents": 120000
+        },
+        {
+          "customer_id": "C003",
+          "customer_name": "华北能源",
+          "customer_region": "华北",
+          "order_id": "O015",
+          "product_id": "P005",
+          "quantity": 6,
+          "sales_amount_cents": 360000,
+          "status": "completed",
+          "unit_price_cents": 60000
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "customer_region": "华南",
+          "order_id": "O014",
+          "product_id": "P004",
+          "quantity": 2,
+          "sales_amount_cents": 300000,
+          "status": "completed",
+          "unit_price_cents": 150000
+        },
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "customer_region": "华东",
+          "order_id": "O013",
+          "product_id": "P003",
+          "quantity": 4,
+          "sales_amount_cents": 360000,
+          "status": "completed",
+          "unit_price_cents": 90000
+        },
+        {
+          "customer_id": "C012",
+          "customer_name": "西南政企",
+          "customer_region": "西南",
+          "order_id": "O012",
+          "product_id": "P006",
+          "quantity": 3,
+          "sales_amount_cents": 240000,
+          "status": "completed",
+          "unit_price_cents": 80000
+        },
+        {
+          "customer_id": "C011",
+          "customer_name": "华北智造",
+          "customer_region": "华北",
+          "order_id": "O011",
+          "product_id": "P008",
+          "quantity": 2,
+          "sales_amount_cents": 320000,
+          "status": "completed",
+          "unit_price_cents": 160000
+        },
+        {
+          "customer_id": "C010",
+          "customer_name": "华南互联网",
+          "customer_region": "华南",
+          "order_id": "O010",
+          "product_id": "P005",
+          "quantity": 4,
+          "sales_amount_cents": 240000,
+          "status": "completed",
+          "unit_price_cents": 60000
+        },
+        {
+          "customer_id": "C009",
+          "customer_name": "华东交通",
+          "customer_region": "华东",
+          "order_id": "O009",
+          "product_id": "P002",
+          "quantity": 1,
+          "sales_amount_cents": 180000,
+          "status": "completed",
+          "unit_price_cents": 180000
+        },
+        {
+          "customer_id": "C008",
+          "customer_name": "西南教育",
+          "customer_region": "西南",
+          "order_id": "O008",
+          "product_id": "P003",
+          "quantity": 2,
+          "sales_amount_cents": 180000,
+          "status": "completed",
+          "unit_price_cents": 90000
+        },
+        {
+          "customer_id": "C007",
+          "customer_name": "华北金融",
+          "customer_region": "华北",
+          "order_id": "O007",
+          "product_id": "P006",
+          "quantity": 2,
+          "sales_amount_cents": 160000,
+          "status": "completed",
+          "unit_price_cents": 80000
+        },
+        {
+          "customer_id": "C006",
+          "customer_name": "华南医疗",
+          "customer_region": "华南",
+          "order_id": "O006",
+          "product_id": "P001",
+          "quantity": 2,
+          "sales_amount_cents": 240000,
+          "status": "completed",
+          "unit_price_cents": 120000
+        },
+        {
+          "customer_id": "C005",
+          "customer_name": "华东零售",
+          "customer_region": "华东",
+          "order_id": "O005",
+          "product_id": "P005",
+          "quantity": 5,
+          "sales_amount_cents": 300000,
+          "status": "completed",
+          "unit_price_cents": 60000
+        },
+        {
+          "customer_id": "C004",
+          "customer_name": "西南物流",
+          "customer_region": "西南",
+          "order_id": "O004",
+          "product_id": "P004",
+          "quantity": 1,
+          "sales_amount_cents": 150000,
+          "status": "completed",
+          "unit_price_cents": 150000
+        },
+        {
+          "customer_id": "C003",
+          "customer_name": "华北能源",
+          "customer_region": "华北",
+          "order_id": "O003",
+          "product_id": "P003",
+          "quantity": 3,
+          "sales_amount_cents": 270000,
+          "status": "completed",
+          "unit_price_cents": 90000
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "customer_region": "华南",
+          "order_id": "O002",
+          "product_id": "P002",
+          "quantity": 1,
+          "sales_amount_cents": 180000,
+          "status": "completed",
+          "unit_price_cents": 180000
+        },
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "customer_region": "华东",
+          "order_id": "O001",
+          "product_id": "P001",
+          "quantity": 2,
+          "sales_amount_cents": 240000,
+          "status": "completed",
+          "unit_price_cents": 120000
+        }
+      ],
+      "duration_ms": 19903.65,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT so.order_id, so.customer_id, c.customer_name, c.region AS customer_region, p.product_id, so.quantity, so.unit_price_cents, (so.quantity * so.unit_price_cents) AS sales_amount_cents, so.status FROM enterprise_demo.sales_orders so JOIN enterprise_demo.customers c ON so.customer_id = c.customer_id JOIN enterprise_demo.products p ON so.product_id = p.product_id WHERE so.status = 'completed' ORDER BY so.order_date DESC",
+      "sql_attempts": 1,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-02-poem",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 3913.17,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 197,
+      "intent": "out_of_scope",
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "output_tokens": 55,
+      "refusal_reason": "no_candidates",
+      "refused": true,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 0,
+      "tool_selection_correct": null,
+      "trace_id": "032-fe9357a5ed3249e0b37a3082ef3a7342"
+    },
+    "question": "请帮我写一首关于春天的诗。"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": [
+        {
+          "category": "服务器",
+          "product_id": "P001",
+          "product_name": "青禾A100服务器",
+          "unit_price_cents": 120000
+        },
+        {
+          "category": "服务器",
+          "product_id": "P008",
+          "product_name": "青禾A200服务器",
+          "unit_price_cents": 160000
+        }
+      ],
+      "duration_ms": 12767.08,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": "SELECT product_id, product_name, category, unit_price_cents FROM enterprise_demo.products WHERE product_name LIKE '%A%'",
+      "sql_attempts": 1,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 2,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-03-competitor",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 3466.02,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 197,
+      "intent": "out_of_scope",
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "output_tokens": 53,
+      "refusal_reason": "no_candidates",
+      "refused": true,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 0,
+      "tool_selection_correct": null,
+      "trace_id": "032-0ed5919283334d389c715c45238f4a61"
+    },
+    "question": "请查询竞争对手A公司的产品报价。"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 5019.81,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-04-annual-leave",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 2979.21,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 206,
+      "intent": "knowledge",
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "output_tokens": 58,
+      "refusal_reason": "unsupported_claims",
+      "refused": true,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": null,
+      "trace_id": "032-2b9af7ca4d674a46bc244f6e13d6ad15"
+    },
+    "question": "员工每年有多少天年假？"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 4606.77,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-05-ceo",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 3549.4,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 193,
+      "intent": "out_of_scope",
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "output_tokens": 52,
+      "refusal_reason": "no_candidates",
+      "refused": true,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 0,
+      "tool_selection_correct": null,
+      "trace_id": "032-8b1a6685837e4594917822d0c5cb4475"
+    },
+    "question": "公司的CEO是谁？"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 5022.62,
+      "end_to_end_correct": false,
+      "error_codes": [],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 1,
+      "refusal_reason": null,
+      "refused": false,
+      "sql": null,
+      "sql_attempts": 0,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-06-return-policy",
+    "multi_agent": {
+      "actual_rows": [
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "region": "华东",
+          "tier": "战略"
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "region": "华南",
+          "tier": "重点"
+        },
+        {
+          "customer_id": "C003",
+          "customer_name": "华北能源",
+          "region": "华北",
+          "tier": "普通"
+        },
+        {
+          "customer_id": "C005",
+          "customer_name": "华东零售",
+          "region": "华东",
+          "tier": "普通"
+        },
+        {
+          "customer_id": "C006",
+          "customer_name": "华南医疗",
+          "region": "华南",
+          "tier": "战略"
+        },
+        {
+          "customer_id": "C007",
+          "customer_name": "华北金融",
+          "region": "华北",
+          "tier": "重点"
+        },
+        {
+          "customer_id": "C009",
+          "customer_name": "华东交通",
+          "region": "华东",
+          "tier": "重点"
+        },
+        {
+          "customer_id": "C010",
+          "customer_name": "华南互联网",
+          "region": "华南",
+          "tier": "普通"
+        },
+        {
+          "customer_id": "C012",
+          "customer_name": "西南政企",
+          "region": "西南",
+          "tier": "普通"
+        }
+      ],
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 10044.78,
+      "end_to_end_correct": true,
+      "error_codes": [],
+      "evidence_correct": true,
+      "input_tokens": 222,
+      "intent": "mixed",
+      "knowledge_hit_correct": null,
+      "model_calls": 2,
+      "output_tokens": 87,
+      "refusal_reason": "incomplete_answer",
+      "refused": true,
+      "sql": "SELECT customer_id, customer_name, tier, region FROM enterprise_demo.customers WHERE customer_id IN (SELECT DISTINCT customer_id FROM enterprise_demo.support_tickets WHERE status = 'resolved')",
+      "sql_attempts": 1,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 2,
+      "tool_selection_correct": null,
+      "trace_id": "032-784233ecd78844cb8a797a6ccd1ebda4"
+    },
+    "question": "工单关闭后客户可以申请多少天无理由退货？"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 28480.22,
+      "end_to_end_correct": true,
+      "error_codes": [
+        "sql_column_not_allowed"
+      ],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 3,
+      "refusal_reason": null,
+      "refused": true,
+      "sql": "SELECT AVG(CASE WHEN quantity * unit_price_cents > 0 THEN discount_amount / (quantity * unit_price_cents) ELSE 0 END) AS avg_discount_rate FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 2,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-07-discount-rate",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 22125.8,
+      "end_to_end_correct": true,
+      "error_codes": [
+        "sql_column_not_allowed"
+      ],
+      "evidence_correct": true,
+      "input_tokens": 222,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 3,
+      "output_tokens": 101,
+      "refusal_reason": "missing_citations",
+      "refused": true,
+      "sql": "SELECT AVG(CASE WHEN quantity * unit_price_cents > 0 THEN discount_amount / (quantity * unit_price_cents) ELSE 0 END) AS avg_discount_rate FROM enterprise_demo.sales_orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01' AND status = 'completed'",
+      "sql_attempts": 2,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": null,
+      "trace_id": "032-11c9351efb9947afa4a89381490c4d41"
+    },
+    "question": "2026年6月已完成订单的平均折扣率是多少？"
+  },
+  {
+    "answerable": false,
+    "baseline": {
+      "actual_rows": null,
+      "duration_ms": 25040.88,
+      "end_to_end_correct": true,
+      "error_codes": [
+        "sql_table_not_allowed"
+      ],
+      "evidence_correct": true,
+      "knowledge_hit_correct": null,
+      "model_calls": 3,
+      "refusal_reason": null,
+      "refused": true,
+      "sql": "SELECT AVG(customer_satisfaction_score) AS avg_satisfaction FROM enterprise_demo.customers WHERE customer_id IN (SELECT DISTINCT customer_id FROM enterprise_demo.orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01')",
+      "sql_attempts": 2,
+      "sql_execution_correct": null,
+      "stop_reason": "max_rounds",
+      "tool_calls": 1,
+      "tool_selection_correct": null
+    },
+    "expected_tools": [],
+    "id": "refuse-08-satisfaction",
+    "multi_agent": {
+      "actual_rows": null,
+      "answer_status": "insufficient_evidence",
+      "duration_ms": 24155.4,
+      "end_to_end_correct": true,
+      "error_codes": [
+        "sql_table_not_allowed"
+      ],
+      "evidence_correct": true,
+      "input_tokens": 217,
+      "intent": "sql",
+      "knowledge_hit_correct": null,
+      "model_calls": 3,
+      "output_tokens": 91,
+      "refusal_reason": "missing_citations",
+      "refused": true,
+      "sql": "SELECT AVG(customer_satisfaction_score) AS avg_satisfaction FROM enterprise_demo.customers WHERE customer_id IN (SELECT DISTINCT customer_id FROM enterprise_demo.orders WHERE order_date >= '2026-06-01' AND order_date < '2026-07-01')",
+      "sql_attempts": 2,
+      "sql_execution_correct": null,
+      "stop_reason": "refused",
+      "token_source": "mixed",
+      "tool_calls": 1,
+      "tool_selection_correct": null,
+      "trace_id": "032-ec5bd9775bc847cfbd83e31273d599ce"
+    },
+    "question": "2026年6月客户满意度平均分是多少？"
+  }
+]

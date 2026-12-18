@@ -188,6 +188,83 @@ def _ollama_endpoint(config: ModelConfig) -> OllamaEndpoint:
     return OllamaEndpoint(config.base_url.rstrip("/"), config.model, config.timeout, config.api_key)
 
 
+def _usage_tokens(value: Any) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def create_structured_completer(config: ModelConfig):
+    """Return a JSON-schema completer shared by orchestration nodes.
+
+    The completer accepts ``(system, user, schema_model)`` and returns
+    ``(payload, usage)`` where ``usage`` is ``{"input_tokens": int|None,
+    "output_tokens": int|None}`` or ``None`` when the provider reports none.
+    """
+    if config.provider == "ollama":
+        endpoint = _ollama_endpoint(config)
+
+        def complete_ollama(
+            system: str, user: str, schema: type[BaseModel],
+        ) -> tuple[dict[str, Any], dict[str, int | None]]:
+            try:
+                reply = endpoint.request("POST", "/api/chat", {
+                    "stream": False, "think": False,
+                    "format": schema.model_json_schema(),
+                    "messages": [{"role": "system", "content": system},
+                                 {"role": "user", "content": user}],
+                    "options": {"temperature": 0, "num_predict": config.max_output_tokens},
+                })
+            except httpx.TimeoutException as error:
+                raise PlannerFailure("model_timeout") from error
+            except httpx.HTTPError as error:
+                raise PlannerFailure("model_unavailable") from error
+            content = (reply.get("message") or {}).get("content") or ""
+            try:
+                payload = _parse_json_object(content)
+            except (json.JSONDecodeError, ValueError, TypeError) as error:
+                raise PlannerFailure("model_invalid") from error
+            usage = {"input_tokens": _usage_tokens(reply.get("prompt_eval_count")),
+                     "output_tokens": _usage_tokens(reply.get("eval_count"))}
+            return payload, usage
+
+        return complete_ollama
+
+    client = _openai_client(config)
+
+    def complete_openai(
+        system: str, user: str, schema: type[BaseModel],
+    ) -> tuple[dict[str, Any], dict[str, int | None] | None]:
+        try:
+            with tracing_context(enabled=False):
+                runnable = client.with_structured_output(
+                    schema, method="json_schema", strict=True, include_raw=True,
+                    max_completion_tokens=config.max_output_tokens,
+                )
+                response = runnable.invoke([("system", system), ("user", user)])
+        except (httpx.TimeoutException, APITimeoutError) as error:
+            raise PlannerFailure("model_timeout") from error
+        except (httpx.HTTPError, APIError) as error:
+            raise PlannerFailure("model_unavailable") from error
+        except (KeyError, AttributeError, ValueError, TypeError) as error:
+            raise PlannerFailure("model_invalid") from error
+        raw = response.get("raw")
+        usage = None
+        if raw is not None:
+            meta = getattr(raw, "usage_metadata", None) or {}
+            if meta:
+                usage = {"input_tokens": _usage_tokens(meta.get("input_tokens")),
+                         "output_tokens": _usage_tokens(meta.get("output_tokens"))}
+        parsed = response.get("parsed")
+        if response.get("parsing_error") or parsed is None:
+            try:
+                payload = _parse_json_object(_message_text(raw) if raw is not None else "")
+            except (json.JSONDecodeError, ValueError, TypeError) as error:
+                raise PlannerFailure("model_invalid") from error
+            return payload, usage
+        return parsed.model_dump(), usage
+
+    return complete_openai
+
+
 def create_planner(config: ModelConfig):
     if config.provider == "ollama":
         endpoint = _ollama_endpoint(config)
