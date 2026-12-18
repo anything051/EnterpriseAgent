@@ -140,7 +140,7 @@ def test_working_memory_tier_is_injected_with_source():
         store.close()
 
 
-def _memory_app(store: SQLiteMemoryStore):
+def _memory_app(store: SQLiteMemoryStore | None = None, *, memory_db_path=None):
     settings = Settings(
         _env_file=None,
         database_url="postgresql://unused",
@@ -156,8 +156,33 @@ def _memory_app(store: SQLiteMemoryStore):
     return create_enterprise_app(
         settings, object(), tools=object(), planner=lambda *_: None,
         analyst_token=ANALYST, viewer_token=VIEWER,
-        enable_sessions=False, include_policy=False, memory_store=store,
+        enable_sessions=False, include_policy=False,
+        memory_store=store, memory_db_path=memory_db_path,
     )
+
+
+def test_owned_memory_store_closes_on_shutdown(tmp_path, monkeypatch):
+    closed = []
+    original_close = SQLiteMemoryStore.close
+
+    def close(self):
+        closed.append(self.path)
+        original_close(self)
+
+    monkeypatch.setattr(SQLiteMemoryStore, "close", close)
+    path = tmp_path / "owned-memory.sqlite3"
+    app = _memory_app(memory_db_path=path)
+    with TestClient(app) as client:
+        assert client.get("/agent/memories").status_code == 401
+    assert closed == [str(path)]
+
+
+def test_memory_db_path_env_is_respected(tmp_path, monkeypatch):
+    path = tmp_path / "env-memory.sqlite3"
+    monkeypatch.setenv("ENTERPRISE_MEMORY_DB_PATH", str(path))
+    with TestClient(_memory_app()):
+        pass
+    assert path.exists()
 
 
 def test_memory_api_lifecycle_and_owner_scope():

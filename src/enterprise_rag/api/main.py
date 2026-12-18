@@ -72,7 +72,8 @@ def _error(request: Request, status: int, code: str, message: str, headers: dict
 def create_app(settings: Settings | None = None, service: RAGService | None = None, *,
                register: Callable[[FastAPI, RAGService], None] | None = None,
                expose_core: bool = True, title: str = "EnterpriseRAG",
-               ready_relations: tuple[tuple[str, str], ...] = ()) -> FastAPI:
+               ready_relations: tuple[tuple[str, str], ...] = (),
+               shutdown_hooks: list[Callable[[], None]] | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
     reranker = None
     trace_store = FileTraceStore(settings.trace_dir) if settings.trace_dir is not None else None
@@ -93,6 +94,8 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
         finally:
             if reranker is not None:
                 reranker.close()
+            for hook in shutdown_hooks or ():
+                hook()
 
     app = FastAPI(title=title, version="1.0.0", lifespan=lifespan)
     if settings.trusted_hosts:
