@@ -32,6 +32,7 @@ from enterprise_rag.core.citations import Answer
 from enterprise_rag.core.documents import DocumentInputError, DocumentNotFound, Scope, SourceView
 from enterprise_rag.core.embeddings import EmbeddingError, IndexProfileConflict
 from enterprise_rag.core.generation import GenerationError
+from enterprise_rag.core.observability import FileTraceStore, QueryTrace, TRACE_ID_RE
 from enterprise_rag.core.service import RAGService
 
 logger = logging.getLogger(__name__)
@@ -77,7 +78,8 @@ def _error(request: Request, status: int, code: str, message: str, headers: dict
 def create_app(settings: Settings | None = None, service: RAGService | None = None, *,
                register: Callable[[FastAPI, RAGService], None] | None = None,
                expose_core: bool = True, title: str = "EnterpriseRAG",
-               ready_relations: tuple[tuple[str, str], ...] = (), redis_client=None) -> FastAPI:
+               ready_relations: tuple[tuple[str, str], ...] = (),
+               shutdown_hooks: list[Callable[[], None]] | None = None, redis_client=None) -> FastAPI:
     settings = settings if settings is not None else Settings()
     owns_redis_client = redis_client is None
     redis_client = redis_client or Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True,
@@ -88,15 +90,18 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
     rate_limiter = FixedWindowRateLimiter(redis_client, requests=settings.rate_limit_requests,
                                           window_seconds=settings.rate_limit_window_seconds)
     reranker = None
+    trace_store = FileTraceStore(settings.trace_dir) if settings.trace_dir is not None else None
     if service is None:
         embedding, chat = create_models(settings)
         if settings.retrieval_mode == "hybrid" and settings.reranker_dir is not None:
             reranker = OnnxReranker(settings.reranker_dir, settings.reranker_timeout)
         service = RAGService(PostgresStore(settings.database_url.get_secret_value()), embedding, chat,
                              settings.index_profile(), retrieval_mode=settings.retrieval_mode, reranker=reranker,
-                             validation_mode=settings.validation_mode, judge=chat,
+                             validation_mode=settings.validation_mode, judge=chat, trace_store=trace_store,
                              semantic_cache=semantic_cache)
     elif isinstance(service, RAGService):
+        if service.trace_store is None:
+            service.trace_store = trace_store
         service.semantic_cache = semantic_cache
 
     @asynccontextmanager
@@ -106,6 +111,8 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
         finally:
             if reranker is not None:
                 reranker.close()
+            for hook in shutdown_hooks or ():
+                hook()
             if owns_redis_client:
                 redis_client.close()
 
@@ -119,6 +126,7 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
     async def correlate(request: Request, call_next):
         request_id = uuid4().hex
         request.state.request_id = request_id
+        request.state.trace_id = request_id
         started = perf_counter()
         try:
             response = await call_next(request)
@@ -129,6 +137,7 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
             code = "document_too_large" if request.url.path == "/documents" else "request_too_large"
             response = _error(request, 413, code, "The request exceeds the allowed size.")
         response.headers["X-Request-ID"] = request_id
+        response.headers["X-Trace-ID"] = request_id
         response.headers["Cache-Control"] = "private, no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -144,7 +153,7 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, error: StarletteHTTPException):
-        codes = {401: "unauthorized", 404: "not_found", 413: "document_too_large"}
+        codes = {401: "unauthorized", 403: "forbidden", 404: "not_found", 413: "document_too_large"}
         return _error(request, error.status_code, codes.get(error.status_code, "invalid_request"),
                       str(error.detail), error.headers)
 
@@ -185,6 +194,17 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
     def require_collection(scope: Scope, collection_id: str) -> None:
         if scope.collection_id != collection_id:
             raise DocumentNotFound()
+
+    @core.get("/traces/{trace_id}", response_model=QueryTrace)
+    def trace(trace_id: str, scope: Annotated[Scope, Depends(authorized_scope)]) -> QueryTrace:
+        if not TRACE_ID_RE.fullmatch(trace_id):
+            raise DocumentNotFound()
+        store = getattr(service, "trace_store", None)
+        record = store.get(trace_id) if store is not None else None
+        if (record is None or record.app_id != scope.app_id
+                or record.collection_id != scope.collection_id):
+            raise DocumentNotFound()
+        return record
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -232,8 +252,14 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
             if not allowed:
                 return _error(request, 429, "rate_limit_exceeded", "Too many questions. Try again later.",
                               {"Retry-After": str(retry_after)})
-        result = service.ask(scope, query.question, query.k, request.state.request_id)
-        return QuestionResponse(**result.model_dump(), request_id=request.state.request_id)
+        if isinstance(service, RAGService):
+            result = service.ask(scope, query.question, query.k, request.state.request_id,
+                                 trace_id=request.state.trace_id)
+        else:
+            result = service.ask(scope, query.question, query.k, request.state.request_id)
+        payload = result.model_dump()
+        payload["trace_id"] = result.trace_id or request.state.trace_id
+        return QuestionResponse(**payload, request_id=request.state.request_id)
 
     @core.get("/documents/{document_id}/versions/{version_id}/units/{unit_id}")
     def original(document_id: UUID, version_id: UUID, unit_id: UUID,

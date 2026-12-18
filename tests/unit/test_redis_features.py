@@ -128,7 +128,7 @@ def test_rag_degrades_to_direct_answer_when_cache_is_unavailable(caplog):
     assert "semantic_cache_unavailable operation=lookup" in caplog.text
 
 
-def test_rag_semantic_hit_returns_original_answer_and_citations_without_retrieval():
+def test_rag_semantic_hit_preserves_citations_and_records_current_trace_without_retrieval():
     profile = IndexProfile("parser", 200, "test", "embedding", "rev", "local", 2)
     citation = Citation(citation_id=uuid4(), answer_id=uuid4(), claim_id=uuid4(), evidence_id="source-1")
     cached_answer = Answer(answer_id=citation.answer_id, answer_status="answered", answer="cached",
@@ -141,16 +141,29 @@ def test_rag_semantic_hit_returns_original_answer_and_citations_without_retrieva
         def store(self, *_args):
             raise AssertionError("cache hit should not be written again")
 
-    service = RAGService(ReadyEmptyStore(), Embedding(), object(), profile, semantic_cache=HitCache())
+    class TraceRecorder:
+        def __init__(self):
+            self.records = []
+
+        def write(self, record):
+            self.records.append(record)
+
+    trace_recorder = TraceRecorder()
+    service = RAGService(ReadyEmptyStore(), Embedding(), object(), profile,
+                         semantic_cache=HitCache(), trace_store=trace_recorder)
 
     def unexpected_retrieval(*_args, **_kwargs):
         raise AssertionError("semantic cache hit should bypass retrieval")
 
     service.retriever.retrieve = unexpected_retrieval
-    answer = service.ask(Scope("app", "collection"), "nearby question", 2)
+    answer = service.ask(Scope("app", "collection"), "nearby question", 2,
+                         request_id="a" * 32, trace_id="b" * 32)
     assert answer.cache_hit is True
     assert answer.answer_id == cached_answer.answer_id
     assert answer.citations == cached_answer.citations
+    assert answer.trace_id == "b" * 32
+    assert len(trace_recorder.records) == 1
+    assert trace_recorder.records[0].trace_id == answer.trace_id
 
 
 def test_question_rate_limit_uses_uniform_error_envelope():

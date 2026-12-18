@@ -33,6 +33,18 @@ def authorized(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+def course_credentials(client) -> dict:
+    username = os.environ.get("COURSE_SMOKE_USERNAME", "").strip()
+    password = os.environ.get("COURSE_SMOKE_PASSWORD", "")
+    if username and password:
+        login = checked(client, "POST", "/auth/login", json={"username": username, "password": password})
+        return authorized(login.json()["token"])
+    token = os.environ.get("COURSE_RAG_TOKEN", "").strip()
+    if token:
+        return authorized(token)
+    raise ValueError("Set COURSE_SMOKE_USERNAME and COURSE_SMOKE_PASSWORD (or legacy COURSE_RAG_TOKEN)")
+
+
 def checked(client, method: str, path: str, headers=None, status: int = 200, **kwargs):
     result = client.request(method, path, headers=headers, **kwargs)
     error = None
@@ -152,13 +164,13 @@ def run(restore_from: Path | None) -> dict:
                 output["proof"][name] = proof
             return proof
 
-    course_auth = authorized(os.environ["COURSE_RAG_TOKEN"])
     analyst = authorized(os.environ["ENTERPRISE_ANALYST_TOKEN"])
     viewer = authorized(os.environ["ENTERPRISE_VIEWER_TOKEN"])
     with (
         httpx.Client(base_url=local_url("COURSE_RELEASE_API_PORT", 8001), timeout=165, trust_env=False) as course,
         httpx.Client(base_url=local_url("ENTERPRISE_RELEASE_API_PORT", 8002), timeout=165, trust_env=False) as agent,
     ):
+        course_auth = course_credentials(course)
         def health():
             for client in (course, agent):
                 checked(client, "GET", "/readyz")

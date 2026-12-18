@@ -97,6 +97,7 @@ class VerificationTrace(BaseModel):
 
 class Answer(BaseModel):
     answer_id: UUID
+    trace_id: str | None = None
     answer_status: Literal["answered", "insufficient_evidence"]
     answer: str
     claims: list[Claim] = Field(default_factory=list)

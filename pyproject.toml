@@ -23,6 +23,7 @@ dependencies = [
     "pypdfium2==5.15.2",
     "python-multipart==0.0.34",
     "redis==6.4.0",
+    "sqlglot==30.41.0",
     "uvicorn==0.54.0",
 ]
 

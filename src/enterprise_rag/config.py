@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     validation_mode: Literal["off", "annotate", "gate"] = "gate"
     reranker_dir: Path | None = None
     reranker_timeout: float = Field(default=8, gt=0, le=60)
+    trace_dir: Path | None = Path("runs/traces")
     ollama_base_url: AnyHttpUrl = AnyHttpUrl("http://127.0.0.1:11434")
 
     chat_provider: Literal["openai", "ollama"] = "openai"
@@ -67,6 +68,11 @@ class Settings(BaseSettings):
     @classmethod
     def empty_model_url(cls, url):
         return None if url == "" else url
+
+    @field_validator("trace_dir", mode="before")
+    @classmethod
+    def empty_trace_dir(cls, value):
+        return None if value == "" else value
 
     @field_validator("chat_base_url", "embedding_base_url", "ollama_base_url")
     @classmethod

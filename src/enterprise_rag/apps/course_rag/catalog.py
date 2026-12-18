@@ -48,28 +48,42 @@ class CourseCatalog:
     def _connect(self):
         return psycopg.connect(self.dsn, connect_timeout=5, row_factory=dict_row)
 
-    def _course(self, conn, course_id: UUID):
-        row = conn.execute("SELECT id, title, term FROM course_rag.courses WHERE app_id=%s AND id=%s",
-                           (self.app_id, course_id)).fetchone()
+    def _course(self, conn, course_id: UUID, owner_id: str | None = None):
+        query = "SELECT id, title, term FROM course_rag.courses WHERE app_id=%s AND id=%s"
+        parameters: list = [self.app_id, course_id]
+        if owner_id is not None:
+            query += " AND owner_id=%s"
+            parameters.append(owner_id)
+        row = conn.execute(query, parameters).fetchone()
         if row is None:
             raise DocumentNotFound()
         return row
 
-    def scope(self, course_id: UUID) -> Scope:
+    def scope(self, course_id: UUID, owner_id: str | None = None) -> Scope:
         with self._connect() as conn:
-            self._course(conn, course_id)
+            self._course(conn, course_id, owner_id)
         return Scope(self.app_id, f"course-{course_id.hex}")
 
-    def list_courses(self):
+    def list_courses(self, owner_id: str | None = None):
+        query = "SELECT id, title, term FROM course_rag.courses WHERE app_id=%s"
+        parameters: list = [self.app_id]
+        if owner_id is not None:
+            query += " AND owner_id=%s"
+            parameters.append(owner_id)
+        query += " ORDER BY title, id"
         with self._connect() as conn:
-            return conn.execute("SELECT id, title, term FROM course_rag.courses WHERE app_id=%s ORDER BY title, id",
-                                (self.app_id,)).fetchall()
+            return conn.execute(query, parameters).fetchall()
 
-    def create_course(self, data: CourseInput):
+    def create_course(self, data: CourseInput, owner_id: str | None = None):
         with self._connect() as conn:
+            if owner_id is None:
+                return conn.execute(
+                    "INSERT INTO course_rag.courses (id, app_id, title, term) VALUES (%s,%s,%s,%s) "
+                    "RETURNING id,title,term", (uuid4(), self.app_id, data.title, data.term),
+                ).fetchone()
             return conn.execute(
-                "INSERT INTO course_rag.courses (id, app_id, title, term) VALUES (%s,%s,%s,%s) "
-                "RETURNING id,title,term", (uuid4(), self.app_id, data.title, data.term),
+                "INSERT INTO course_rag.courses (id, app_id, title, term, owner_id) VALUES (%s,%s,%s,%s,%s) "
+                "RETURNING id,title,term", (uuid4(), self.app_id, data.title, data.term, owner_id),
             ).fetchone()
 
     def _chapter(self, conn, course_id, chapter_id):
@@ -77,9 +91,9 @@ class CourseCatalog:
                         (course_id, chapter_id)).fetchone() is None:
             raise DocumentNotFound()
 
-    def create_chapter(self, course_id: UUID, data: ChapterInput):
+    def create_chapter(self, course_id: UUID, data: ChapterInput, owner_id: str | None = None):
         with self._connect() as conn:
-            self._course(conn, course_id)
+            self._course(conn, course_id, owner_id)
             if data.parent_id is not None:
                 self._chapter(conn, course_id, data.parent_id)
             return conn.execute(
@@ -88,9 +102,9 @@ class CourseCatalog:
                 (uuid4(), course_id, data.title, data.position, data.parent_id),
             ).fetchone()
 
-    def create_point(self, course_id: UUID, data: PointInput):
+    def create_point(self, course_id: UUID, data: PointInput, owner_id: str | None = None):
         with self._connect() as conn:
-            self._course(conn, course_id)
+            self._course(conn, course_id, owner_id)
             self._chapter(conn, course_id, data.chapter_id)
             return conn.execute(
                 "INSERT INTO course_rag.points (id,course_id,chapter_id,title,notes) VALUES (%s,%s,%s,%s,%s) "
@@ -98,9 +112,9 @@ class CourseCatalog:
                 (uuid4(), course_id, data.chapter_id, data.title, data.notes),
             ).fetchone()
 
-    def create_material(self, course_id: UUID, data: MaterialInput):
+    def create_material(self, course_id: UUID, data: MaterialInput, owner_id: str | None = None):
         with self._connect() as conn:
-            self._course(conn, course_id)
+            self._course(conn, course_id, owner_id)
             self._chapter(conn, course_id, data.chapter_id)
             if data.point_id is not None and conn.execute(
                 "SELECT 1 FROM course_rag.points WHERE course_id=%s AND chapter_id=%s AND id=%s",
@@ -113,9 +127,9 @@ class CourseCatalog:
                 (uuid4(), course_id, data.chapter_id, data.point_id, data.title, data.format),
             ).fetchone()
 
-    def material(self, course_id: UUID, material_id: UUID):
+    def material(self, course_id: UUID, material_id: UUID, owner_id: str | None = None):
         with self._connect() as conn:
-            self._course(conn, course_id)
+            self._course(conn, course_id, owner_id)
             result = conn.execute(
                 "SELECT id, title, chapter_id, point_id, format FROM course_rag.materials WHERE course_id=%s AND id=%s",
                 (course_id, material_id),
@@ -124,10 +138,10 @@ class CourseCatalog:
             raise DocumentNotFound()
         return result
 
-    def snapshot(self, course_id: UUID):
+    def snapshot(self, course_id: UUID, owner_id: str | None = None):
         with self._connect() as conn:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            course = self._course(conn, course_id)
+            course = self._course(conn, course_id, owner_id)
             chapters = conn.execute(
                 "SELECT id,title,position,parent_id FROM course_rag.chapters WHERE course_id=%s ORDER BY position,title,id",
                 (course_id,),
@@ -145,8 +159,8 @@ class CourseCatalog:
             ).fetchall()
         return {"course": course, "chapters": chapters, "points": points, "materials": materials}
 
-    def revisions(self, course_id: UUID, material_id: UUID):
-        material = self.material(course_id, material_id)
+    def revisions(self, course_id: UUID, material_id: UUID, owner_id: str | None = None):
+        material = self.material(course_id, material_id, owner_id)
         with self._connect() as conn:
             return conn.execute(
                 """SELECT v.version_id, v.revision, v.file_sha256, v.created_at, v.revision=d.active_revision AS active

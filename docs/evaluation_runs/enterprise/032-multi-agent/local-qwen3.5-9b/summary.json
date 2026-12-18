@@ -1,0 +1,105 @@
+{
+  "answerable_case_count": 36,
+  "case_count": 44,
+  "comparison": {
+    "answerable_accuracy_delta": -0.0277,
+    "latency_ms_total_delta": -95955.61,
+    "model_calls_total_delta": -2,
+    "overall_accuracy_delta": 0.0909,
+    "refusal_probe_accuracy_delta": 0.625,
+    "tool_calls_total_delta": -4
+  },
+  "dataset_split": "development",
+  "dataset_version": "enterprise-multi-agent-v032",
+  "elapsed_seconds": 778.55,
+  "generated_at": "2026-12-18T15:23:47.034576+00:00",
+  "model": {
+    "max_output_tokens": 512,
+    "model": "qwen3.5:9b",
+    "provider": "ollama"
+  },
+  "notes": "基线为 031 ToolCallingAgent（max_rounds=1），无审阅门槛，只有未产生任何成功工具结果才计为拒答。多 Agent 为 route -> execute -> review 状态机，审阅门槛复用 RefusalReason 与 insufficient()。",
+  "order": "Alternate baseline/multi order per case; single sequential worker.",
+  "preflight": {
+    "database": "enterprise_rag",
+    "role": "enterprise_reader",
+    "row_counts": {
+      "customers": 12,
+      "inventory_snapshots": 16,
+      "products": 8,
+      "sales_orders": 30,
+      "support_tickets": 16
+    },
+    "transaction_read_only": "on"
+  },
+  "refusal_probe_count": 8,
+  "run_id": "local-qwen3.5-9b",
+  "systems": {
+    "multi_agent_orchestration": {
+      "answerable_accuracy": 0.8056,
+      "correct_refusal": 8,
+      "correct_refusal_rate": 1.0,
+      "false_refusal": 0,
+      "false_refusal_rate": 0.0,
+      "knowledge_hit_accuracy": 1.0,
+      "latency_ms_mean": 7756.7,
+      "latency_ms_p50": 6210.57,
+      "latency_ms_p95": 14751.03,
+      "latency_ms_total": 341294.59,
+      "model_calls_avg": 1.75,
+      "model_calls_total": 77,
+      "overall_accuracy": 0.8409,
+      "refusal_count": 8,
+      "refusal_probe_accuracy": 1.0,
+      "refusal_rate": 0.1818,
+      "refusal_reason_breakdown": {
+        "incomplete_answer": 1,
+        "missing_citations": 2,
+        "no_candidates": 4,
+        "unsupported_claims": 1
+      },
+      "sql_execution_accuracy": 0.75,
+      "tokens": {
+        "input_total": 9899,
+        "output_total": 3092,
+        "sources": {
+          "mixed": 44
+        }
+      },
+      "tool_calls_avg": 1.068,
+      "tool_calls_p50": 1.0,
+      "tool_calls_p95": 2.0,
+      "tool_calls_total": 47,
+      "tool_selection_accuracy": 1.0,
+      "trace_count": 44,
+      "trace_steps": 128
+    },
+    "single_agent_baseline": {
+      "answerable_accuracy": 0.8333,
+      "correct_refusal": 3,
+      "correct_refusal_rate": 0.375,
+      "false_refusal": 0,
+      "false_refusal_rate": 0.0,
+      "knowledge_hit_accuracy": 1.0,
+      "latency_ms_mean": 9937.5,
+      "latency_ms_p50": 7718.31,
+      "latency_ms_p95": 19903.65,
+      "latency_ms_total": 437250.2,
+      "model_calls_avg": 1.795,
+      "model_calls_total": 79,
+      "overall_accuracy": 0.75,
+      "refusal_count": 3,
+      "refusal_probe_accuracy": 0.375,
+      "refusal_rate": 0.0682,
+      "refusal_reason_breakdown": {
+        "none": 3
+      },
+      "sql_execution_accuracy": 0.7857,
+      "tool_calls_avg": 1.159,
+      "tool_calls_p50": 1.0,
+      "tool_calls_p95": 2.0,
+      "tool_calls_total": 51,
+      "tool_selection_accuracy": 1.0
+    }
+  }
+}

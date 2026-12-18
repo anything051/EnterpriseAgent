@@ -13,6 +13,7 @@ from langsmith import tracing_context
 from pydantic import TypeAdapter, ValidationError
 
 from ..contracts import AgentReport, AgentStep, BusinessEvidence, Role, SNAPSHOT, TaskInput, ToolAudit
+from ..memory import MemoryMessage, MemoryService
 from ..tools import BusinessTools, ToolFailure
 from .planner import CALL_ID, Planner, PlannerFailure
 from .state_store import STATE_VERSION, SessionConflict, SessionRun, SessionStore
@@ -36,6 +37,7 @@ class SessionState(TypedDict):
     version: int
     task: dict
     memory: list[dict]
+    memory_context: list[dict]
     required: list[str]
     audit: list[dict]
     evidence: dict
@@ -118,7 +120,7 @@ class CoordinatedRun:
             messages = [SystemMessage(content=f"{prompt}{SHARED_PROMPT}"), HumanMessage(content=json.dumps({
                 "scope": {key: value for key, value in task.items() if key != "question"},
                 "question": task["question"], "completed_tools": list(state["evidence"]),
-                "thread_history": state["memory"],
+                "thread_history": state["memory"], "memory_context": state.get("memory_context", []),
             }, ensure_ascii=False))]
             try:
                 response = self.bounded(self.planner, messages, [workflow.TOOLS[tool] for tool in allowed])
@@ -265,8 +267,17 @@ class CoordinatedRun:
 
 
 class SessionService:
-    def __init__(self, store: SessionStore, planner: Planner, tools: BusinessTools, *, retry: bool = True):
+    def __init__(
+        self,
+        store: SessionStore,
+        planner: Planner,
+        tools: BusinessTools,
+        *,
+        retry: bool = True,
+        memory_service: MemoryService | None = None,
+    ):
         self.store, self.planner, self.tools, self.retry = store, planner, tools, retry
+        self.memory_service = memory_service
 
     def start(self, owner: str, role: Role, thread: UUID, run: UUID, task: TaskInput) -> SessionRun:
         return self._run(owner, role, thread, run, task)
@@ -278,6 +289,8 @@ class SessionService:
         with self.store.lock_run(owner, role, thread) as conn, tracing_context(enabled=False):
             row = self.store.prepare(conn, thread, run, task, self.retry)
             if row["report"] is not None:
+                self._record_memory(owner, thread, run, TaskInput.model_validate(row["task"]),
+                                    AgentReport.model_validate(row["report"]))
                 return SessionRun.model_validate(row)
             if row["state_version"] != STATE_VERSION:
                 raise SessionConflict("This run uses an unsupported checkpoint version.")
@@ -295,10 +308,33 @@ class SessionService:
             else:
                 initial = None if snapshot.values else {
                     "version": STATE_VERSION, "task": row["task"], "memory": self.store.memory(conn, thread),
+                    "memory_context": self._memory_context(owner, thread, TaskInput.model_validate(row["task"]), conn),
                     "required": [], "audit": [], "evidence": {}, "usage": [], "steps": [], "pending": [],
                     "specialist": "", "dropped": 0, "reason": "", "report": None,
                 }
                 final = graph.invoke(initial, config, durability="sync")
             report = AgentReport.model_validate(final["report"])
             self.store.save_report(conn, thread, run, report)
+            self._record_memory(owner, thread, run, TaskInput.model_validate(row["task"]), report)
             return SessionRun.model_validate({**row, "report": report})
+
+    def _memory_context(self, owner: str, thread: UUID, task: TaskInput, conn) -> list[dict]:
+        if self.memory_service is None:
+            return []
+        working = self.store.memory(conn, thread)
+        context = self.memory_service.context(
+            owner, task.question, thread_id=str(thread), working=working, limit=8,
+        )
+        return [item.model_dump(mode="json") for item in context.items]
+
+    def _record_memory(self, owner: str, thread: UUID, run: UUID, task: TaskInput, report: AgentReport) -> None:
+        if self.memory_service is None:
+            return
+        thread_id, run_id = str(thread), str(run)
+        if self.memory_service.store.has_episodic(owner, thread_id, run_id):
+            return
+        messages = [MemoryMessage(role="user", content=task.question)]
+        sections = "；".join(section.text for section in report.sections)
+        if sections:
+            messages.append(MemoryMessage(role="assistant", content=sections[:4000]))
+        self.memory_service.record_session(owner, thread_id, run_id, messages)

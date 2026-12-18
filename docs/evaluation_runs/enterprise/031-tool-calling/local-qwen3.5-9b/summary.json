@@ -1,0 +1,42 @@
+{
+  "case_count": 36,
+  "case_outcomes": {
+    "both": 22,
+    "tool_only": 6
+  },
+  "dataset_split": "development",
+  "dataset_version": "enterprise-tool-calling-v031",
+  "elapsed_seconds": 437.53,
+  "execution_accuracy": 0.7857,
+  "execution_correct": 22,
+  "generated_at": "2026-12-18T13:22:06.748251+00:00",
+  "knowledge_case_count": 14,
+  "knowledge_hit_accuracy": 1.0,
+  "knowledge_hit_correct": 14,
+  "max_rounds": 1,
+  "model": {
+    "max_output_tokens": 512,
+    "model": "qwen3.5:9b",
+    "provider": "ollama"
+  },
+  "preflight": {
+    "database": "enterprise_rag",
+    "role": "enterprise_reader",
+    "row_counts": {
+      "customers": 12,
+      "inventory_snapshots": 16,
+      "products": 8,
+      "sales_orders": 30,
+      "support_tickets": 16
+    },
+    "transaction_read_only": "on"
+  },
+  "run_id": "local-qwen3.5-9b",
+  "sql_case_count": 28,
+  "sql_generation_attempts": 29,
+  "tool_selection_accuracy": 1.0,
+  "tool_selection_correct": 36,
+  "tool_selection_model_calls": 36,
+  "total_model_calls": 65,
+  "total_repair_attempts": 1
+}

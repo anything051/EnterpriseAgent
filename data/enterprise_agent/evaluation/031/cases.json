@@ -1,0 +1,649 @@
+{
+  "case_count": 36,
+  "cases": [
+    {
+      "expected_rows": [
+        {
+          "completed_orders": 26
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT count(*) AS completed_orders FROM enterprise_demo.sales_orders WHERE status = 'completed'",
+      "id": "sql-01-completed-count",
+      "knowledge_terms": [],
+      "question": "2026年6月已完成的订单共有多少笔？"
+    },
+    {
+      "expected_rows": [
+        {
+          "revenue_cents": 5520000
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT sum(quantity * unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders WHERE status = 'completed'",
+      "id": "sql-02-completed-revenue",
+      "knowledge_terms": [],
+      "question": "2026年6月已完成订单的总销售额是多少分？"
+    },
+    {
+      "expected_rows": [
+        {
+          "units": 57
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT sum(quantity) AS units FROM enterprise_demo.sales_orders WHERE status = 'completed'",
+      "id": "sql-03-completed-units",
+      "knowledge_terms": [],
+      "question": "2026年6月已完成订单一共卖出了多少件？"
+    },
+    {
+      "expected_rows": [
+        {
+          "region": "华东",
+          "revenue_cents": 1480000
+        },
+        {
+          "region": "华北",
+          "revenue_cents": 1410000
+        },
+        {
+          "region": "华南",
+          "revenue_cents": 1480000
+        },
+        {
+          "region": "西南",
+          "revenue_cents": 1150000
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT region, sum(quantity * unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders WHERE status = 'completed' GROUP BY region ORDER BY region",
+      "id": "sql-04-revenue-by-region",
+      "knowledge_terms": [],
+      "question": "按区域统计2026年6月已完成订单的销售额，按区域排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "category": "存储",
+          "revenue_cents": 1740000
+        },
+        {
+          "category": "服务器",
+          "revenue_cents": 1940000
+        },
+        {
+          "category": "网络",
+          "revenue_cents": 1840000
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT p.category, sum(o.quantity * o.unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders o JOIN enterprise_demo.products p ON p.product_id = o.product_id WHERE o.status = 'completed' GROUP BY p.category ORDER BY p.category",
+      "id": "sql-05-revenue-by-category",
+      "knowledge_terms": [],
+      "question": "按产品类别统计2026年6月已完成订单的销售额，按类别排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "product_id": "P005",
+          "product_name": "青禾N100交换机",
+          "revenue_cents": 1200000
+        },
+        {
+          "product_id": "P003",
+          "product_name": "青禾C300存储",
+          "revenue_cents": 990000
+        },
+        {
+          "product_id": "P008",
+          "product_name": "青禾A200服务器",
+          "revenue_cents": 800000
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT p.product_id, p.product_name, sum(o.quantity * o.unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders o JOIN enterprise_demo.products p ON p.product_id = o.product_id WHERE o.status = 'completed' GROUP BY p.product_id, p.product_name ORDER BY revenue_cents DESC, p.product_id LIMIT 3",
+      "id": "sql-06-top-products",
+      "knowledge_terms": [],
+      "question": "列出2026年6月已完成订单销售额最高的3个产品的产品编号、产品名称及其销售额，按销售额降序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "customer_count": 3,
+          "tier": "战略"
+        },
+        {
+          "customer_count": 5,
+          "tier": "普通"
+        },
+        {
+          "customer_count": 4,
+          "tier": "重点"
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT tier, count(*) AS customer_count FROM enterprise_demo.customers GROUP BY tier ORDER BY tier",
+      "id": "sql-07-customers-by-tier",
+      "knowledge_terms": [],
+      "question": "每个客户等级各有多少客户？按等级排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "active_products": 7
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT count(*) AS active_products FROM enterprise_demo.products WHERE active = true",
+      "id": "sql-08-active-products",
+      "knowledge_terms": [],
+      "question": "目前在售的活跃产品有多少个？"
+    },
+    {
+      "expected_rows": [
+        {
+          "avg_price_cents": 96666.66666666667,
+          "category": "存储"
+        },
+        {
+          "avg_price_cents": 153333.33333333334,
+          "category": "服务器"
+        },
+        {
+          "avg_price_cents": 70000,
+          "category": "网络"
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT category, avg(unit_price_cents) AS avg_price_cents FROM enterprise_demo.products GROUP BY category ORDER BY category",
+      "id": "sql-09-avg-price-by-category",
+      "knowledge_terms": [],
+      "question": "所有产品（包括未在售产品）按产品类别计算平均目录单价（分），按类别排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "order_count": 2,
+          "status": "cancelled"
+        },
+        {
+          "order_count": 26,
+          "status": "completed"
+        },
+        {
+          "order_count": 2,
+          "status": "returned"
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT status, count(*) AS order_count FROM enterprise_demo.sales_orders GROUP BY status ORDER BY status",
+      "id": "sql-10-orders-by-status",
+      "knowledge_terms": [],
+      "question": "按订单状态统计2026年6月各有多少笔订单，按状态排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "available": 15
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT on_hand - reserved AS available FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' AND warehouse = '上海仓' AND product_id = 'P001'",
+      "id": "sql-11-shanghai-a100-available",
+      "knowledge_terms": [],
+      "question": "2026-06-30上海仓A100产品的可用库存是多少？"
+    },
+    {
+      "expected_rows": [
+        {
+          "product_id": "P002",
+          "warehouse": "上海仓"
+        },
+        {
+          "product_id": "P004",
+          "warehouse": "上海仓"
+        },
+        {
+          "product_id": "P001",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P005",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P008",
+          "warehouse": "北京仓"
+        },
+        {
+          "product_id": "P001",
+          "warehouse": "深圳仓"
+        },
+        {
+          "product_id": "P002",
+          "warehouse": "深圳仓"
+        },
+        {
+          "product_id": "P004",
+          "warehouse": "深圳仓"
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT warehouse, product_id FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' AND on_hand - reserved < safety_stock ORDER BY warehouse, product_id",
+      "id": "sql-12-below-safety-stock",
+      "knowledge_terms": [],
+      "question": "2026-06-30哪些仓库和产品编号的可用库存低于安全库存？只返回仓库和产品编号，按仓库、产品编号排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "total_on_hand": 47,
+          "warehouse": "上海仓"
+        },
+        {
+          "total_on_hand": 50,
+          "warehouse": "北京仓"
+        },
+        {
+          "total_on_hand": 66,
+          "warehouse": "深圳仓"
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT warehouse, sum(on_hand) AS total_on_hand FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' GROUP BY warehouse ORDER BY warehouse",
+      "id": "sql-13-on-hand-by-warehouse",
+      "knowledge_terms": [],
+      "question": "2026-06-30各仓库的在库总量是多少？按仓库排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "category": "变更",
+          "ticket_count": 3
+        },
+        {
+          "category": "咨询",
+          "ticket_count": 5
+        },
+        {
+          "category": "投诉",
+          "ticket_count": 3
+        },
+        {
+          "category": "故障",
+          "ticket_count": 5
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT category, count(*) AS ticket_count FROM enterprise_demo.support_tickets GROUP BY category ORDER BY category",
+      "id": "sql-14-tickets-by-category",
+      "knowledge_terms": [],
+      "question": "按工单分类统计工单数量，按分类排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "avg_first_response_hours": 1.1666666666666667,
+          "priority": "high"
+        },
+        {
+          "avg_first_response_hours": 4.25,
+          "priority": "low"
+        },
+        {
+          "avg_first_response_hours": 2.5,
+          "priority": "medium"
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT priority, avg(first_response_hours) AS avg_first_response_hours FROM enterprise_demo.support_tickets GROUP BY priority ORDER BY priority",
+      "id": "sql-15-response-by-priority",
+      "knowledge_terms": [],
+      "question": "全部工单按优先级计算平均首次响应时长（小时），按优先级排序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "unresolved_tickets": 4
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT count(*) AS unresolved_tickets FROM enterprise_demo.support_tickets WHERE status <> 'resolved'",
+      "id": "sql-16-unresolved-tickets",
+      "knowledge_terms": [],
+      "question": "当前状态不是 resolved 的工单有多少张？"
+    },
+    {
+      "expected_rows": [
+        {
+          "customer_id": "C001",
+          "customer_name": "华东科技",
+          "revenue_cents": 760000
+        },
+        {
+          "customer_id": "C002",
+          "customer_name": "华南制造",
+          "revenue_cents": 660000
+        },
+        {
+          "customer_id": "C003",
+          "customer_name": "华北能源",
+          "revenue_cents": 630000
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT c.customer_id, c.customer_name, sum(o.quantity * o.unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders o JOIN enterprise_demo.customers c ON c.customer_id = o.customer_id WHERE o.status = 'completed' GROUP BY c.customer_id, c.customer_name ORDER BY revenue_cents DESC, c.customer_id LIMIT 3",
+      "id": "sql-17-top-customers",
+      "knowledge_terms": [],
+      "question": "列出2026年6月已完成订单销售额最高的3个客户的客户编号、客户名称及其销售额，按销售额降序。"
+    },
+    {
+      "expected_rows": [
+        {
+          "region": "华东",
+          "revenue_cents": 1480000
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT region, sum(quantity * unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders WHERE status = 'completed' GROUP BY region ORDER BY revenue_cents DESC, region LIMIT 1",
+      "id": "sql-18-top-region",
+      "knowledge_terms": [],
+      "question": "2026年6月哪个区域的已完成销售额最高？只返回区域和销售额。"
+    },
+    {
+      "expected_rows": [
+        {
+          "cancelled_orders": 2
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT count(*) AS cancelled_orders FROM enterprise_demo.sales_orders WHERE status = 'cancelled'",
+      "id": "sql-19-cancelled-count",
+      "knowledge_terms": [],
+      "question": "2026年6月有多少笔已取消订单？"
+    },
+    {
+      "expected_rows": [
+        {
+          "avg_resolution_hours": 5.5
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT avg(resolution_hours) AS avg_resolution_hours FROM enterprise_demo.support_tickets WHERE priority = 'high' AND status = 'resolved'",
+      "id": "sql-20-high-resolution-hours",
+      "knowledge_terms": [],
+      "question": "已解决的工单中，高优先级工单的平均解决时长是多少小时？"
+    },
+    {
+      "expected_rows": [
+        {
+          "buying_customers": 12
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT count(DISTINCT customer_id) AS buying_customers FROM enterprise_demo.sales_orders WHERE status = 'completed'",
+      "id": "sql-21-distinct-buying-customers",
+      "knowledge_terms": [],
+      "question": "2026年6月有已完成订单的不同客户有多少个？"
+    },
+    {
+      "expected_rows": [
+        {
+          "total_reserved": 20
+        }
+      ],
+      "expected_tools": [
+        "business_sql"
+      ],
+      "gold_sql": "SELECT sum(reserved) AS total_reserved FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-07-01'",
+      "id": "sql-22-july-reserved",
+      "knowledge_terms": [],
+      "question": "2026-07-01所有仓库的预留数量总和是多少？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-01-discrepancy-window",
+      "knowledge_terms": [
+        "24 小时"
+      ],
+      "question": "发现盘点差异后须在多久内登记？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-02-discrepancy-reviewer",
+      "knowledge_terms": [
+        "库管员"
+      ],
+      "question": "盘点差异登记后由谁复核？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-03-discrepancy-lock",
+      "knowledge_terms": [
+        "不得"
+      ],
+      "question": "盘点差异复核结束前，仓库能否直接修改库存数据？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-04-refund-window",
+      "knowledge_terms": [
+        "7 个工作日"
+      ],
+      "question": "已完成订单申请退款须在多少个工作日内提交？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-05-high-priority-response",
+      "knowledge_terms": [
+        "2 小时"
+      ],
+      "question": "高优先级工单须在多久内首次响应？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-06-quote-approval",
+      "knowledge_terms": [
+        "销售总监"
+      ],
+      "question": "单笔报价超过50万元时由谁审批？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-07-replenishment-window",
+      "knowledge_terms": [
+        "1 个工作日"
+      ],
+      "question": "可用库存低于安全库存时，仓库须在多久内发起补货申请？"
+    },
+    {
+      "expected_rows": null,
+      "expected_tools": [
+        "knowledge_search"
+      ],
+      "gold_sql": null,
+      "id": "kb-08-strategic-visit",
+      "knowledge_terms": [
+        "每季度"
+      ],
+      "question": "战略客户多久回访一次？"
+    },
+    {
+      "expected_rows": [
+        {
+          "revenue_cents": 5520000
+        }
+      ],
+      "expected_tools": [
+        "business_sql",
+        "knowledge_search"
+      ],
+      "gold_sql": "SELECT sum(quantity * unit_price_cents) AS revenue_cents FROM enterprise_demo.sales_orders WHERE status = 'completed'",
+      "id": "mixed-01-revenue-discrepancy",
+      "knowledge_terms": [
+        "24 小时"
+      ],
+      "question": "2026年6月已完成订单销售额是多少分？另外盘点差异须在多久内登记？"
+    },
+    {
+      "expected_rows": [
+        {
+          "customer_count": 3
+        }
+      ],
+      "expected_tools": [
+        "business_sql",
+        "knowledge_search"
+      ],
+      "gold_sql": "SELECT count(*) AS customer_count FROM enterprise_demo.customers WHERE region = '华东'",
+      "id": "mixed-02-customers-refund",
+      "knowledge_terms": [
+        "7 个工作日"
+      ],
+      "question": "华东有多少客户？销售退款申请须在多少个工作日内提交？"
+    },
+    {
+      "expected_rows": [
+        {
+          "available": 15
+        }
+      ],
+      "expected_tools": [
+        "business_sql",
+        "knowledge_search"
+      ],
+      "gold_sql": "SELECT on_hand - reserved AS available FROM enterprise_demo.inventory_snapshots WHERE snapshot_date = '2026-06-30' AND warehouse = '上海仓' AND product_id = 'P001'",
+      "id": "mixed-03-inventory-replenishment",
+      "knowledge_terms": [
+        "1 个工作日"
+      ],
+      "question": "2026-06-30上海仓A100的可用库存是多少？可用库存低于安全库存时须在多久内补货？"
+    },
+    {
+      "expected_rows": [
+        {
+          "high_priority_tickets": 6
+        }
+      ],
+      "expected_tools": [
+        "business_sql",
+        "knowledge_search"
+      ],
+      "gold_sql": "SELECT count(*) AS high_priority_tickets FROM enterprise_demo.support_tickets WHERE priority = 'high'",
+      "id": "mixed-04-tickets-response",
+      "knowledge_terms": [
+        "2 小时"
+      ],
+      "question": "高优先级工单有多少张？高优先级工单须在多久内首次响应？"
+    },
+    {
+      "expected_rows": [
+        {
+          "cancelled_orders": 2
+        }
+      ],
+      "expected_tools": [
+        "business_sql",
+        "knowledge_search"
+      ],
+      "gold_sql": "SELECT count(*) AS cancelled_orders FROM enterprise_demo.sales_orders WHERE status = 'cancelled'",
+      "id": "mixed-05-cancelled-finance",
+      "knowledge_terms": [
+        "财务复核"
+      ],
+      "question": "2026年6月已取消订单有多少笔？单笔报价超过100万元需要谁复核？"
+    },
+    {
+      "expected_rows": [
+        {
+          "region": "华东"
+        }
+      ],
+      "expected_tools": [
+        "business_sql",
+        "knowledge_search"
+      ],
+      "gold_sql": "SELECT region FROM enterprise_demo.sales_orders WHERE status = 'completed' GROUP BY region ORDER BY sum(quantity * unit_price_cents) DESC, region LIMIT 1",
+      "id": "mixed-06-region-visit",
+      "knowledge_terms": [
+        "每季度"
+      ],
+      "question": "2026年6月已完成销售额最高的区域是哪里？战略客户多久回访一次？"
+    }
+  ],
+  "knowledge_file": "data/enterprise_agent/031/knowledge.md",
+  "seed_sql": "migrations/enterprise_agent/007_tool_calling_seed.sql",
+  "split": "development",
+  "version": "enterprise-tool-calling-v031"
+}

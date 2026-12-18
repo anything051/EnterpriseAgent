@@ -69,6 +69,7 @@ services:
       - ./migrations/core/002_runtime_role.sql:/docker-entrypoint-initdb.d/02_runtime_role.sql:ro
       - ./migrations/core/003_highlight_source.sql:/docker-entrypoint-initdb.d/03_highlight_source.sql:ro
       - ./migrations/course_rag/004_catalog.sql:/docker-entrypoint-initdb.d/04_course_catalog.sql:ro
+      - ./migrations/course_rag/007_user_sessions.sql:/docker-entrypoint-initdb.d/07_course_users.sql:ro
 
   enterprise-db:
     <<: *db
@@ -94,7 +95,8 @@ services:
     environment:
       <<: *models
       RAG_TRUSTED_HOSTS: '["127.0.0.1","localhost","course-api"]'
-      COURSE_RAG_TOKEN: ${COURSE_RAG_TOKEN:?Set the course operator token}
+      COURSE_RAG_AUTH_SECRET: ${COURSE_RAG_AUTH_SECRET:?Set the CourseRAG signing secret}
+      COURSE_RAG_USERS: ${COURSE_RAG_USERS:?Set CourseRAG users with PBKDF2 password hashes}
       COURSE_RAG_DATABASE_URL: postgresql://rag_app:${COURSE_DB_APP_PASSWORD}@course-db:5432/${COURSE_RELEASE_DB_NAME:-enterprise_rag}
     ports: ["127.0.0.1:${COURSE_RELEASE_API_PORT:-8001}:8000"]
     networks: [course]
@@ -127,6 +129,7 @@ services:
       ENTERPRISE_VIEWER_TOKEN: ${ENTERPRISE_VIEWER_TOKEN:?Set enterprise viewer token}
       ENTERPRISE_RAG_DATABASE_URL: postgresql://rag_app:${ENTERPRISE_DB_APP_PASSWORD}@enterprise-db:5432/${ENTERPRISE_RELEASE_DB_NAME:-enterprise_rag}
       ENTERPRISE_READER_URL: postgresql://enterprise_reader:${ENTERPRISE_DB_READER_PASSWORD}@enterprise-db:5432/${ENTERPRISE_RELEASE_DB_NAME:-enterprise_rag}
+      ENTERPRISE_MEMORY_DB_PATH: /tmp/enterprise-memory/${ENTERPRISE_APP_ID:-enterprise-agent-v05}.sqlite3
     ports: ["127.0.0.1:${ENTERPRISE_RELEASE_API_PORT:-8002}:8000"]
     networks: [enterprise]
     depends_on:

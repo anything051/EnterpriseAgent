@@ -1,0 +1,72 @@
+{
+  "created_at": "2026-12-18T19:12:31.425798+00:00",
+  "runtime": {
+    "python": "3.11.15",
+    "redis": "7.4.2"
+  },
+  "embedding": {
+    "provider": "ollama",
+    "model": "bge-m3:latest",
+    "revision": "7907646426070047a77226ac3e684fbbe8410524f7b4a74d02837e43f2146bab",
+    "dimension": 1024
+  },
+  "cache": {
+    "similarity_threshold": 0.92,
+    "max_entries": 256,
+    "ttl_seconds": 3600
+  },
+  "case_count": 20,
+  "exact_hit_count": 20,
+  "correct_semantic_hits": 0,
+  "hit_rate": 0.0,
+  "redis_lookup_hit_ms": {
+    "p50": 6.201,
+    "p95": 13.537
+  },
+  "redis_lookup_miss_ms": {
+    "p50": 0.285,
+    "p95": 0.769
+  },
+  "redis_lookup_semantic_attempt_ms": {
+    "p50": 5.135,
+    "p95": 10.281
+  },
+  "rate_limit": {
+    "requests": 3,
+    "window_seconds": 2,
+    "attempts": [
+      {
+        "attempt": 1,
+        "allowed": true,
+        "remaining": 2,
+        "retry_after_seconds": 3
+      },
+      {
+        "attempt": 2,
+        "allowed": true,
+        "remaining": 1,
+        "retry_after_seconds": 3
+      },
+      {
+        "attempt": 3,
+        "allowed": true,
+        "remaining": 0,
+        "retry_after_seconds": 3
+      },
+      {
+        "attempt": 4,
+        "allowed": false,
+        "remaining": 0,
+        "retry_after_seconds": 3
+      }
+    ],
+    "allowed_count": 3,
+    "blocked_count": 1,
+    "recovery_wait_seconds": 3.2,
+    "recovered_after_window": true,
+    "recovered_remaining": 2,
+    "recovered_retry_after_seconds": 3
+  },
+  "latency_scope": "Redis cache lookup only; excludes embedding, retrieval, and answer generation. Exact-hit and empty-namespace miss latencies are measured separately from semantic attempts.",
+  "answer_payload": "synthetic labels used only to identify the matched question; no answer quality is measured"
+}
