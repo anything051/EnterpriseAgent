@@ -7,7 +7,7 @@ import logging
 import os
 from pathlib import Path
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Callable, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
@@ -104,6 +104,7 @@ def create_enterprise_app(
         raise ValueError("EnterpriseAgent role tokens must differ")
     settings = settings.model_copy(update={"embedding_timeout": min(settings.embedding_timeout, 8)})
     roles = [("analyst", analyst_token.encode()), ("viewer", viewer_token.encode())]
+    shutdown_hooks: list[Callable[[], None]] = []
 
     def operator(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Operator:
         if credentials:
@@ -142,7 +143,7 @@ def create_enterprise_app(
                 resolved_store = SQLiteMemoryStore(configured)
                 owned_memory_store = resolved_store
             if owned_memory_store is not None:
-                app.add_event_handler("shutdown", owned_memory_store.close)
+                shutdown_hooks.append(owned_memory_store.close)
 
             def working_loader(owner_id: str, thread_id: str) -> list[dict]:
                 if store is None:
@@ -286,4 +287,4 @@ def create_enterprise_app(
     state_ready = enable_sessions and include_policy and (session_store is not None or service is None)
     relations = (("enterprise_agent", "runs"), ("enterprise_agent", "checkpoints")) if state_ready else ()
     return create_app(settings, service, expose_core=False, register=register, title="EnterpriseAgent",
-                      ready_relations=relations)
+                      ready_relations=relations, shutdown_hooks=shutdown_hooks)
