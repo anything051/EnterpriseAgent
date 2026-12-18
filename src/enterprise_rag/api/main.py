@@ -1,6 +1,7 @@
 """Local REST API for authorized document intake, questions, and source lookup."""
 
 from contextlib import asynccontextmanager
+from hashlib import sha256
 from hmac import compare_digest
 import logging
 from time import perf_counter
@@ -8,6 +9,8 @@ from typing import Annotated, Callable, Literal
 from uuid import UUID, uuid4
 
 import psycopg
+from redis import Redis
+from redis.exceptions import RedisError
 from psycopg import sql
 from fastapi import APIRouter, Depends, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
@@ -21,6 +24,9 @@ from enterprise_rag.adapters.models import create_models
 from enterprise_rag.adapters.pdf_highlight import Highlight, locate_span
 from enterprise_rag.adapters.postgres import PostgresStore
 from enterprise_rag.adapters.reranker import OnnxReranker
+from enterprise_rag.adapters.redis_features import (
+    FixedWindowRateLimiter, SemanticAnswerCache, enforce_request_limit,
+)
 from enterprise_rag.config import SLUG_RE, Settings
 from enterprise_rag.core.citations import Answer
 from enterprise_rag.core.documents import DocumentInputError, DocumentNotFound, Scope, SourceView
@@ -71,8 +77,16 @@ def _error(request: Request, status: int, code: str, message: str, headers: dict
 def create_app(settings: Settings | None = None, service: RAGService | None = None, *,
                register: Callable[[FastAPI, RAGService], None] | None = None,
                expose_core: bool = True, title: str = "EnterpriseRAG",
-               ready_relations: tuple[tuple[str, str], ...] = ()) -> FastAPI:
+               ready_relations: tuple[tuple[str, str], ...] = (), redis_client=None) -> FastAPI:
     settings = settings if settings is not None else Settings()
+    owns_redis_client = redis_client is None
+    redis_client = redis_client or Redis.from_url(settings.redis_url.get_secret_value(), decode_responses=True,
+                                                  socket_connect_timeout=0.2, socket_timeout=0.5)
+    semantic_cache = SemanticAnswerCache(redis_client, similarity=settings.semantic_cache_similarity,
+                                         ttl_seconds=settings.semantic_cache_ttl_seconds,
+                                         max_entries=settings.semantic_cache_max_entries)
+    rate_limiter = FixedWindowRateLimiter(redis_client, requests=settings.rate_limit_requests,
+                                          window_seconds=settings.rate_limit_window_seconds)
     reranker = None
     if service is None:
         embedding, chat = create_models(settings)
@@ -80,7 +94,10 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
             reranker = OnnxReranker(settings.reranker_dir, settings.reranker_timeout)
         service = RAGService(PostgresStore(settings.database_url.get_secret_value()), embedding, chat,
                              settings.index_profile(), retrieval_mode=settings.retrieval_mode, reranker=reranker,
-                             validation_mode=settings.validation_mode, judge=chat)
+                             validation_mode=settings.validation_mode, judge=chat,
+                             semantic_cache=semantic_cache)
+    elif isinstance(service, RAGService):
+        service.semantic_cache = semantic_cache
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -89,8 +106,11 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
         finally:
             if reranker is not None:
                 reranker.close()
+            if owns_redis_client:
+                redis_client.close()
 
     app = FastAPI(title=title, version="1.0.0", lifespan=lifespan)
+    app.state.rate_limiter = rate_limiter
     if settings.trusted_hosts:
         app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_hosts, www_redirect=False)
     core = APIRouter()
@@ -200,6 +220,18 @@ def create_app(settings: Settings | None = None, service: RAGService | None = No
     def question(request: Request, query: QuestionRequest,
                  scope: Annotated[Scope, Depends(authorized_scope)]) -> QuestionResponse:
         require_collection(scope, query.collection_id)
+        bearer_value = request.headers.get("authorization", "")
+        client_ip = request.client.host if request.client is not None else "unknown"
+        principal = sha256(bearer_value.encode()).hexdigest()
+        try:
+            allowed, retry_after = enforce_request_limit(rate_limiter, principal, client_ip)
+        except RedisError as error:
+            logger.warning("rate_limit_unavailable request_id=%s type=%s",
+                           request.state.request_id, type(error).__name__)
+        else:
+            if not allowed:
+                return _error(request, 429, "rate_limit_exceeded", "Too many questions. Try again later.",
+                              {"Retry-After": str(retry_after)})
         result = service.ask(scope, query.question, query.k, request.state.request_id)
         return QuestionResponse(**result.model_dump(), request_id=request.state.request_id)
 

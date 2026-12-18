@@ -1,4 +1,14 @@
 services:
+  redis:
+    image: redis:7.4.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${RAG_REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
   db:
     image: pgvector/pgvector:0.8.7-pg17@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
     environment:
@@ -28,8 +38,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       RAG_DATABASE_URL: postgresql://rag_app:${RAG_DB_APP_PASSWORD:?Set RAG_DB_APP_PASSWORD in .env}@db:5432/enterprise_rag
+      RAG_REDIS_URL: redis://redis:6379/0
       RAG_APP_ID: ${RAG_APP_ID:-enterprise-rag-demo}
       RAG_COLLECTION_TOKENS: ${RAG_COLLECTION_TOKENS:-}
       RAG_CHAT_PROVIDER: ${RAG_CHAT_PROVIDER:-ollama}

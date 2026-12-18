@@ -2,6 +2,8 @@
 
 from contextlib import contextmanager
 from dataclasses import asdict
+from hashlib import sha256
+import json
 from uuid import UUID, uuid4, uuid5
 
 import psycopg
@@ -165,6 +167,26 @@ class PostgresStore:
                 return False
             self._check_profile(row, profile_id)
             return row["ready"]
+
+    def cache_version(self, scope: Scope, profile_id: str) -> str | None:
+        """Identify the active, ready document versions visible to this collection."""
+        with self._connect() as conn:
+            active = conn.execute(
+                """SELECT d.document_id, v.version_id, b.index_profile_id
+                   FROM rag.documents d
+                   JOIN rag.document_versions v ON v.document_id = d.document_id
+                                                AND v.revision = d.active_revision
+                   JOIN rag.index_builds b ON b.version_id = v.version_id AND b.status = 'ready'
+                   WHERE d.app_id = %s AND d.collection_id = %s
+                   ORDER BY d.document_id""",
+                (scope.app_id, scope.collection_id),
+            ).fetchall()
+        if any(row["index_profile_id"] != profile_id for row in active):
+            raise IndexProfileConflict("The collection has a different embedding or parser profile.")
+        if not active:
+            return None
+        identity = [[str(row["document_id"]), str(row["version_id"])] for row in active]
+        return sha256(json.dumps(identity, separators=(",", ":")).encode()).hexdigest()
 
     @contextmanager
     def search_snapshot(self, scope: Scope, profile_id: str):

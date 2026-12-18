@@ -53,15 +53,19 @@ class Retriever:
     def search(self, scope: Scope, question: str, k: int) -> list[Candidate]:
         return self.retrieve(scope, question, k).candidates
 
-    def retrieve(self, scope: Scope, question: str, k: int, *, review_k: int = 0) -> SearchResult:
+    def retrieve(self, scope: Scope, question: str, k: int, *, review_k: int = 0,
+                 query_vector: list[float] | None = None) -> SearchResult:
         trace = RetrievalTrace(mode=self.mode)
         if not self.store.has_ready_documents(scope, self.profile.id):
             return SearchResult([], [], trace)
         if self.mode == "bm25":
             ranked = self._bm25(scope, question, trace)
         else:
-            vector, = validate_vectors([self.embedding.embed_query(question)], count=1,
-                                       dimension=self.profile.dimension)
+            if query_vector is None:
+                vector, = validate_vectors([self.embedding.embed_query(question)], count=1,
+                                           dimension=self.profile.dimension)
+            else:
+                vector, = validate_vectors([query_vector], count=1, dimension=self.profile.dimension)
             if self.mode == "vector":
                 trace.strategy = "vector"
                 ranked = self.store.top_chunks(scope, self.profile.id, vector, max(k, review_k))

@@ -12,7 +12,9 @@ from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Respons
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from redis.exceptions import RedisError
 
+from enterprise_rag.adapters.redis_features import enforce_request_limit
 from enterprise_rag.api.main import IngestResponse, _error, bearer, create_app
 from enterprise_rag.config import SLUG_RE, TOKEN_RE, Settings
 from enterprise_rag.core.documents import Scope, SourceView
@@ -128,6 +130,17 @@ def create_enterprise_app(
 
         @router.post("/tasks", max_body_size=16 * 1024)
         def task(request: Request, data: TaskInput, role: Annotated[Role, Depends(authenticate)]) -> AgentReport:
+            client_ip = request.client.host if request.client is not None else "unknown"
+            principal = sha256(f"enterprise:{role}:{request.headers.get('authorization', '')}".encode()).hexdigest()
+            try:
+                allowed, retry_after = enforce_request_limit(request.app.state.rate_limiter, principal, client_ip)
+            except RedisError as error:
+                LOGGER.warning("rate_limit_unavailable request_id=%s type=%s",
+                               request.state.request_id, type(error).__name__)
+            else:
+                if not allowed:
+                    return _error(request, 429, "rate_limit_exceeded", "Too many questions. Try again later.",
+                                  {"Retry-After": str(retry_after)})
             result = workflow.run(data, role)
             LOGGER.info("agent_task request_id=%s task_id=%s role=%s status=%s model_calls=%d tool_calls=%d reason=%s",
                         request.state.request_id, result.task_id, role, result.status, result.model_calls,

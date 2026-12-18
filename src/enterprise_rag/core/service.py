@@ -4,6 +4,8 @@ import logging
 from typing import Protocol
 from uuid import UUID, uuid4
 
+from redis.exceptions import RedisError
+
 from .citations import Answer, ValidationMode, answer_from_draft, insufficient, verified_candidates
 from .documents import (
     Build, Chunk, IngestResult, ParsedDocument, Scope, SourceView, chunk_units, parse_document,
@@ -28,12 +30,14 @@ class Store(SearchStore, Protocol):
     def source(self, scope: Scope, document_id: UUID, version_id: UUID, unit_id: UUID) -> SourceView: ...
     def highlight_source(self, scope: Scope, document_id: UUID, version_id: UUID,
                          unit_id: UUID) -> tuple[int | None, str, bytes | None]: ...
+    def cache_version(self, scope: Scope, profile_id: str) -> str | None: ...
 
 
 class RAGService:
     def __init__(self, store: Store, embedding: Embedding, chat: Chat, profile: IndexProfile, *,
                  retrieval_mode: RetrievalMode = "vector", reranker: Reranker | None = None,
-                 validation_mode: ValidationMode = "off", judge: EvidenceJudge | None = None):
+                 validation_mode: ValidationMode = "off", judge: EvidenceJudge | None = None,
+                 semantic_cache=None):
         if validation_mode != "off" and judge is None:
             raise ValueError("Evidence validation requires a judge.")
         self.store = store
@@ -43,6 +47,7 @@ class RAGService:
         self.retriever = Retriever(store, embedding, profile, mode=retrieval_mode, reranker=reranker)
         self.validation_mode = validation_mode
         self.judge = judge
+        self.semantic_cache = semantic_cache
 
     def ingest(self, scope: Scope, filename: str, data: bytes, document_id: UUID | None = None) -> IngestResult:
         parsed = parse_document(filename, data)
@@ -66,10 +71,33 @@ class RAGService:
         return IngestResult(build.document_id, build.version_id, build.index_id,
                             len(chunks), created, parsed.skipped_pages)
 
-    def ask(self, scope: Scope, question: str, k: int, request_id: str | None = None) -> Answer:
+    def ask(self, scope: Scope, question: str, k: int, request_id: str | None = None, *,
+            query_vector: list[float] | None = None) -> Answer:
         answer_id = uuid4()
         review_enabled = self.validation_mode != "off"
-        retrieved = self.retriever.retrieve(scope, question, k, review_k=REVIEW_LIMIT if review_enabled else 0)
+        knowledge_version = None
+        cache_profile_id = None
+        if self.semantic_cache is not None and self.retriever.mode != "bm25":
+            version_lookup = getattr(self.store, "cache_version", None)
+            if version_lookup is not None:
+                knowledge_version = version_lookup(scope, self.profile.id)
+                if knowledge_version is not None:
+                    cache_profile_id = (f"{self.profile.id}:{getattr(self.chat, 'version', 'unknown')}"
+                                        f":{self.validation_mode}:{self.retriever.mode}:{k}:"
+                                        f"{getattr(self.retriever.reranker, 'name', 'none')}")
+                    query_vector, = validate_vectors([self.embedding.embed_query(question)], count=1,
+                                                     dimension=self.profile.dimension)
+                    try:
+                        cached = self.semantic_cache.lookup(scope.id, cache_profile_id, knowledge_version,
+                                                            query_vector)
+                    except RedisError as error:
+                        logger.warning("semantic_cache_unavailable operation=lookup type=%s", type(error).__name__)
+                    else:
+                        if cached is not None:
+                            logger.info("semantic_cache_hit scope=%s", scope.id)
+                            return cached.model_copy(update={"cache_hit": True})
+        retrieved = self.retriever.retrieve(scope, question, k, review_k=REVIEW_LIMIT if review_enabled else 0,
+                                            query_vector=query_vector)
         candidates = list(verified_candidates(retrieved.candidates, scope.id).values())
         if not candidates:
             result = insufficient(answer_id, "no_candidates")
@@ -88,4 +116,10 @@ class RAGService:
             logger.info("generated request_id=%s answer_id=%s status=%s input_tokens=%s output_tokens=%s",
                         request_id, answer_id, result.answer_status, generated.input_tokens, generated.output_tokens)
         result.retrieval = retrieved.trace
+        if query_vector is not None and knowledge_version is not None and cache_profile_id is not None:
+            try:
+                self.semantic_cache.store(scope.id, cache_profile_id, knowledge_version,
+                                          question, query_vector, result)
+            except RedisError as error:
+                logger.warning("semantic_cache_unavailable operation=store type=%s", type(error).__name__)
         return result

@@ -105,6 +105,7 @@ class Answer(BaseModel):
     refusal_reason: RefusalReason | None = None
     retrieval: RetrievalTrace | None = None
     verification: VerificationTrace | None = None
+    cache_hit: bool = False
 
 
 def insufficient(answer_id: UUID, reason: RefusalReason = "missing_citations") -> Answer:

@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     app_id: str = Field(default="enterprise-rag-demo", pattern=SLUG_RE)
     collection_tokens: dict[str, SecretStr]
     trusted_hosts: list[str] = Field(default_factory=list)
+    redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
+    semantic_cache_similarity: float = Field(default=0.92, ge=0, le=1)
+    semantic_cache_ttl_seconds: int = Field(default=3600, ge=1, le=604800)
+    semantic_cache_max_entries: int = Field(default=256, ge=1, le=10000)
+    rate_limit_requests: int = Field(default=60, ge=1, le=100000)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=86400)
     max_upload_bytes: int = Field(default=5 * 1024 * 1024, ge=1024, le=20 * 1024 * 1024)
     chunk_chars: int = Field(default=450, ge=64, le=900)
     retrieval_mode: Literal["vector", "hybrid"] = "hybrid"
