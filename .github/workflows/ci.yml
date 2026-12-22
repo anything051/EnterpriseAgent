@@ -58,12 +58,7 @@ jobs:
         shell: bash
         run: |
           umask 077
-          {
-            for key in COURSE_DB_OWNER_PASSWORD COURSE_DB_APP_PASSWORD ENTERPRISE_DB_OWNER_PASSWORD ENTERPRISE_DB_APP_PASSWORD ENTERPRISE_DB_READER_PASSWORD COURSE_RAG_TOKEN ENTERPRISE_ANALYST_TOKEN ENTERPRISE_VIEWER_TOKEN; do
-              printf '%s=%s\n' "$key" "$(openssl rand -hex 24)"
-            done
-            sed -n '/^RAG_EMBEDDING_REVISION=/p' .env.release.example
-          } > "$RUNNER_TEMP/enterprise-release.env"
+          python3 tools/release/ci_fixture.py --output "$RUNNER_TEMP/enterprise-release.env"
       - name: Build and start both application stacks
         run: |
           python3 tools/release/check_config.py --env-file "$RUNNER_TEMP/enterprise-release.env"
