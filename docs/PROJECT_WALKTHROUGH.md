@@ -110,7 +110,7 @@ flowchart LR
 | 分级记忆 | [memory/service.py](../src/enterprise_rag/apps/enterprise_agent/memory/service.py)、[memory/store.py](../src/enterprise_rag/apps/enterprise_agent/memory/store.py)、[memory/extractor.py](../src/enterprise_rag/apps/enterprise_agent/memory/extractor.py) | 工作记忆、情景摘要、语义事实/偏好；冲突保留历史、过期惰性失效、来源注入 | 033 的 25 条确定性脚本；不是通用 LLM 记忆 |
 | MCP Server | [apps/mcp_server/server.py](../src/enterprise_rag/apps/mcp_server/server.py)、[scripts/smoke_mcp_server.py](../scripts/smoke_mcp_server.py) | 通过 stdio JSON-RPC 暴露 `search_knowledge`、`read_evidence`、`ask_question` 三个只读工具 | 034 单元测试与冒烟脚本；真实数据库/模型冒烟未验证 |
 | 可观测性 | [core/observability.py](../src/enterprise_rag/core/observability.py)、[api/main.py](../src/enterprise_rag/api/main.py)、[scripts/load_test_observability.py](../scripts/load_test_observability.py) | 请求 Trace、阶段耗时、token、拒答原因、脱敏日志与 `GET /traces/{trace_id}` | 036 真实/合成压测；单机文件 Trace，非生产集中式监控 |
-| 缓存与限流 | [adapters/redis_features.py](../src/enterprise_rag/adapters/redis_features.py)、[core/service.py](../src/enterprise_rag/core/service.py)、[adapters/postgres.py](../src/enterprise_rag/adapters/postgres.py)、[api/main.py](../src/enterprise_rag/api/main.py)、[apps/enterprise_agent/api.py](../src/enterprise_rag/apps/enterprise_agent/api.py) | Redis 语义答案缓存（仅 `/questions` 的非 BM25 路径，按 scope、索引版本、模型与检索配置隔离；默认阈值 `0.92`、每命名空间 256 条、TTL 3600 秒）与固定窗口限流（`/questions`、`/agent/tasks` 及启用时的 `/agent/tool-query`；默认每 bearer 摘要与来源 IP 各 60 次/60 秒，超限返回 `429` + `Retry-After`）；Redis 故障时 warning 并 fail-open | 042 真实 Redis 20 组：精确命中 `20/20`、近义命中 `0/20`（阴性）；PostgreSQL 版本摘要、HTTP 端到端、跨作用域隔离与语义误命中未系统验证 |
+| 缓存与限流 | [adapters/redis_features.py](../src/enterprise_rag/adapters/redis_features.py)、[core/service.py](../src/enterprise_rag/core/service.py)、[adapters/postgres.py](../src/enterprise_rag/adapters/postgres.py)、[api/main.py](../src/enterprise_rag/api/main.py)、[apps/course_rag/api.py](../src/enterprise_rag/apps/course_rag/api.py)、[apps/enterprise_agent/api.py](../src/enterprise_rag/apps/enterprise_agent/api.py) | 服务层 Redis 语义答案缓存（共享 `RAGService` 注入后，在非 BM25 且取得有效知识版本等条件满足时，覆盖核心 `/questions` 与 CourseRAG 课程/会话普通及流式问答；企业 `/agent/tasks` 不使用；按 scope、知识版本、模型与检索配置隔离；默认阈值 `0.92`、每命名空间 256 条、TTL 3600 秒）与路由级固定窗口限流（仅核心 `/questions`、企业 `/agent/tasks` 及启用时的 `/agent/tool-query`；默认每 bearer 摘要与来源 IP 各 60 次/60 秒，超限返回 `429` + `Retry-After`；不覆盖 CourseRAG 路由）；Redis 故障时 warning 并 fail-open | 042/046 真实 Redis 20 组：精确命中 `20/20`、近义命中 `0/20`（阴性）；`compose.release.yaml` 未随栈提供 Redis，PostgreSQL 版本摘要、HTTP 端到端、跨作用域隔离与语义误命中未系统验证 |
 | 前端与 RBAC | [apps/enterprise_agent/ui.py](../src/enterprise_rag/apps/enterprise_agent/ui.py)、[apps/enterprise_agent/api.py](../src/enterprise_rag/apps/enterprise_agent/api.py)、[apps/course_rag/ui.py](../src/enterprise_rag/apps/course_rag/ui.py) | 前端按令牌显示角色和可用任务；服务端重新鉴权与授权；换令牌清空旧页面状态 | 企业端两角色令牌；CourseRAG 仍是单操作者令牌 |
 | 评测与发布 | [evaluation/runner.py](../src/enterprise_rag/evaluation/runner.py)、[evaluation/scoring.py](../src/enterprise_rag/evaluation/scoring.py)、[compose.release.yaml](../compose.release.yaml)、[docs/deployment.md](deployment.md) | A–D、E0/E1、E1/E2、工具调用、记忆、压测与双库备份恢复记录 | 归档只支持对应样本和配置；不能外推总体效果或生产 SLA |
 
@@ -335,14 +335,16 @@ RAG 延迟、拒答、检索降级和 token 消耗需要可定位，但日志不
 
 **解决什么问题**
 
-缓存可以降低重复 Embedding/生成成本，限流可以防止单令牌、单租户或突发流量拖垮模型和数据库。在 RAG 中缓存键必须包含作用域、索引版本、模型配置、检索/审阅模式和提示词版本，否则会产生跨租户或旧版本泄漏。当前实现按这一边界设计了命名空间，但真实链路下的误命中与跨作用域隔离仍未被系统验证。
+缓存可以降低重复检索与聊天生成成本，但命中通常仍需计算查询向量（embedding）；限流用于防止单令牌、单租户或突发流量拖垮模型和数据库。在 RAG 中，答案缓存命名空间需要绑定作用域、知识版本、模型/检索/审阅配置，否则会产生跨租户或旧版本泄漏；限流计数与答案缓存是两套独立机制。当前实现已按这些边界设计，但真实链路下的误命中、跨作用域隔离与发行栈端到端效果仍未系统验证。
 
 **当前实际实现**
 
-- **Redis 语义答案缓存**：`POST /questions` 在非 BM25 检索路径下，先生成查询向量，再在 Redis 中对当前命名空间内最多 256 个条目做余弦相似度比较，默认阈值 `0.92`、TTL 3600 秒。命中时返回首次生成的 `Answer`，保留原 `answer_id`、citations 和 evidence，设置 `cache_hit: true` 并使用当前请求的 `trace_id`；命中仍会调用 embedding，但跳过检索与聊天模型生成。未命中则继续原检索、生成和证据校验流程，完成后写入缓存。
-- **缓存作用域与失效**：命名空间包含 `scope.id`（`app_id:collection_id`）、profile/聊天模型版本/校验模式/检索模式/`k`/重排器名称，以及 `PostgresStore.cache_version` 返回的活跃 ready 文档版本摘要。成功发布新文档后摘要变化，旧答案不再命中；旧 Redis 条目最多保留默认 TTL 一小时。`POST /agent/tasks` 不使用该答案缓存。
-- **固定窗口限流**：`/questions`、`/agent/tasks` 及启用时的 `/agent/tool-query` 通过 Redis Lua 固定窗口计数；默认每个 bearer 身份摘要和来源 IP 各 60 次/60 秒，两个维度都必须未超限。超限返回 HTTP `429` 和统一错误体 `rate_limit_exceeded`，并提供 `Retry-After`。
-- **故障降级**：Redis 查询、写入或限流计数不可用时记录 warning 并 fail-open，问答继续原流程；不会用本地缓存或模拟 Redis 结果伪装命中。
+- **Redis 语义答案缓存（服务层，按条件生效）**：`create_app()` 创建 `SemanticAnswerCache`，并在新建或复用 `RAGService` 时注入 `service.semantic_cache`（`src/enterprise_rag/api/main.py::create_app`）。`RAGService.ask()` 仅在缓存已注入、检索模式不是 `bm25`、且 `store.cache_version(scope, profile.id)` 返回非空知识版本时查询缓存（`src/enterprise_rag/core/service.py::RAGService.ask`）。`expose_core=False` 只控制核心路由是否挂载，不关闭缓存注入（`src/enterprise_rag/api/main.py::create_app`）；因此经该工厂装配且满足上述条件时，缓存覆盖核心 `POST /questions`（`expose_core=True` 时），以及 CourseRAG 的课程问答 `/courses/{course_id}/questions`、`/courses/{course_id}/questions/stream` 和会话问答 `/sessions/{session_id}/questions`、`/sessions/{session_id}/questions/stream`（课程与会话流式入口均经 `stream_answer()` 调用 `rag.ask`，`src/enterprise_rag/apps/course_rag/api.py::register`）。企业 `POST /agent/tasks` 本身不调用 `RAGService.ask`，其知识工具走 `rag.retriever.search`，因此不使用该答案缓存（`src/enterprise_rag/apps/enterprise_agent/tool_calling/knowledge.py::RAGKnowledgeBackend.search`）。
+- **命中行为与成本**：查询缓存前先取得查询向量；正常入口未显式传入 `query_vector` 时会调用 `embedding.embed_query(question)`，命中仍需承担这次查询 embedding，不省 embedding 成本（`src/enterprise_rag/core/service.py::RAGService.ask`）。随后在 Redis 当前命名空间内最多 256 个条目上做余弦相似度比较，默认阈值 `0.92`、TTL 3600 秒（`src/enterprise_rag/adapters/redis_features.py::SemanticAnswerCache.lookup`）。命中时返回首次生成的 `Answer`，保留原 `answer_id`、citations 和 evidence，设置 `cache_hit: true` 并替换为当前 `trace_id`，跳过检索与聊天模型生成；未命中则继续原检索、生成和证据校验流程，完成后写入缓存（同文件 `SemanticAnswerCache.store`）。
+- **缓存作用域与失效**：命名空间包含 `scope.id`（`app_id:collection_id`）、`profile.id`、聊天模型/支持版本 `chat.version`、校验模式、检索模式、`k`、重排器名称，以及 `PostgresStore.cache_version` 返回的活跃 ready 文档版本摘要（`src/enterprise_rag/core/service.py::RAGService.ask`）。`PostgresStore.cache_version` 对当前 scope 的 `document_id/version_id` 计算摘要；无 ready 文档时返回 `None`，profile 不一致时抛出冲突（`src/enterprise_rag/adapters/postgres.py::PostgresStore.cache_version`）。成功发布新文档后摘要变化，旧答案不再命中；旧 Redis 条目最多保留默认 TTL 一小时。
+- **固定窗口限流（路由级，与答案缓存分开）**：只有核心 `POST /questions`（`src/enterprise_rag/api/main.py::create_app.question`）、企业 `POST /agent/tasks`（`src/enterprise_rag/apps/enterprise_agent/api.py::register.task`）以及仅在传入 `tool_calling` 时注册的 `POST /agent/tool-query`（同文件 `register.tool_query`）显式调用 `enforce_request_limit`。默认每个 bearer 身份摘要和来源 IP 各 60 次/60 秒，两个维度都必须未超限；超限返回 HTTP `429` 和统一错误体 `rate_limit_exceeded`，并提供 `Retry-After`（`src/enterprise_rag/adapters/redis_features.py::FixedWindowRateLimiter.check`、`enforce_request_limit`）。CourseRAG 的课程与会话问答路由没有挂载这套路由级限流，不能把限流覆盖扩写为所有课程路由；服务层答案缓存与路由级限流是两套独立机制。
+- **故障降级**：Redis 查询、写入或限流计数不可用时记录 warning 并 fail-open，问答继续原流程；不会用本地缓存或模拟 Redis 结果伪装命中（`src/enterprise_rag/core/service.py::RAGService.ask`、`src/enterprise_rag/api/main.py::create_app.question`、`src/enterprise_rag/apps/enterprise_agent/api.py::register.check_agent_rate_limit`）。
+- **配置、发行栈与实测边界**：`Settings.redis_url` 默认是 `redis://127.0.0.1:6379/0`，`create_app()` 会据此构造缓存与限流器（`src/enterprise_rag/config.py::Settings`、`src/enterprise_rag/api/main.py::create_app`）。`compose.yaml` 的 `api` 服务提供 `redis` 并设置 `RAG_REDIS_URL`，但 `compose.release.yaml` 未随双应用发行栈提供 Redis，也未设置 `RAG_REDIS_URL`；默认双应用发行栈因此不是已实测启用并命中的缓存环境，缺少可达 Redis 时按 fail-open 继续。042/046 的命中数字来自真实 Redis 的直接 lookup/测试脚本，不是默认双应用发行栈的 HTTP 端到端命中。
 - **其他资源保护仍然存在**：
   - 企业工具执行：`WORKERS=4` 的 `ThreadPoolExecutor` + `BoundedSemaphore(4)`，忙时返回 `workers_busy`。
   - 任务预算：每任务 3 次模型调用、6 次工具调用、90 秒总预算；预算持久化到 `runs`。
@@ -362,10 +364,10 @@ RAG 延迟、拒答、检索降级和 token 消耗需要可定位，但日志不
 
 **面试高频追问与答法**
 
-- **项目有缓存吗？** 有 Redis 语义答案缓存（035），但只覆盖 `/questions` 的非 BM25 路径；按 scope、索引版本、模型和检索配置隔离，默认阈值 `0.92`、每命名空间 256 条、TTL 3600 秒。Redis 不可用时 fail-open。不要把它说成所有问答或 Agent 任务的通用缓存。
+- **项目有缓存吗？** 有服务层 Redis 语义答案缓存（035）：共享 `RAGService` 注入缓存、检索模式不是 `bm25` 且能取得有效知识版本等条件满足时，可用于核心 `/questions` 和 CourseRAG 课程/会话的普通与流式问答；按 scope、知识版本、模型和检索配置隔离，默认阈值 `0.92`、每命名空间 256 条、TTL 3600 秒。Redis 不可用时 fail-open。企业 `/agent/tasks` 不使用该答案缓存；`compose.release.yaml` 未随栈提供 Redis，不能声称默认双应用发行栈已实测命中。不要把它说成所有问答或 Agent 任务的通用缓存。
 - **缓存实测效果如何？** 042 真实 Redis 20 组中精确命中 `20/20`、近义命中 `0/20`；延迟只测 Redis lookup，不代表端到端问答延迟或答案质量。不能写成“高命中率”或“已生产验证”。
 - **为什么近义命中是 0/20？** 这是 `0.92` 阈值和该 20 组样本下的阴性结果，未调参续命；阈值调整应另行锁定样本并记录误命中/漏命中，当前不能据此推断整体问答质量。
-- **限流怎么做的？** Redis Lua 固定窗口，同时检查 bearer 身份摘要和来源 IP，默认各 60 次/60 秒；超限返回 `429` 和 `Retry-After`。Redis 不可用时 fail-open；固定窗口边界可能出现相邻窗口突发，不是令牌桶或滑动窗口。
+- **限流怎么做的？** 路由级 Redis Lua 固定窗口，仅挂载在核心 `/questions`、企业 `/agent/tasks` 及启用时的 `/agent/tool-query`，不是所有课程路由；同时检查 bearer 身份摘要和来源 IP，默认各 60 次/60 秒，超限返回 `429` 和 `Retry-After`。Redis 不可用时 fail-open；固定窗口边界可能出现相邻窗口突发，不是令牌桶或滑动窗口。
 - **现有并发槽位算限流吗？** 不算：它限制单进程同时在途的工具/重排任务，防止资源耗尽；与按时间窗的 Redis 限流是两套机制。
 
 ### 3.8 前端与 RBAC
@@ -517,7 +519,7 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python \
 | 正式 holdout 与人工双标 | 150 题数据集中 30 题锁定 holdout 未用于本文结果；无独立人工双标 | A–D 只报 development，不外推总体效果 | 固定配置后单独跑 holdout，双人标注关键证据并保留分歧 |
 | 最新 main 的真实模型/数据库回归 | 本次只跑默认测试，33 项跳过；未在当前环境重跑真实模型全链路 | 当前只报 `137 passed, 33 skipped`，历史 V1.0/022/031/033/036 单独标注 | 准备测试库、Ollama/获准端点和 BGE 后按 README 运行 non-live + live |
 | MCP 真实三工具冒烟 | 缺本地 `RAG_*` 配置，历史冒烟退出码 2；官方 SDK 兼容性未核实 | 只报协议/单元测试通过，真实链路未验证 | 准备完整 `.env` 和已发布 collection 后运行 `smoke_mcp_server.py` |
-| 缓存与限流 | Redis 语义缓存与固定窗口限流已实现；真实 Redis 仅验证 20 组精确/近义 lookup 与 3 次/2 秒限流脚本；跨作用域隔离、语义误命中、PostgreSQL 版本摘要、HTTP 端到端和生产并发未系统验证 | 说“已实现 Redis 语义缓存与固定窗口限流，真实 Redis 20 组精确 20/20、近义 0/20（阴性）”；不说“高命中率/生产验证” | 在真实 Postgres+HTTP 链路补端到端、跨作用域与误命中验证；固定阈值和样本后再评估语义命中 |
+| 缓存与限流 | 服务层 Redis 语义缓存与路由级固定窗口限流已实现；真实 Redis 仅验证 20 组精确/近义 lookup 与 3 次/2 秒限流脚本；`compose.release.yaml` 未提供 Redis，默认双应用发行栈未验证；跨作用域隔离、语义误命中、PostgreSQL 版本摘要、HTTP 端到端和生产并发未系统验证 | 说“已实现服务层 Redis 语义缓存与路由级固定窗口限流，真实 Redis 20 组精确 20/20、近义 0/20（阴性）”；不说“高命中率/生产验证/默认发行栈已命中” | 在真实 Postgres+HTTP 链路补端到端、跨作用域与误命中验证；固定阈值和样本后再评估语义命中 |
 | 036 压测中的重排与审阅 | 真实/合成压测均 `validation_mode=off`，重排未启用 | 只报无重排、无审阅的检索+生成路径；不拼 022 的效果数字 | 在受控环境分别测重排/审阅延迟和降级率 |
 | 多实例与生产部署 | 单机进程内 ASGI + 本地 Ollama；V1.0 只验证 macOS Docker Desktop 本机回环 | 说“本机演示级部署”，不说生产 SLA/高可用 | 验证 TLS/反向代理、连接池、集中 Trace、备份保留和跨机负载 |
 | RBAC 完整性 | 企业端只有 analyst/viewer 两令牌；CourseRAG 单操作者令牌；无账号/SSO/组织模型 | 说“轻量令牌角色隔离”，不说完整 RBAC 平台 | 需要时增加账号映射、令牌轮换迁移、审计和权限管理 |
