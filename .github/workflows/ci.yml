@@ -59,6 +59,34 @@ jobs:
         run: |
           umask 077
           python3 tools/release/ci_fixture.py --output "$RUNNER_TEMP/enterprise-release.env"
+          course_password="$(openssl rand -hex 24)"
+          echo "::add-mask::$course_password"
+          COURSE_SMOKE_PASSWORD="$course_password" python3 - "$RUNNER_TEMP/enterprise-release.env" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          sys.path.insert(0, "tools/release")
+          from ci_fixture import hash_password
+
+          env_file = Path(sys.argv[1])
+          users = json.dumps(
+              {"ci-admin": {"role": "admin", "password_hash": hash_password(os.environ["COURSE_SMOKE_PASSWORD"])}},
+              ensure_ascii=False,
+              separators=(",", ":"),
+          )
+          lines = env_file.read_text(encoding="utf-8").splitlines()
+          rewritten = [
+              f"COURSE_RAG_USERS='{users}'" if line.startswith("COURSE_RAG_USERS=") else line
+              for line in lines
+          ]
+          env_file.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
+          PY
+          {
+            echo "COURSE_SMOKE_USERNAME=ci-admin"
+            echo "COURSE_SMOKE_PASSWORD=$course_password"
+          } >> "$GITHUB_ENV"
       - name: Build and start both application stacks
         run: |
           python3 tools/release/check_config.py --env-file "$RUNNER_TEMP/enterprise-release.env"
@@ -69,6 +97,11 @@ jobs:
           curl --fail --silent http://127.0.0.1:8002/readyz
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8001/courses)" = 401
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8002/agent/threads)" = 401
+      - name: Run dual-application auth smoke
+        run: |
+          python3 tools/release/auth_smoke.py \
+            --env-file "$RUNNER_TEMP/enterprise-release.env" \
+            --output "$RUNNER_TEMP/enterprise-release-auth-smoke.json"
       - name: Stop release fixture
         if: always()
         run: docker compose --env-file "$RUNNER_TEMP/enterprise-release.env" -f compose.release.yaml -p ci-release stop
