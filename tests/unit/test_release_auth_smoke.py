@@ -1,8 +1,11 @@
 """Offline checks for the dual-application release auth smoke script."""
 
+import email.message
 import importlib.util
+import io
 import json
 from pathlib import Path
+from urllib.request import HTTPHandler, HTTPRedirectHandler
 
 from fastapi.testclient import TestClient
 
@@ -19,6 +22,8 @@ VIEWER = "enterprise-viewer-smoke-token-00000000000000"
 COURSE_TOKEN = "issued-course-session-token-for-tests"
 COURSE_PORT = 18001
 ENTERPRISE_PORT = 18002
+DETAIL_MARKER = "SYNTHETIC-DETAIL-MARKER-4f9c2a"
+ERROR_CODE_MARKER = "SYNTHETIC-ERROR-CODE-MARKER-7b1e3d"
 
 
 def load_auth_smoke():
@@ -76,6 +81,46 @@ class _StubClient:
     def request(self, method, path, *, headers=None, json_body=None):
         self.requests.append((method, path, headers, json_body))
         return self.handler(method, path, headers, json_body)
+
+
+class _StubResponse:
+    def __init__(self, status: int, body: bytes = b"", headers=None):
+        self.status = status
+        self.code = status
+        self.msg = "stub"
+        self.body = body
+        self.headers = email.message.Message()
+        for name, value in (headers or {}).items():
+            self.headers[name] = value
+        self._fp = io.BytesIO(body)
+
+    def info(self):
+        return self.headers
+
+    def read(self, amount=None):
+        return self._fp.read(amount)
+
+    def close(self):
+        self._fp.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+        return False
+
+
+class _StubHttpHandler(HTTPHandler):
+    """Transport-level stub for urllib so no socket is ever opened."""
+
+    def __init__(self, response_factory):
+        self.response_factory = response_factory
+        self.requests: list[str] = []
+
+    def http_open(self, req):
+        self.requests.append(req.full_url)
+        return self.response_factory()
 
 
 def _json(status: int, payload) -> "auth_smoke.HttpResponse":
@@ -349,3 +394,86 @@ def test_main_reports_missing_configuration(tmp_path, monkeypatch, capsys):
     assert code == 2
     assert "COURSE_SMOKE_PASSWORD" in captured.err
     assert ANALYST not in captured.err
+
+
+def test_failure_output_does_not_echo_response_detail_or_error_code(tmp_path, monkeypatch, capsys):
+    env_file = tmp_path / "release.env"
+    env_file.write_text(f"ENTERPRISE_ANALYST_TOKEN={ANALYST}\n", encoding="utf-8")
+    monkeypatch.delenv("ENTERPRISE_ANALYST_TOKEN", raising=False)
+    monkeypatch.setenv("COURSE_SMOKE_USERNAME", "ci-admin")
+    monkeypatch.setenv("COURSE_SMOKE_PASSWORD", PASSWORD)
+
+    def handler(method, path, headers, json_body):
+        auth = (headers or {}).get("Authorization", "")
+        if path == "/auth/login":
+            if json_body["password"] == PASSWORD:
+                return _json(200, {"token": COURSE_TOKEN, "token_type": "bearer",
+                                   "user": {"username": "ci-admin", "role": "admin"}})
+            return _json(401, {"detail": "Invalid username or password."})
+        if path == "/courses":
+            if auth == f"Bearer {COURSE_TOKEN}":
+                return _json(500, {"detail": f"{DETAIL_MARKER} internal diagnostics"})
+            return _json(401, {"detail": "CourseRAG authentication is required."})
+        if path == "/agent/threads":
+            if auth == f"Bearer {ANALYST}":
+                return _json(403, {"error": {"code": f"{ERROR_CODE_MARKER} forbidden"}})
+            return _json(401, {"detail": "EnterpriseAgent credentials are required."})
+        return _json(404, {"detail": "Not found."})
+
+    monkeypatch.setattr(auth_smoke, "HttpClient", lambda base_url: _StubClient(handler))
+    output = tmp_path / "auth-smoke.json"
+    code = auth_smoke.main(["--env-file", str(env_file), "--output", str(output)])
+
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err + output.read_text(encoding="utf-8")
+    assert code == 1
+    assert "course_list_authorized failed GET /courses: expected HTTP 200, got 500" in captured.out
+    assert ("enterprise_thread_list_authorized failed GET /agent/threads: "
+            "expected HTTP 200, got 403") in captured.out
+    assert DETAIL_MARKER not in combined
+    assert ERROR_CODE_MARKER not in combined
+    record = json.loads(output.read_text(encoding="utf-8"))
+    assert record["ok"] is False
+    failed = {item["case"]: item["detail"] for item in record["cases"] if item["status"] == "failed"}
+    assert failed == {
+        "course_list_authorized": "GET /courses: expected HTTP 200, got 500",
+        "enterprise_thread_list_authorized": "GET /agent/threads: expected HTTP 200, got 403",
+    }
+
+
+def test_http_client_rejects_redirect_without_second_request():
+    target = f"http://127.0.0.1:{COURSE_PORT}/redirected"
+    stub = _StubHttpHandler(lambda: _StubResponse(302, headers={"Location": target}))
+    client = auth_smoke.HttpClient(f"http://127.0.0.1:{COURSE_PORT}")
+    client._opener.handle_open["http"] = [stub]
+
+    response = client.request("GET", "/courses")
+
+    assert response.status == 302
+    assert stub.requests == [f"http://127.0.0.1:{COURSE_PORT}/courses"]
+
+
+def test_smoke_fails_on_redirect_and_never_follows_it():
+    target = f"http://127.0.0.1:{COURSE_PORT}/redirected"
+    stub = _StubHttpHandler(lambda: _StubResponse(302, headers={"Location": target}))
+
+    def factory(base_url: str):
+        client = auth_smoke.HttpClient(base_url)
+        client._opener.handle_open["http"] = [stub]
+        return client
+
+    record = auth_smoke.run_smoke(_smoke_settings(), client_factory=factory)
+
+    assert record["ok"] is False
+    assert _statuses(record)["course_login_success"] == "failed"
+    assert all(not url.endswith("/redirected") for url in stub.requests)
+
+
+def test_default_http_client_opener_uses_no_redirect_handler():
+    client = auth_smoke.HttpClient(f"http://127.0.0.1:{COURSE_PORT}")
+    redirect_handlers = [handler for handler in client._opener.handlers
+                         if isinstance(handler, HTTPRedirectHandler)]
+    assert redirect_handlers
+    for handler in redirect_handlers:
+        assert handler.redirect_request(None, None, 302, "Found", {},
+                                        f"http://127.0.0.1:{COURSE_PORT}/next") is None

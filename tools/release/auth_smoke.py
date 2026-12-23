@@ -16,13 +16,12 @@ import sys
 from time import perf_counter
 from typing import Callable, Mapping
 from urllib.error import HTTPError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 DEFAULT_COURSE_PORT = 8001
 DEFAULT_ENTERPRISE_PORT = 8002
 DEFAULT_TIMEOUT = 15.0
-DETAIL_LIMIT = 80
 
 
 class SmokeFailure(AssertionError):
@@ -44,13 +43,20 @@ class HttpResponse:
         return json.loads(self.body.decode("utf-8"))
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    """Refuse redirects so a 3xx surfaces as an unexpected status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class HttpClient:
     """Minimal urllib JSON client bound to one API base URL."""
 
     def __init__(self, base_url: str, *, timeout: float = DEFAULT_TIMEOUT, opener=None):
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self._opener = opener or build_opener(ProxyHandler({}))
+        self._opener = opener or build_opener(ProxyHandler({}), _NoRedirectHandler())
 
     def request(self, method: str, path: str, *, headers=None, json_body=None) -> HttpResponse:
         request_headers = {"Accept": "application/json", **(headers or {})}
@@ -125,24 +131,6 @@ def _local_url(settings: Mapping[str, str], name: str, default_port: int) -> str
     return f"http://127.0.0.1:{int(raw) if raw else default_port}"
 
 
-def _error_detail(response: HttpResponse) -> str:
-    if not response.content_type.startswith("application/json"):
-        return ""
-    try:
-        payload = json.loads(response.body.decode("utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
-        return ""
-    if not isinstance(payload, dict):
-        return ""
-    error = payload.get("error")
-    if isinstance(error, dict) and isinstance(error.get("code"), str):
-        return f" ({error['code'][:DETAIL_LIMIT]})"
-    detail = payload.get("detail")
-    if isinstance(detail, str):
-        return f" ({detail[:DETAIL_LIMIT]})"
-    return ""
-
-
 def run_smoke(settings: Mapping[str, str], *, client_factory: Callable[[str], HttpClient] | None = None) -> dict:
     credentials = resolve_credentials(settings)
     username = credentials["username"]
@@ -170,7 +158,7 @@ def run_smoke(settings: Mapping[str, str], *, client_factory: Callable[[str], Ht
     def expect(client, method: str, path: str, *, status: int, headers=None, json_body=None) -> HttpResponse:
         response = client.request(method, path, headers=headers, json_body=json_body)
         check_value(response.status == status,
-                    f"{method} {path}: expected HTTP {status}, got {response.status}{_error_detail(response)}")
+                    f"{method} {path}: expected HTTP {status}, got {response.status}")
         return response
 
     def course_login() -> None:
