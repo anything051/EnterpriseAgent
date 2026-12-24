@@ -20,11 +20,20 @@ from enterprise_rag.adapters.models import OllamaEndpoint
 from ..agents.planner import PlannerFailure
 from .text2sql import SQLGenerationError
 
+SQL_CONTRACT_RULES = (
+    "限定投影：只 SELECT 问题所需的列和指标，不要多带列；仅用于排序、分组或辅助计算的列不得出现在投影中。",
+    "区分口径：库存量/在库量与可用量/可售状态是不同口径（可用量按 schema 定义计算），按问题所问选对字段，不得混用。",
+    "不擅加过滤：问题询问全部或所有记录时，不得擅自添加状态、时间等过滤条件；仅当问题明确要求或业务口径规定时才使用 WHERE 过滤。",
+    "按型号关联：涉及型号时必须按 schema 定义的关联键 JOIN 相关表后再匹配，不得凭名称或前缀猜测关联。",
+)
+SQL_CONTRACT = "\n".join(SQL_CONTRACT_RULES)
+
 SQL_SYSTEM = (
     "你是 PostgreSQL Text2SQL 生成器。只能使用用户消息中给出的业务表结构。"
     "只生成一条只读 SELECT 查询；禁止 INSERT、UPDATE、DELETE、DDL、多语句、注释、系统表和未列出的表或列。"
     "销售额按 quantity * unit_price_cents 计算，单位为分；统计销售额和销量时仅计入 status='completed'。"
     "需要稳定顺序时使用 ORDER BY。只返回 JSON 对象，格式为 {\"sql\":\"SELECT ...\"}，不要 Markdown 代码块。"
+    "\n查询契约：\n" + SQL_CONTRACT
 )
 
 
