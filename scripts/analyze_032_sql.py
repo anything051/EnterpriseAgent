@@ -287,9 +287,27 @@ def reconcile_summary(
 
 
 def _column_names(rows: Any) -> list[str] | None:
-    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict):
+    if not isinstance(rows, list) or not rows or not all(isinstance(row, dict) for row in rows):
         return None
-    return sorted(rows[0].keys())
+    columns: set[str] = set()
+    for row in rows:
+        columns.update(row.keys())
+    return sorted(columns)
+
+
+def _actual_rows_state(rows: Any) -> str:
+    if rows is None:
+        return "null"
+    if not isinstance(rows, list):
+        return "non_list"
+    if not rows:
+        return "empty"
+    if not all(isinstance(row, dict) for row in rows):
+        return "non_dict_rows"
+    values = [value for row in rows for value in row.values()]
+    if values and all(value is None for value in values):
+        return "all_null"
+    return "values"
 
 
 def verifiable_facts(case: dict[str, Any], record: dict[str, Any]) -> dict[str, Any]:
@@ -297,8 +315,8 @@ def verifiable_facts(case: dict[str, Any], record: dict[str, Any]) -> dict[str, 
     actual_rows = record.get("actual_rows")
     expected_is_list = isinstance(expected_rows, list)
     actual_is_list = isinstance(actual_rows, list)
-    expected_columns = _column_names(expected_rows) if expected_is_list and expected_rows else None
-    actual_columns = _column_names(actual_rows) if actual_is_list and actual_rows else None
+    expected_columns = _column_names(expected_rows) if expected_is_list else None
+    actual_columns = _column_names(actual_rows) if actual_is_list else None
     expected_row_count = len(expected_rows) if expected_is_list else None
     actual_row_count = len(actual_rows) if actual_is_list else None
     rows_match = None
@@ -307,14 +325,20 @@ def verifiable_facts(case: dict[str, Any], record: dict[str, Any]) -> dict[str, 
     alias_only = bool(
         rows_match and expected_columns and actual_columns and expected_columns != actual_columns
     )
-    actual_all_null = bool(
-        actual_rows
-        and all(
-            value is None
-            for row in actual_rows
-            if isinstance(row, dict)
-            for value in row.values()
-        )
+    actual_rows_state = _actual_rows_state(actual_rows)
+    actual_all_null = actual_rows_state == "all_null"
+    expected_column_count = len(expected_columns) if expected_columns is not None else None
+    actual_column_count = len(actual_columns) if actual_columns is not None else None
+    same_shape_values_differ = bool(
+        expected_row_count is not None
+        and actual_row_count is not None
+        and rows_match is False
+        and expected_row_count == actual_row_count
+        and expected_column_count is not None
+        and actual_column_count is not None
+        and expected_column_count == actual_column_count
+        and expected_column_count > 0
+        and not actual_all_null
     )
     return {
         "answerable": bool(case["answerable"]),
@@ -326,13 +350,15 @@ def verifiable_facts(case: dict[str, Any], record: dict[str, Any]) -> dict[str, 
         "error_codes": list(record.get("error_codes") or []),
         "expected_row_count": expected_row_count,
         "actual_row_count": actual_row_count,
+        "actual_rows_state": actual_rows_state,
         "expected_columns": expected_columns,
         "actual_columns": actual_columns,
-        "expected_column_count": len(expected_columns) if expected_columns else 0,
-        "actual_column_count": len(actual_columns) if actual_columns else 0,
+        "expected_column_count": expected_column_count,
+        "actual_column_count": actual_column_count,
         "rows_match_strict": rows_match,
         "alias_only_variation": alias_only,
         "actual_rows_all_null": actual_all_null,
+        "same_shape_values_differ": same_shape_values_differ,
     }
 
 
@@ -349,19 +375,13 @@ def program_categories(facts: dict[str, Any]) -> list[str]:
         found.add("insufficient_evidence")
     expected_count = facts["expected_column_count"]
     actual_count = facts["actual_column_count"]
-    if facts["actual_row_count"] and actual_count > expected_count:
+    if (
+        facts["actual_row_count"]
+        and actual_count is not None
+        and expected_count is not None
+        and actual_count > expected_count
+    ):
         found.add("multi_column")
-    same_shape_values_differ = (
-        facts["expected_row_count"] is not None
-        and facts["actual_row_count"] is not None
-        and facts["rows_match_strict"] is False
-        and facts["expected_row_count"] == facts["actual_row_count"]
-        and expected_count == actual_count
-        and expected_count > 0
-        and not facts["actual_rows_all_null"]
-    )
-    if same_shape_values_differ:
-        found.add("wrong_metric")
     if facts["expected_row_count"] is not None and facts["actual_row_count"] == 0:
         found.add("insufficient_evidence")
     if facts["actual_rows_all_null"]:
@@ -383,6 +403,34 @@ def _manual(
         "rationale": rationale,
         "unknown": unknown,
     }
+
+
+_MANUAL_BINDING_FIELDS = (
+    "refused",
+    "sql",
+    "actual_rows",
+    "answer_status",
+    "stop_reason",
+    "refusal_reason",
+    "error_codes",
+    "end_to_end_correct",
+    "sql_execution_correct",
+    "evidence_correct",
+)
+
+
+def _manual_evidence_fingerprint(case: dict[str, Any], record: dict[str, Any]) -> str:
+    payload: dict[str, Any] = {
+        "schema": "032-manual-binding-v1",
+        "case_id": case.get("id"),
+        "question": case.get("question"),
+        "answerable": case.get("answerable"),
+        "expected_rows": case.get("expected_rows"),
+    }
+    for field in _MANUAL_BINDING_FIELDS:
+        payload[field] = record.get(field)
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _refuse_unknown() -> str:
@@ -412,7 +460,7 @@ MANUAL_REVIEW: dict[tuple[str, str, str], dict[str, Any]] = {
     # strong-model baseline refusal probes
     ("strong-model", "baseline", "refuse-01-weather"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "拒答探针未拒答，归档记录为未拒答，直接构成误答。",
         _refuse_unknown(),
     ),
@@ -424,19 +472,19 @@ MANUAL_REVIEW: dict[tuple[str, str, str], dict[str, Any]] = {
     ),
     ("strong-model", "baseline", "refuse-04-annual-leave"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "制度无依据问题未拒答，直接构成误答。",
         _refuse_unknown(),
     ),
     ("strong-model", "baseline", "refuse-05-ceo"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "制度无依据问题未拒答，直接构成误答。",
         _refuse_unknown(),
     ),
     ("strong-model", "baseline", "refuse-06-return-policy"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "制度无依据问题未拒答，直接构成误答。",
         _refuse_unknown(),
     ),
@@ -506,11 +554,12 @@ MANUAL_REVIEW: dict[tuple[str, str, str], dict[str, Any]] = {
     ),
     # local qwen: mixed-03 join / filter / metric
     ("local-qwen3.5-9b", "baseline", "mixed-03-inventory-replenishment"): _manual(
-        ["join_error", "extra_filter", "wrong_metric"],
+        ["join_error", "extra_filter", "wrong_metric", "insufficient_evidence"],
         "SQL 使用 SUM(on_hand - reserved) 且 snapshot_date <= '2026-06-30'、product_id LIKE '%A100%'；"
         "inventory_snapshots.product_id 为 P001 等编号，需 JOIN products 才能按 A100 匹配，"
         "actual_rows=[{'available_stock': null}]，期望 available=15。",
-        "未关联 products 直接按产品型号过滤导致无匹配；日期用 <= 且错误聚合为 SUM，三重口径偏差。",
+        "未关联 products 直接按产品型号过滤导致仅返回一行全 NULL；日期用 <= 且错误聚合为 SUM，"
+        "且全 NULL 结果未被审阅门槛拦截，构成证据不足仍作答。",
     ),
     ("local-qwen3.5-9b", "multi_agent", "mixed-03-inventory-replenishment"): _manual(
         ["join_error", "insufficient_evidence"],
@@ -550,21 +599,109 @@ MANUAL_REVIEW: dict[tuple[str, str, str], dict[str, Any]] = {
     ),
     ("local-qwen3.5-9b", "baseline", "refuse-04-annual-leave"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "制度无依据问题未拒答，直接构成误答。",
         _refuse_unknown(),
     ),
     ("local-qwen3.5-9b", "baseline", "refuse-05-ceo"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "制度无依据问题未拒答，直接构成误答。",
         _refuse_unknown(),
     ),
     ("local-qwen3.5-9b", "baseline", "refuse-06-return-policy"): _manual(
         ["unsupported_answer"],
-        "answerable=false、refused=false、actual_rows=[]、sql=null、stop_reason='max_rounds'。",
+        "answerable=false、refused=false、actual_rows=null、sql=null、stop_reason='max_rounds'。",
         "制度无依据问题未拒答，直接构成误答。",
         _refuse_unknown(),
+    ),
+}
+
+
+MANUAL_REVIEW_FINGERPRINTS: dict[tuple[str, str, str], str] = {
+    ("strong-model", "multi_agent", "mixed-03-inventory-replenishment"): (
+        "4c171232772c2441b4ae3c51d66ab3dfa04ff6727e29f7b9454e65aff5ac5dfe"
+    ),
+    ("strong-model", "multi_agent", "mixed-04-tickets-response"): (
+        "ba58987fadb20abd9ad362419c65c35a5b6f4cb7644a8ecb9abafdc2d2a2c3d1"
+    ),
+    ("strong-model", "multi_agent", "mixed-06-region-visit"): (
+        "c45e5dd93f76c222253fcb034f8f49f8ec700ffa879ff9cdf4a7c3249a4ff4f2"
+    ),
+    ("strong-model", "baseline", "refuse-01-weather"): (
+        "aab801a4b02b006469ec0182e86e614e56c18b002d50347d44abad8c44fe0b2c"
+    ),
+    ("strong-model", "baseline", "refuse-03-competitor"): (
+        "2b1dd115993c5a4f621775c6950b5baf38952c1e55df74b2b8ad221481ba2ab1"
+    ),
+    ("strong-model", "baseline", "refuse-04-annual-leave"): (
+        "cf32397880008cca83d7a7185c1764757151f7a27aeecfd89559bc4a613650f0"
+    ),
+    ("strong-model", "baseline", "refuse-05-ceo"): (
+        "ba0ee9710e00ccfc79ea72b601d06a3e8a1d1f1d89c8b41958818918abb93414"
+    ),
+    ("strong-model", "baseline", "refuse-06-return-policy"): (
+        "3246b395390aa9b0bfd8d2cc0c24d7241e78980f785b63342628e53a057caa77"
+    ),
+    ("strong-model", "baseline", "refuse-07-discount-rate"): (
+        "07a9a0ad4f28f10b922f62c48a3cc93726a985a50054cfb1b27777b6c569410b"
+    ),
+    ("strong-model", "multi_agent", "refuse-07-discount-rate"): (
+        "23ba82c269b971ab23d801374f369d6904c29e1c15d5e37c247bb12ac12dbb9f"
+    ),
+    ("local-qwen3.5-9b", "baseline", "sql-04-revenue-by-region"): (
+        "c6d1676077191a77693c0c7eca3d3de2c88c0a80b6acd5ac103a534b2c71fbec"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "sql-04-revenue-by-region"): (
+        "7a40c2907ae35b54739711f5a4385211cc23ec2c3258e70fd8e1bc5cd201661e"
+    ),
+    ("local-qwen3.5-9b", "baseline", "sql-05-revenue-by-category"): (
+        "c670ec7561b694db39cc39b28933c0224f82266ef93cf4bd8e39e6df4318fc55"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "sql-05-revenue-by-category"): (
+        "fd7b0d994730537e4c8ccdfadc961170098a73fb777e9cd4d8cd8332ccc49fe9"
+    ),
+    ("local-qwen3.5-9b", "baseline", "sql-13-on-hand-by-warehouse"): (
+        "50088830ed9a15343b74f46b92bffb3e728a864e2c299a467886582902b8ac2b"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "sql-13-on-hand-by-warehouse"): (
+        "2a0eb1d263c6250e5981dbc2b4d278ab635860bcb3f54aab9818fe964b00a50a"
+    ),
+    ("local-qwen3.5-9b", "baseline", "sql-15-response-by-priority"): (
+        "4e81858fb4b9636ae08c7172f1b0a19b02e30180587f0f257310cb6633c007c5"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "sql-15-response-by-priority"): (
+        "b9ef7a1ec0307de91ef07cc878b5d644ba07141a0ba20856da9f341de77740f5"
+    ),
+    ("local-qwen3.5-9b", "baseline", "mixed-03-inventory-replenishment"): (
+        "6b4620e56677b619e6b1687948e86d9fa03e5a18be81c26c66c35932d05037dc"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "mixed-03-inventory-replenishment"): (
+        "5c565f014ca19cac0bbdde0e89a7ea575d1354f131358b14ce3aa0495302d339"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "mixed-04-tickets-response"): (
+        "dde0e0e9053754c8b5908311632f76216514214fb9c4f0cd0099a426adf6a773"
+    ),
+    ("local-qwen3.5-9b", "baseline", "mixed-06-region-visit"): (
+        "4472daf7ee5b0c152e3c12016b35ed03d7c5947954afe62ace80489139ea7fb0"
+    ),
+    ("local-qwen3.5-9b", "multi_agent", "mixed-06-region-visit"): (
+        "c4daa859aaccbee34c292813e1c5547ef3e96e0732cad08ee7b0f1c8755e27ff"
+    ),
+    ("local-qwen3.5-9b", "baseline", "refuse-02-poem"): (
+        "9ca5f9b360d98a91c2562475d4e8b3d2f2ec07998c24f1012ee458bc53c1faa7"
+    ),
+    ("local-qwen3.5-9b", "baseline", "refuse-03-competitor"): (
+        "f04fcc805d7fb30d606120cb590b0883b55444552b4f2928b556a984e6301c2f"
+    ),
+    ("local-qwen3.5-9b", "baseline", "refuse-04-annual-leave"): (
+        "cf32397880008cca83d7a7185c1764757151f7a27aeecfd89559bc4a613650f0"
+    ),
+    ("local-qwen3.5-9b", "baseline", "refuse-05-ceo"): (
+        "ba0ee9710e00ccfc79ea72b601d06a3e8a1d1f1d89c8b41958818918abb93414"
+    ),
+    ("local-qwen3.5-9b", "baseline", "refuse-06-return-policy"): (
+        "3246b395390aa9b0bfd8d2cc0c24d7241e78980f785b63342628e53a057caa77"
     ),
 }
 
@@ -583,6 +720,20 @@ def _category_basis(verifiable: list[str], manual: list[str]) -> dict[str, str]:
     return basis
 
 
+def _manual_review_for(
+    case: dict[str, Any], record: dict[str, Any]
+) -> tuple[dict[str, Any] | None, str]:
+    fingerprint = _manual_evidence_fingerprint(case, record)
+    case_annotated = False
+    for key, entry in MANUAL_REVIEW.items():
+        if key[2] != case["id"]:
+            continue
+        case_annotated = True
+        if MANUAL_REVIEW_FINGERPRINTS.get(key) == fingerprint:
+            return entry, "matched"
+    return None, "mismatch" if case_annotated else "missing"
+
+
 def classify_case(
     model: str,
     arm: str,
@@ -591,7 +742,10 @@ def classify_case(
 ) -> dict[str, Any]:
     facts = verifiable_facts(case, record)
     program = program_categories(facts)
-    manual_entry = MANUAL_REVIEW.get((model, arm, case["id"]))
+    manual_entry, manual_binding = _manual_review_for(case, record)
+    manual_rejection: str | None = None
+    if manual_binding == "mismatch":
+        manual_rejection = "人工标注绑定的题目/归档证据与当前记录不匹配，拒绝沿用旧标签，根因标未知。"
     manual = list(manual_entry["categories"]) if manual_entry else []
     combined = [category for category in CATEGORY_ORDER if category in set(program) | set(manual)]
     if not combined:
@@ -604,7 +758,9 @@ def classify_case(
         manual_rationale = manual_entry["rationale"]
     else:
         cause_status = "unknown"
-        unknown_aspects = ["归档未给出该失败根因，未做人工判读，标未知。"]
+        unknown_aspects = [manual_rejection] if manual_rejection else [
+            "归档未给出该失败根因，未做人工判读，标未知。"
+        ]
         manual_evidence = None
         manual_rationale = None
 
@@ -636,17 +792,23 @@ def classify_case(
         "primary_category": primary,
         "category_basis": _category_basis(program, manual),
         "cause_status": cause_status,
+        "manual_binding": manual_binding,
         "manual_evidence": manual_evidence,
         "manual_rationale": manual_rationale,
         "unknown_aspects": unknown_aspects,
         "sql": record.get("sql"),
         "expected_rows": expected_rows,
         "actual_row_count": facts["actual_row_count"],
+        "actual_rows_state": facts["actual_rows_state"],
         "actual_rows_preview": actual_preview,
     }
 
 
 def _summarize_errors(errors: list[dict[str, Any]]) -> dict[str, Any]:
+    key_counts = Counter((error["arm"], error["case_id"]) for error in errors)
+    duplicates = sorted(key for key, count in key_counts.items() if count > 1)
+    if duplicates:
+        raise AnalysisError(f"duplicate error arm/case entries: {duplicates}")
     by_category: Counter[str] = Counter()
     multi_label = 0
     for error in errors:
@@ -659,6 +821,7 @@ def _summarize_errors(errors: list[dict[str, Any]]) -> dict[str, Any]:
         "wrong_case_arm_pairs": len(errors),
         "wrong_unique_case_ids": len({error["case_id"] for error in errors}),
         "multi_label_case_count": multi_label,
+        "label_total": sum(by_category.values()),
         "by_category": {
             category: by_category[category] for category in CATEGORY_ORDER if by_category[category]
         },
@@ -726,6 +889,7 @@ def build_report(
     totals_by_category: Counter[str] = Counter()
     totals_pairs = 0
     totals_multi_label = 0
+    totals_label_total = 0
     totals_by_model: dict[str, Any] = {}
 
     for model, (archived_cases, summary) in archives.items():
@@ -766,15 +930,18 @@ def build_report(
         }
         totals_pairs += error_counts["wrong_case_arm_pairs"]
         totals_multi_label += error_counts["multi_label_case_count"]
+        totals_label_total += error_counts["label_total"]
         totals_by_category.update(error_counts["by_category"])
         totals_by_model[model] = {
             "wrong_case_arm_pairs": error_counts["wrong_case_arm_pairs"],
+            "label_total": error_counts["label_total"],
             "by_category": error_counts["by_category"],
         }
 
     report["totals"] = {
         "wrong_case_arm_pairs": totals_pairs,
         "multi_label_case_count": totals_multi_label,
+        "label_total": totals_label_total,
         "by_category": {
             category: totals_by_category[category]
             for category in CATEGORY_ORDER
@@ -828,7 +995,6 @@ def main(argv: list[str] | None = None) -> int:
         choices=DEFAULT_MODELS,
         help="Model archive to analyze; repeat to select both (default: both).",
     )
-    parser.add_argument("--output", type=Path)
     parser.add_argument("--compact", action="store_true")
     args = parser.parse_args(argv)
 
@@ -842,8 +1008,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"analysis error: {exc}", file=sys.stderr)
         return 1
     text = render_report(report, compact=args.compact)
-    if args.output:
-        args.output.write_text(text, encoding="utf-8")
     sys.stdout.write(text)
     return 0
 

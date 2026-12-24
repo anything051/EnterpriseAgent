@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import copy
 import importlib.util
 import json
@@ -199,9 +200,9 @@ def _build_summary(dataset, archived):
     }
 
 
-def _write_synthetic_archive(tmp_path, dataset, archived, summary):
+def _write_synthetic_archive(tmp_path, dataset, archived, summary, model="synthetic-model"):
     dataset_path = tmp_path / "dataset.json"
-    run_dir = tmp_path / "runs" / "synthetic-model"
+    run_dir = tmp_path / "runs" / model
     run_dir.mkdir(parents=True)
     dataset_path.write_text(json.dumps(dataset, ensure_ascii=False), encoding="utf-8")
     (run_dir / "cases.json").write_text(json.dumps(archived, ensure_ascii=False), encoding="utf-8")
@@ -295,22 +296,37 @@ def test_required_counterexamples_and_controls(report):
         }
         assert "multi_column" not in error["categories"]
         assert error["verifiable_facts"]["rows_match_strict"] is False
+        assert error["verifiable_facts"]["same_shape_values_differ"] is True
+        assert "wrong_metric" not in error["verifiable_categories"]
+        assert error["category_basis"]["wrong_metric"] == "manual_review"
 
     for arm in analyzer.ARMS:
         error = errors[("local-qwen3.5-9b", arm, "sql-15-response-by-priority")]
         assert {"extra_filter", "wrong_metric"} <= set(error["categories"])
         assert error["category_basis"]["extra_filter"] == "manual_review"
-        assert error["category_basis"]["wrong_metric"] == "program+manual_review"
+        assert error["category_basis"]["wrong_metric"] == "manual_review"
+        assert error["verifiable_facts"]["same_shape_values_differ"] is True
+        assert "wrong_metric" not in error["verifiable_categories"]
 
     baseline_mixed_03 = errors[
         ("local-qwen3.5-9b", "baseline", "mixed-03-inventory-replenishment")
     ]
-    assert {"extra_filter", "join_error", "wrong_metric"} <= set(baseline_mixed_03["categories"])
+    assert set(baseline_mixed_03["categories"]) == {
+        "extra_filter",
+        "insufficient_evidence",
+        "join_error",
+        "wrong_metric",
+    }
+    assert baseline_mixed_03["verifiable_facts"]["actual_rows_state"] == "all_null"
+    assert baseline_mixed_03["verifiable_facts"]["actual_row_count"] == 1
+    assert baseline_mixed_03["verifiable_facts"]["actual_column_count"] == 1
     multi_mixed_03 = errors[
         ("local-qwen3.5-9b", "multi_agent", "mixed-03-inventory-replenishment")
     ]
-    assert {"join_error", "insufficient_evidence"} <= set(multi_mixed_03["categories"])
+    assert set(multi_mixed_03["categories"]) == {"join_error", "insufficient_evidence"}
     assert multi_mixed_03["verifiable_facts"]["actual_row_count"] == 0
+    assert multi_mixed_03["verifiable_facts"]["actual_rows_state"] == "empty"
+    assert multi_mixed_03["verifiable_facts"]["actual_column_count"] is None
 
     multi_mixed_04 = errors[("local-qwen3.5-9b", "multi_agent", "mixed-04-tickets-response")]
     assert {"extra_filter", "multi_column"} <= set(multi_mixed_04["categories"])
@@ -323,6 +339,7 @@ def test_required_counterexamples_and_controls(report):
         error = errors[("strong-model", arm, "refuse-07-discount-rate")]
         assert {"unsupported_answer", "wrong_metric"} <= set(error["categories"])
         assert error["verifiable_facts"]["refused"] is False
+        assert error["category_basis"]["wrong_metric"] == "manual_review"
 
     for case_id in (
         "refuse-04-annual-leave",
@@ -365,6 +382,7 @@ def test_required_counterexamples_and_controls(report):
         assert error["primary_category"] in error["categories"]
         assert set(error["category_basis"]) == set(error["categories"])
         assert error["cause_status"] == "manual_reviewed"
+        assert error["manual_binding"] == "matched"
 
 
 def test_multilabel_does_not_double_count(report):
@@ -376,23 +394,49 @@ def test_multilabel_does_not_double_count(report):
         assert sum(counts["by_category"].values()) == sum(
             len(error["categories"]) for error in errors
         )
+        assert counts["label_total"] == sum(counts["by_category"].values())
+        assert counts["label_total"] == sum(len(error["categories"]) for error in errors)
         assert counts["multi_label_case_count"] == sum(
             1 for error in errors if len(error["categories"]) > 1
         )
         assert sum(counts["by_arm"].values()) == len(errors)
         assert sum(counts["by_group"].values()) == len(errors)
+        keys = [(error["arm"], error["case_id"]) for error in errors]
+        assert len(keys) == len(set(keys))
 
     local_counts = report["models"]["local-qwen3.5-9b"]["error_counts"]
     assert local_counts["wrong_case_arm_pairs"] == 18
     assert local_counts["multi_label_case_count"] == 5
+    assert local_counts["label_total"] == 25
     assert sum(local_counts["by_category"].values()) > local_counts["wrong_case_arm_pairs"]
 
     strong_counts = report["models"]["strong-model"]["error_counts"]
     assert strong_counts["wrong_case_arm_pairs"] == 10
     assert strong_counts["multi_label_case_count"] == 2
+    assert strong_counts["label_total"] == 12
 
     assert report["totals"]["wrong_case_arm_pairs"] == 28
     assert report["totals"]["multi_label_case_count"] == 7
+    assert report["totals"]["label_total"] == 37
+    assert sum(report["totals"]["by_category"].values()) == 37
+
+
+def test_category_totals_recompute_from_final_labels(report):
+    totals: Counter[str] = Counter()
+    for model, model_report in report["models"].items():
+        model_counts: Counter[str] = Counter()
+        seen: set[tuple[str, str, str]] = set()
+        for error in model_report["errors"]:
+            key = (model, error["arm"], error["case_id"])
+            assert key not in seen
+            seen.add(key)
+            for category in error["categories"]:
+                model_counts[category] += 1
+        assert dict(model_counts) == model_report["error_counts"]["by_category"]
+        assert sum(model_counts.values()) == model_report["error_counts"]["label_total"]
+        totals.update(model_counts)
+    assert dict(totals) == report["totals"]["by_category"]
+    assert sum(totals.values()) == report["totals"]["label_total"] == 37
 
 
 def test_alias_only_variation_is_not_multi_column():
@@ -430,8 +474,11 @@ def test_unknown_fallback_for_unannotated_failure():
         sql="SELECT 2 AS n",
     )
     result = analyzer.classify_case("unknown-model", "baseline", case, record)
-    assert result["categories"] == ["wrong_metric"]
+    assert result["categories"] == ["unknown"]
+    assert result["primary_category"] == "unknown"
     assert result["cause_status"] == "unknown"
+    assert result["verifiable_categories"] == []
+    assert result["verifiable_facts"]["same_shape_values_differ"] is True
     assert result["manual_evidence"] is None
     assert result["manual_rationale"] is None
     assert result["unknown_aspects"]
@@ -450,6 +497,121 @@ def test_unknown_fallback_for_unannotated_failure():
     assert opaque["categories"] == ["unknown"]
     assert opaque["primary_category"] == "unknown"
     assert opaque["cause_status"] == "unknown"
+
+
+def test_actual_rows_null_empty_and_all_null_are_distinguished(report):
+    errors = _errors_by_key(report)
+    null_keys = [
+        ("strong-model", "baseline", "refuse-01-weather"),
+        ("strong-model", "baseline", "refuse-04-annual-leave"),
+        ("strong-model", "baseline", "refuse-05-ceo"),
+        ("strong-model", "baseline", "refuse-06-return-policy"),
+        ("local-qwen3.5-9b", "baseline", "refuse-04-annual-leave"),
+        ("local-qwen3.5-9b", "baseline", "refuse-05-ceo"),
+        ("local-qwen3.5-9b", "baseline", "refuse-06-return-policy"),
+    ]
+    for key in null_keys:
+        error = errors[key]
+        facts = error["verifiable_facts"]
+        assert facts["actual_row_count"] is None
+        assert facts["actual_rows_state"] == "null"
+        assert facts["actual_column_count"] is None
+        assert error["actual_rows_preview"] is None
+        assert "actual_rows=null" in error["manual_evidence"]
+        assert "actual_rows=[]" not in error["manual_evidence"]
+
+    zero_keys = [
+        ("strong-model", "baseline", "refuse-03-competitor"),
+        ("local-qwen3.5-9b", "multi_agent", "mixed-03-inventory-replenishment"),
+    ]
+    for key in zero_keys:
+        error = errors[key]
+        facts = error["verifiable_facts"]
+        assert facts["actual_row_count"] == 0
+        assert facts["actual_rows_state"] == "empty"
+        assert facts["actual_column_count"] is None
+        assert error["actual_rows_preview"] == []
+
+    all_null = errors[("local-qwen3.5-9b", "baseline", "mixed-03-inventory-replenishment")]
+    facts = all_null["verifiable_facts"]
+    assert facts["actual_row_count"] == 1
+    assert facts["actual_rows_state"] == "all_null"
+    assert facts["actual_rows_all_null"] is True
+    assert facts["actual_column_count"] == 1
+    assert facts["actual_columns"] == ["available_stock"]
+    assert all_null["actual_rows_preview"] == [{"available_stock": None}]
+
+
+def test_verifiable_facts_do_not_zero_unknown_columns():
+    case = {
+        "id": "rows-1",
+        "answerable": True,
+        "expected_rows": [{"n": 1}],
+    }
+
+    def facts(actual_rows):
+        record = _arm_record(
+            end_to_end_correct=False,
+            refused=False,
+            sql_execution_correct=False,
+            actual_rows=actual_rows,
+        )
+        return analyzer.verifiable_facts(case, record)
+
+    missing = facts(None)
+    assert missing["actual_row_count"] is None
+    assert missing["actual_rows_state"] == "null"
+    assert missing["actual_column_count"] is None
+
+    empty = facts([])
+    assert empty["actual_row_count"] == 0
+    assert empty["actual_rows_state"] == "empty"
+    assert empty["actual_column_count"] is None
+
+    all_null = facts([{"n": None}])
+    assert all_null["actual_row_count"] == 1
+    assert all_null["actual_rows_state"] == "all_null"
+    assert all_null["actual_column_count"] == 1
+    assert all_null["same_shape_values_differ"] is False
+
+    values = facts([{"n": 2}])
+    assert values["actual_rows_state"] == "values"
+    assert values["actual_column_count"] == 1
+    assert values["same_shape_values_differ"] is True
+
+
+def test_manual_annotation_requires_matching_evidence():
+    payload = json.loads(DATASET.read_text(encoding="utf-8"))
+    cases = {case["id"]: case for case in payload["cases"]}
+    archived = json.loads((RUNS / "local-qwen3.5-9b" / "cases.json").read_text(encoding="utf-8"))
+    by_id = {record["id"]: record for record in archived}
+    case = cases["sql-13-on-hand-by-warehouse"]
+    record = copy.deepcopy(by_id[case["id"]]["baseline"])
+
+    matched = analyzer.classify_case("local-qwen3.5-9b", "baseline", case, record)
+    assert matched["categories"] == ["wrong_metric"]
+    assert matched["cause_status"] == "manual_reviewed"
+    assert matched["manual_binding"] == "matched"
+
+    changed_sql = copy.deepcopy(record)
+    changed_sql["sql"] = changed_sql["sql"].replace("on_hand - reserved", "on_hand")
+    sql_mismatch = analyzer.classify_case("local-qwen3.5-9b", "baseline", case, changed_sql)
+    assert sql_mismatch["categories"] == ["unknown"]
+    assert sql_mismatch["cause_status"] == "unknown"
+    assert sql_mismatch["manual_binding"] == "mismatch"
+    assert sql_mismatch["manual_evidence"] is None
+    assert sql_mismatch["unknown_aspects"]
+
+    changed_rows = copy.deepcopy(record)
+    changed_rows["actual_rows"] = [{"warehouse": "上海仓", "total_quantity": 47}]
+    row_mismatch = analyzer.classify_case("local-qwen3.5-9b", "baseline", case, changed_rows)
+    assert row_mismatch["categories"] == ["unknown"]
+    assert row_mismatch["cause_status"] == "unknown"
+    assert row_mismatch["manual_binding"] == "mismatch"
+
+    same_evidence_other_model = analyzer.classify_case("other-model", "baseline", case, record)
+    assert same_evidence_other_model["categories"] == ["wrong_metric"]
+    assert same_evidence_other_model["manual_binding"] == "matched"
 
 
 def test_synthetic_small_dataset_validates_without_fixed_totals():
@@ -559,3 +721,57 @@ def test_cli_output_is_deterministic():
     assert report["dataset"]["case_count"] == 44
     assert report["totals"]["wrong_case_arm_pairs"] == 28
     assert report["totals"]["multi_label_case_count"] == 7
+    assert report["totals"]["label_total"] == 37
+
+
+def test_cli_has_no_output_file_write(tmp_path):
+    dataset, archived = _synthetic_bundle()
+    summary = _build_summary(dataset, archived)
+    dataset_path, runs_dir = _write_synthetic_archive(
+        tmp_path, dataset, archived, summary, model="strong-model"
+    )
+    tracked = [
+        dataset_path,
+        runs_dir / "strong-model" / "cases.json",
+        runs_dir / "strong-model" / "summary.json",
+    ]
+    before = {path: path.read_bytes() for path in tracked}
+    target = tmp_path / "overwrite-attempt.json"
+    env = dict(os.environ)
+    env.setdefault("UV_CACHE_DIR", "/tmp/uv-cache")
+    base = [
+        sys.executable,
+        str(SCRIPT),
+        "--dataset",
+        str(dataset_path),
+        "--runs",
+        str(runs_dir),
+        "--model",
+        "strong-model",
+    ]
+
+    rejected = subprocess.run(
+        [*base, "--output", str(target)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert rejected.returncode == 2
+    assert "unrecognized arguments" in rejected.stderr
+    assert not target.exists()
+    assert {path: path.read_bytes() for path in tracked} == before
+
+    ok = subprocess.run(
+        [*base, "--compact"],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert ok.returncode == 0, ok.stderr
+    assert ok.stderr == ""
+    assert json.loads(ok.stdout)["models"]["strong-model"]["alignment"]["ok"] is True
+    assert {path: path.read_bytes() for path in tracked} == before
