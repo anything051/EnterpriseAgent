@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import re
 from typing import Any, Literal
 from unicodedata import normalize
@@ -137,8 +138,7 @@ class ReviewAgent:
             return EvidenceSupport(tool=outcome.tool_name, status=status,
                                    detail=f"status={outcome.status};error={outcome.error_code or 'none'}")
         if outcome.tool_name == "business_sql":
-            return EvidenceSupport(tool="business_sql", status="supported",
-                                   detail=f"status=ok;rows={outcome.row_count}")
+            return self._assess_sql(outcome)
         if outcome.tool_name == "knowledge_search":
             hits = outcome.data if isinstance(outcome.data, list) else []
             coverage, matched, total = knowledge_support_coverage(question, hits)
@@ -148,6 +148,48 @@ class ReviewAgent:
                 detail=f"coverage={coverage:.2f};matched={matched}/{total};hits={len(hits)}",
             )
         return EvidenceSupport(tool=outcome.tool_name, status="unsupported", detail="unexpected_tool")
+
+    @staticmethod
+    def _assess_sql(outcome: ToolOutcome) -> EvidenceSupport:
+        data = outcome.data
+        if not isinstance(data, Mapping):
+            return EvidenceSupport(
+                tool="business_sql", status="unsupported",
+                detail="shape=invalid;reason=data_not_mapping",
+            )
+        if "rows" not in data:
+            return EvidenceSupport(
+                tool="business_sql", status="unsupported",
+                detail="shape=invalid;reason=rows_missing",
+            )
+        rows = data["rows"]
+        if not isinstance(rows, list):
+            return EvidenceSupport(
+                tool="business_sql", status="unsupported",
+                detail="shape=invalid;reason=rows_not_list",
+            )
+        if any(not isinstance(row, Mapping) for row in rows):
+            return EvidenceSupport(
+                tool="business_sql", status="unsupported",
+                detail="shape=invalid;reason=row_not_mapping",
+            )
+        if not rows:
+            return EvidenceSupport(
+                tool="business_sql", status="unsupported",
+                detail="shape=empty;reason=no_matching_rows;rows=0",
+            )
+        non_null_values = sum(
+            1 for row in rows for value in row.values() if value is not None
+        )
+        if non_null_values == 0:
+            return EvidenceSupport(
+                tool="business_sql", status="unsupported",
+                detail=f"shape=no_values;reason=all_null;rows={len(rows)}",
+            )
+        return EvidenceSupport(
+            tool="business_sql", status="supported",
+            detail=f"shape=values;rows={len(rows)};non_null_values={non_null_values}",
+        )
 
     @staticmethod
     def _answer_text(outcomes: list[ToolOutcome]) -> str:
