@@ -5,8 +5,9 @@
 > 读取边界：只引用仓内公开文档、归档结果、测试与发行配置；不引用 `tasks/review/` 私有回执、个人求职材料或负责人信息，不接触 holdout、真实敏感数据或付费服务。来源路径均为仓库根相对路径。
 >
 > 证据等级：
-> - **真实运行**：真实服务或归档运行产生的结果；若使用合成标签、合成数据或受控样本，在“未验证边界”中单列。
+> - **真实运行**：有仓内归档运行输出、仓内实测报告或真实服务运行记录支持的结果；若使用合成标签、合成数据或受控样本，在“未验证边界”中单列。配置、脚本或替身断言本身不构成真实运行。
 > - **归档重算**：不重跑模型/SQL，只对已归档记录做离线复算或回放。
+> - **静态配置 / 实现口径**：只说明仓库配置、脚本、测试或文档定义了哪些检查或默认值，不证明对应作业或路径已实际运行。
 > - **合成替身**：真实项目代码配合进程内假对象、固定向量或合成输入运行，不等同于真实外部服务。
 
 ## 1. 032 SQL 偏差分析（EA-004F）
@@ -20,14 +21,14 @@
 | strong-model / multi_agent | 总正确 40/44；SQL 执行正确 25/28 | 同上 | `docs/enterprise/032-sql-deviation.md:37-42` | 归档重算 | 同上；不能据此作因果结论 |
 | local-qwen3.5-9b / baseline | 总正确 33/44；SQL 执行正确 22/28 | 同上 | `docs/enterprise/032-sql-deviation.md:37-42` | 归档重算 | 同上 |
 | local-qwen3.5-9b / multi_agent | 总正确 37/44；SQL 执行正确 21/28 | 同上 | `docs/enterprise/032-sql-deviation.md:37-42` | 归档重算 | 同上 |
-| 四臂错题（去重） | 28 个错题对（strong 10、local 18）；按臂为 strong baseline 6、strong multi_agent 4、local baseline 11、local multi_agent 7 | 四臂 44 题，按 `(model, arm, case_id)` 去重 | `docs/enterprise/032-sql-deviation.md:50-60` | 归档重算 | `extra_filter`、`join_error` 与全部 `wrong_metric` 为 AI 人工判读，不是程序可核事实或独立金标 |
-| 分类累计（多标签重复计） | 37 个标签（strong 12、local 25） | 按错例标签累计，不等于错题数 | `docs/enterprise/032-sql-deviation.md:52-60` | 归档重算；部分类别为人工判读 | 不能写成“37 个错题”，也不能换算成正确率 |
+| 四臂错误记录（去重） | 28 条模型×臂×题号错误记录（strong 10、local 18）；按臂为 strong baseline 6、strong multi_agent 4、local baseline 11、local multi_agent 7 | 四臂 44 题，按 `(model, arm, case_id)` 去重；同一题号可跨模型/臂重复出现 | `docs/enterprise/032-sql-deviation.md:50-60` | 归档重算 | 不是 28 个不同题号；`extra_filter`、`join_error` 与全部 `wrong_metric` 为 AI 人工判读，不是程序可核事实或独立金标 |
+| 分类累计（多标签重复计） | 37 个标签（strong 12、local 25） | 按错误记录标签累计，不等于错误记录数 | `docs/enterprise/032-sql-deviation.md:52-60` | 归档重算；部分类别为人工判读 | 不能写成“37 条错误记录”，也不能换算成正确率 |
 | 分类明细 | `unsupported_answer` 12、`multi_column` 10、`wrong_metric` 7、`extra_filter` 4、`join_error` 2、`insufficient_evidence` 2 | 37 个标签累计 | `docs/enterprise/032-sql-deviation.md:52-60` | 归档重算；部分类别为人工判读 | 同上；人工归因需按证据指纹复核 |
-| 37 与 28 的差额 | 9 个额外标签 | 7 个多标签错例：其中 local baseline `mixed-03` 为 4 标签、贡献 3 个额外标签，其余 6 个多标签错题各为 2 标签、各贡献 1 个 | `docs/enterprise/032-sql-deviation.md:52-60` | 归档重算 | 9 是标签重复计数差额，不是额外错题数 |
+| 37 与 28 的差额 | 9 个额外标签 | 7 条多标签错误记录：其中 local baseline `mixed-03` 为 4 标签、贡献 3 个额外标签，其余 6 条多标签错误记录各为 2 标签、各贡献 1 个 | `docs/enterprise/032-sql-deviation.md:52-60` | 归档重算 | 9 是标签重复计数差额，不是额外错误记录数 |
 
 口径澄清：
 
-- **28 是去重错题数，37 是分类标签累计数**；多标签不会重复计入 28，但会重复计入 37，因此不能把 37 写成错题总数。
+- **28 条是模型×臂×题号错误记录数，37 是分类标签累计数**；同一题号可出现在不同模型或臂，多标签不会重复计入 28，但会重复计入 37，因此不能把 28 写成“28 个不同题号”，也不能把 37 写成错误记录总数。
 - 严格匹配忽略列别名和行顺序，但多出列会改变行值多重集；`actual_rows=null`（未记录）、`actual_rows=[]`（真实零行）与一行全 `NULL` 在三层口径中分开记录。
 - `extra_filter`、`join_error` 与全部 `wrong_metric` 属于 AI 对归档 SQL 的人工判读（`manual_review`）；程序可核部分（含 `same_shape_values_differ`）另列，不能把人工判读当作独立金标。
 - 未重跑模型或 SQL；以上数字只描述 2026-12-18 单轮 44 题开发集归档，不能宣称偏差已修复、准确率提升或可泛化。
@@ -69,7 +70,7 @@
 | 指标 | 数值 | 分母 / 口径 | 来源 | 证据等级 | 未验证边界 |
 | --- | --- | --- | --- | --- | --- |
 | 修复前红灯 | 17 failed，4 passed | `tests/unit/test_sql_evidence_review.py` 的 21 个参数化用例；退出码 1 | `docs/enterprise/032-sql-evidence-review.md:56-64` | 合成替身 | 未连接真实业务数据库；合成结果不代表真实返回形态 |
-| 修复后绿灯 | 35 passed | `test_sql_evidence_review.py` + `test_multi_agent_orchestration.py`；退出码 0，无跳过 | `docs/enterprise/032-sql-evidence-review.md:66-74` | 合成替身 | 同上；未验证 holdout 或 CI |
+| 修复后绿灯 | 35 passed | `test_sql_evidence_review.py` + `test_multi_agent_orchestration.py`；退出码 0，无跳过 | `docs/enterprise/032-sql-evidence-review.md:66-74` | 合成替身 | 同上；原离线报告未覆盖 holdout 或 CI，不据此断言项目整体未进行 CI 验证 |
 | 新增参数化用例 | 21 | 8 个缺字段/畸形、4 个全 NULL、1 个合法零行、4 个有效值正例、4 个混合证据 | `docs/enterprise/032-sql-evidence-review.md:74` | 合成替身 | 仅覆盖证据形态，不覆盖 SQL 语义 |
 
 判定规则（只判证据形态）：
@@ -82,7 +83,7 @@
 | 至少一个非 `None` 值（含 `0`、`False`、部分 NULL） | `supported` | 仅说明存在有效值形态，不代表 SQL 语义正确 |
 | 工具 `status=failed/rejected` | 保持 `failed/rejected` | 不把失败状态改写成空行或支持 |
 
-未验证边界：真实数据库返回形态、SQL 语义正确性（连接、过滤、聚合、列含义）、`outcome.row_count` 与 `len(rows)` 一致性、holdout、外部服务与 CI 均未验证。
+未验证边界：真实数据库返回形态、SQL 语义正确性（连接、过滤、聚合、列含义）、`outcome.row_count` 与 `len(rows)` 一致性，以及原离线报告未覆盖的 holdout、外部服务与 CI；不据此断言项目整体未进行 CI 验证。
 
 ## 5. SQL 提示契约（EA-008F）
 
@@ -105,17 +106,19 @@
 | 四臂记录 | 176 = 44 题 × 4 臂；144 可答 + 32 拒答探针 | 2 个模型 × `baseline` / `multi_agent`；44 题开发集 | `docs/enterprise/032-sql-review-replay.md:78-89` | 归档重算 | `baseline` 无审阅链，全部不计迁移 |
 | `multi_agent` 守恒 | 88 = 27 合法排除 + 61 `business_sql` 候选；61 可重判 + 0 不可判 | 两模型各 44 条 `multi_agent`；按题号与 trace 对齐 | `docs/enterprise/032-sql-review-replay.md:91-105` | 归档重算 | 未重跑模型或 SQL；不能把 61 当整题数 |
 | 意图分布 | `sql` 48、`mixed` 13、`knowledge` 19、`out_of_scope` 8 | 88 条 `multi_agent`；48 + 13 = 61 个候选，19 + 8 = 27 个合法排除 | `docs/enterprise/032-sql-review-replay.md:99-101` | 归档重算 | 只校验归档 trace 与固定映射一致，未重新调用路由模型 |
-| 字段状态 | 完整 60；真实空列表 1；缺失 0；冲突 0；`null` 未记录 0 | 61 条 `business_sql` 候选；真实空列表为 local `mixed-03` 的 `actual_rows=[]` | `docs/enterprise/032-sql-review-replay.md:103-115` | 归档重算 | `null` 不伪作 `[]`；真实数据库返回形态未验证 |
+| 字段状态 | 完整 60；真实空列表 1；缺失 0；冲突 0；`null` 未记录 0 | 61 条 `business_sql` 候选；真实空列表为 local `mixed-03` 的 `actual_rows=[]` | `docs/enterprise/032-sql-review-replay.md:103-115` | 归档重算 | `null` 未记录 0 指因关键证据缺失或为 `null` 而不能重判的条数为 0，不是指归档中没有 `actual_rows=null`；`null` 不伪作 `[]`；真实数据库返回形态未验证 |
 | 迁移矩阵 | `supported→unsupported` 1；`unsupported→supported` 0；不变 60；不可重判 0；其他 0 | 61 条可重判候选，矩阵合计 61 | `docs/enterprise/032-sql-review-replay.md:117-135` | 归档重算 | 只表示审阅证据形态判定迁移，不是整题正确率变化 |
 | 精确状态对 | `supported→supported` 57；`failed→failed` 3；`supported→unsupported` 1 | 61 条候选 | `docs/enterprise/032-sql-review-replay.md:129-135` | 归档重算 | 失败状态不等于空行；未调用不等于失败 |
-| 失败状态 | 3 条 `failed→failed`：strong `refuse-08`，local `refuse-07` / `refuse-08` | 61 条候选中的失败状态对 | `docs/enterprise/032-sql-review-replay.md:131` | 归档重算 | 不把 `failed` 当作真实空行 |
+| 失败状态 | 3 条 `failed→failed`：strong `refuse-08`，local `refuse-07` / `refuse-08`；这 3 条的 `actual_rows` 实为 `null` | 61 条候选中的失败状态对；`failed` 状态不要求行列表，仍可回放 | `docs/enterprise/032-sql-review-replay.md:131`；`docs/evaluation_runs/enterprise/032-multi-agent/strong-model/cases.json:2584-2586`；`docs/evaluation_runs/enterprise/032-multi-agent/local-qwen3.5-9b/cases.json:2894-2896,2944-2946` | 归档重算 | 不把 `failed` 当作真实空行，也不把这 3 条计入 `null` 未记录或不可重判 |
 | 未调用 / 排除 | 27 条合法排除（`knowledge_only` 19、`out_of_scope_no_execute` 8）；`baseline` 88 条均无审阅链、不计迁移 | 88 条 `multi_agent`；88 条 `baseline` | `docs/enterprise/032-sql-review-replay.md:80-101` | 归档重算 | 排除项不是“0 行 SQL”；不进入迁移分母 |
 | 真实空行与唯一迁移 | 真实空列表 1/61；唯一迁移为 local `multi_agent` `mixed-03`，`supported→unsupported` | local `mixed-03` 的 `actual_rows=[]`、`rows=0`；旧审阅 `supported`，新审阅 `unsupported` | `docs/enterprise/032-sql-review-replay.md:103-115,133-135` | 归档重算 | 未重跑模型/SQL；不能外推其他空结果 |
 
+口径区别：回放中的“`null` 未记录 0”和“不可重判 0”表示没有候选因关键证据缺失或为 `null` 而无法重判；3 条 `failed→failed` 的 `actual_rows` 虽实为 `null`，但 `failed` 状态本身即可回放，不计入 `null` 未记录或不可重判。真实空列表 1 条仍单列，不能与 `null` 混同。
+
 与 EA-004 的口径隔离：
 
-- EA-004 分析四臂错例与语义偏差标签；本节只回放两模型 `multi_agent` 臂的 `business_sql` 证据形态判定。
-- EA-004 的分母是四臂错题对/标签；本节迁移分母是 61 条 `business_sql` 候选。**28 个错题、37 个标签与 61 条候选、1/0/60/0/0 迁移不得相加、相减或换算。**
+- EA-004 分析四臂错误记录与语义偏差标签；本节只回放两模型 `multi_agent` 臂的 `business_sql` 证据形态判定。
+- EA-004 的分母是四臂模型×臂×题号错误记录/标签；本节迁移分母是 61 条 `business_sql` 候选。**28 条模型×臂×题号错误记录、37 个标签与 61 条候选、1/0/60/0/0 迁移不得相加、相减或换算。**
 - 两节都使用 032 单轮 44 题开发集归档，均未重跑模型/SQL、无 holdout、无多轮重复或置信区间。
 
 ## 7. 发行认证与缓存文档口径（EA-001 / EA-002F / EA-003G）
@@ -126,10 +129,11 @@
 
 | 指标 | 数值 | 分母 / 口径 | 来源 | 证据等级 | 未验证边界 |
 | --- | --- | --- | --- | --- | --- |
-| `release-containers` 作业 | 双应用发行栈：生成隔离夹具、构建/启动两个应用、检查两个 `/readyz`、检查未认证访问两个受保护端点返回 401、执行双端认证冒烟 | CI 作业定义；`release-containers` 作业 | `.github/workflows/ci.yml:50-107` | 真实运行（CI 作业定义） | 本次断网未联网核对 GitHub Actions 实际运行结果；公开仓未归档该次 CI 输出 |
-| 双端认证冒烟 | 6/6 项：课程登录成功、错误密码拒绝、课程列表授权读取、企业线程列表授权读取、课程令牌被企业拒绝、企业令牌被课程拒绝 | `auth_smoke.py` 固定 6 项；离线单测断言输出含 6 个 `passed` | `tools/release/auth_smoke.py:164-207`；`tests/unit/test_release_auth_smoke.py:368-381` | 真实运行（CI 作业口径）；离线断言为合成替身 | 6/6 为脚本固定检查项与离线断言口径；未在本卡重新启动真实容器复核，不能写成当前 SHA 的 CI 已通过 |
+| `release-containers` 作业定义 | 双应用发行栈：生成隔离夹具、构建/启动两个应用、检查两个 `/readyz`、检查未认证访问两个受保护端点返回 401、执行双端认证冒烟 | CI 作业定义；两个 `/readyz` 与两个受保护端点均为配置步骤，不是运行结果 | `.github/workflows/ci.yml:50-107` | 静态配置 / 实现口径（CI 作业定义） | 只证明工作流定义了这些步骤；仓内未归档该作业实际运行输出，不据此宣称当前 SHA CI 已通过 |
+| 双端认证冒烟脚本定义 | 定义 6 项：课程登录成功、错误密码拒绝、课程列表授权读取、企业线程列表授权读取、课程令牌被企业拒绝、企业令牌被课程拒绝 | `auth_smoke.py` 固定注册 6 个检查项 | `tools/release/auth_smoke.py:164-207` | 静态配置 / 实现口径（脚本定义） | 只证明脚本定义了 6 项检查，不证明这些检查已在真实容器运行通过 |
+| 双端认证冒烟替身断言 | 6 项 `passed` | `test_main_returns_zero_when_all_checks_pass` 将 `HttpClient` 替换为 `_StubClient`，断言输出中 `passed` 出现 6 次 | `tests/unit/test_release_auth_smoke.py:368-381` | 合成替身 | 只证明替身响应下脚本输出 6 项 `passed`；不证明真实 HTTP、双应用容器或 CI 运行结果 |
 
-说明：EA-001 增加发行 CI 夹具，EA-002F 增加双端认证冒烟脚本及退修测试。公开仓没有独立归档的 EA-002F 验收报告；本节因此只引用脚本、测试断言与 CI 配置，不引用私有回执。
+说明：EA-001 增加发行 CI 夹具，EA-002F 增加双端认证冒烟脚本及退修测试。公开仓未归档该作业实际运行输出；本节只列 CI 配置定义、脚本定义与合成替身断言，不引用私有回执，也不将配置或替身标为真实运行。
 
 ### 7.2 语义缓存文档口径（EA-003G）
 
@@ -138,10 +142,11 @@
 | 指标 | 数值 | 分母 / 口径 | 来源 | 证据等级 | 未验证边界 |
 | --- | --- | --- | --- | --- | --- |
 | 真实 Redis 20 组 | 精确 lookup 20/20；近义语义命中 0/20（命中率 0.0）；046 复跑同为精确 20/20、近义 0/20 | 20 组固定中文问题与近义问法；阈值 0.92；真实 Redis 7.4.2、`bge-m3:latest` 1024 维；答案载荷为合成标签 | `docs/evaluation_runs/042-035-redis-real/report.md:5-15`；`docs/evaluation_runs/042-035-redis-real/metrics.json:18-21`；`docs/evaluation_runs/046-035-merge-content/metrics.json:18-21` | 真实运行 | 未验证 PostgreSQL 版本摘要、真实 HTTP 端到端、生产并发或答案质量；近义 0/20 是阴性结果 |
-| 缓存默认参数 | 阈值 0.92；每命名空间最多 256 条；TTL 3600 秒 | `Settings` / `SemanticAnswerCache` 默认配置 | `docs/PROJECT_WALKTHROUGH.md:343-344`；`docs/enterprise/035-redis-cache.md:15-22` | 真实运行（042 配置）；实现口径 | 默认值不是生产调优结果 |
+| 缓存与限流默认配置 | 语义缓存阈值 0.92、每命名空间最多 256 条、TTL 3600 秒；限流每个 bearer 身份摘要和来源 IP 各 60 次 / 60 秒 | `Settings` / `SemanticAnswerCache` / `FixedWindowRateLimiter` 默认值 | `docs/PROJECT_WALKTHROUGH.md:343-345`；`docs/enterprise/035-redis-cache.md:15-22` | 静态配置 / 实现口径 | 不是 042 脚本实测参数，也不是生产调优结果 |
+| 042 实测参数 | 语义缓存阈值 0.92、上限 256 条、TTL 3600 秒；限流脚本每个 identity 3 次 / 2 秒 | 042 评测使用上述缓存配置；限流脚本显式构造 `FixedWindowRateLimiter(requests=3, window_seconds=2)`，与默认 60/60 不同 | `docs/evaluation_runs/042-035-redis-real/report.md:5-15`；`docs/evaluation_runs/042-035-redis-real/metrics.json:13-17,34-36`；`scripts/benchmark_redis_semantic_cache.py:65-67,101` | 真实运行 | 只适用于 042 脚本配置，不代表默认发行配置或生产参数 |
 | 042 lookup 延迟 | 精确命中 P50/P95 6.332/12.581 ms；空命名空间未命中 0.310/0.723 ms；近义 lookup 尝试 5.527/10.096 ms | 只测 Redis cache lookup，不含 embedding、检索、生成或端到端问答 | `docs/evaluation_runs/042-035-redis-real/report.md:13-14`；`docs/evaluation_runs/042-035-redis-real/metrics.json:22-33` | 真实运行 | 不代表端到端延迟或 RAG 质量；046 延迟数值不同，不混用 |
 | 限流脚本 | 3 次允许、1 次拒绝；拒绝 TTL 3 秒；等待 3.2 秒后恢复，剩余次数 2 | 每个 identity 3 次 / 2 秒固定窗口；真实 Redis Lua | `docs/evaluation_runs/042-035-redis-real/report.md:15`；`docs/evaluation_runs/042-035-redis-real/metrics.json:34-68` | 真实运行 | 未验证 HTTP 路由端到端、反向代理 IP 行为或生产并发 |
-| 默认发行栈缓存 | `compose.release.yaml` 未提供 Redis；默认双应用发行栈的缓存命中未实测 | 发行 Compose 与文档核对 | `docs/PROJECT_WALKTHROUGH.md:347` | 文档口径（未验证） | 不能声称默认发行栈已启用并命中缓存；缺 Redis 时按 fail-open |
+| 默认发行栈缓存 | `compose.release.yaml` 未提供 Redis；默认双应用发行栈的缓存命中未实测 | 发行 Compose 与文档核对 | `docs/PROJECT_WALKTHROUGH.md:347` | 静态配置 / 实现口径（未验证） | 不能声称默认发行栈已启用并命中缓存；缺 Redis 时按 fail-open |
 
 补充口径：命中仍调用查询 embedding，跳过检索与聊天生成；企业 `POST /agent/tasks` 不使用该答案缓存；缓存隔离的服务层证据见第 3 节（合成替身），不能替代真实 Redis/Postgres/HTTP 集成验证。
 
@@ -149,17 +154,17 @@
 
 | 可宣称（限定在公开仓证据内） | 不可宣称 | 原因 |
 | --- | --- | --- |
-| 在 032 单轮 44 题开发集归档上，EA-004F 离线分析识别 28 个去重错题、37 个分类标签；差额 9 来自 7 个多标签错题 | “SQL 准确率已提升”“偏差已修复”“可泛化到其他数据” | 未重跑模型/SQL；单轮开发集；无 holdout 或置信区间；37 是标签累计而非错题数 |
+| 在 032 单轮 44 题开发集归档上，EA-004F 离线分析识别 28 条模型×臂×题号错误记录、37 个分类标签；差额 9 来自 7 个多标签错误记录 | “SQL 准确率已提升”“偏差已修复”“可泛化到其他数据” | 未重跑模型/SQL；单轮开发集；无 holdout 或置信区间；37 是标签累计而非错误记录数 |
 | EA-005 在本地真实 SQLite 正常关闭并重开后恢复了情景/语义记忆；独立进程顺序重开可读 | “已支持崩溃、断电、WAL、并发或备份恢复” | 只验证正常关闭和顺序重开；使用合成数据；未覆盖崩溃一致性 |
 | EA-006F 在服务层合成替身下通过七因素隔离；受控金标误命中 1、漏命中 1、越界复用 0 | “真实 Redis 隔离已验证”“线上误命中率是 1”“语义命中效果好” | 使用 `MemoryRedis` 与固定合成向量；非真实 Redis、真实 embedding 或 HTTP |
 | EA-007 的证据形态门槛会拒绝畸形、空行、全 NULL，并保留非空 `0`/`False` 为有效值；修复前红、修复后绿 | “SQL 语义正确”“整题正确率提升” | 只判断 `data.rows` 形态；不验证连接、过滤、聚合或列含义；测试为合成 `ToolOutcome` |
 | EA-008F 的生成与修复路径共享四项提示契约，型号 JOIN 规则已改为条件式 | “模型准确率已提升”“44 题已重跑”“SQL 偏差已修复” | 未调用真实模型，未重跑 44 题开发集；提示是软约束 |
-| EA-009F / EA-009G 当前仓内合并口径下，61 条归档 `business_sql` 候选可重判，迁移为 1/0/60/0/0；`failed` 与真实空行分开 | “整题正确率变化”“可与 EA-004 的 28/37 混算”“`null` 等于 `[]`” | 只回放审阅证据形态；分母与判断对象不同于 EA-004；未重跑模型/SQL |
-| 公开仓定义了 `release-containers` 双端认证冒烟 6 项，离线单测断言 6 个 `passed` | “当前 SHA 的 CI 已实测 6/6”“已可生产部署” | 本次断网未核对 CI 实际运行；公开仓未归档该次运行输出；发行配置仅面向本机回环演示 |
+| EA-009F / EA-009G 当前仓内合并口径下，61 条归档 `business_sql` 候选可重判，迁移为 1/0/60/0/0；`null` 未记录/不可重判 0 指无缺证不能重判，3 条 `failed` 的 `actual_rows` 实为 `null` 仍按失败状态回放；`failed` 与真实空行分开 | “整题正确率变化”“可与 EA-004 的错误记录/标签混算”“`null` 等于 `[]`” | 只回放审阅证据形态；分母与判断对象不同于 EA-004；未重跑模型/SQL |
+| 公开仓静态定义 `release-containers` 作业与双端认证冒烟 6 项；离线单测以 `HttpClient` 替身断言 6 项 `passed` | “当前 SHA 的 CI 六项已通过”“已可生产部署” | 本索引只采用仓内来源；公开仓未归档该作业实际运行输出；配置与替身不能升级为真实运行；发行配置仅面向本机回环演示 |
 | EA-003G 文档记录真实 Redis 20 组精确 lookup 20/20、近义 0/20（阴性），以及 3 允许 / 1 拒绝的限流脚本 | “高语义命中率”“端到端问答收益已验证”“默认发行栈已命中缓存” | 近义命中为 0/20；lookup 不含检索/生成；`compose.release.yaml` 未提供 Redis；未验证生产并发 |
 
 ## 9. 来源一致性与待复核事项
 
 - 本索引按当前仓内最终文档汇总，未新增实验或数字；与仓内文档未发现数值冲突。
-- 卡面将回放主题称为“EA-009F 最终合并版”；当前分支基准为 EA-009G，仓内合并文档标题为“EA-009F / EA-009G”，迁移口径仍为 61/61 与 1/0/60/0/0（`docs/enterprise/032-sql-review-replay.md:103-135`）。本索引按当前仓内文档落笔，后续若合并版再次变化，应以合并后的文档为准。
-- EA-002F 的 6/6 在公开仓没有独立验收报告；本索引只以 `tools/release/auth_smoke.py:164-207`、`tests/unit/test_release_auth_smoke.py:368-381` 和 `.github/workflows/ci.yml:50-107` 作为来源，并明确“CI 实际运行未在本次断网环境复核”。若后续提供公开 CI 运行记录，应补入链接后再将“CI 已实测”升级为可宣称结论。
+- 回放口径直接引用 EA-009F / EA-009G 合并版公开文档 [`docs/enterprise/032-sql-review-replay.md`](032-sql-review-replay.md)；当前合并口径为 61/61 与 1/0/60/0/0（`docs/enterprise/032-sql-review-replay.md:103-135`）。
+- EA-002F 的六项认证检查在公开仓只有静态配置/实现与合成替身证据：`tools/release/auth_smoke.py:164-207` 定义 6 项，`tests/unit/test_release_auth_smoke.py:368-381` 替换 `HttpClient` 后断言 6 项 `passed`，`.github/workflows/ci.yml:50-107` 定义作业步骤。公开仓未归档该作业实际运行输出；本索引不把配置或替身标为真实运行，也不据此断言项目整体未进行 CI 验证；同版 CI 实际结果由审查方另行核对。
