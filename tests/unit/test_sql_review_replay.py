@@ -150,6 +150,94 @@ def test_real_archive_migration_counts_and_local_empty_result(report):
         assert case["new_review_status"] in replay.VALID_REVIEW_STATUSES
 
 
+def test_real_archive_group_conservation_covers_all_88_multi_agent_records(report):
+    conservation = report["field_audit"]["multi_agent_group_conservation"]
+    assert conservation["totals"] == {
+        "total": 88,
+        "excluded": 27,
+        "business_sql_records": 61,
+        "replayable": 61,
+        "unreplayable": 0,
+    }
+    assert conservation["answerable"] == {
+        "total": 72,
+        "excluded": 16,
+        "business_sql_records": 56,
+        "replayable": 56,
+        "unreplayable": 0,
+    }
+    assert conservation["refusal_probe"] == {
+        "total": 16,
+        "excluded": 11,
+        "business_sql_records": 5,
+        "replayable": 5,
+        "unreplayable": 0,
+    }
+    for group in (*replay.GROUPS, "totals"):
+        counts = conservation[group]
+        assert counts["excluded"] + counts["business_sql_records"] == counts["total"]
+        assert counts["replayable"] + counts["unreplayable"] == counts["business_sql_records"]
+
+
+def test_analyze_model_selection_denominators_are_unique_and_consistent():
+    selections = (
+        ("strong-model",),
+        ("local-qwen3.5-9b",),
+        replay.DEFAULT_MODELS,
+    )
+    for models in selections:
+        selected = replay.analyze(DATASET, RUNS, models=models)
+        keys = [(case["model"], case["case_id"]) for case in selected["cases"]]
+        assert len(keys) == len(set(keys))
+        assert set(case["model"] for case in selected["cases"]) <= set(models)
+        assert selected["migration"]["totals"]["records"] == len(keys)
+        assert sum(selected["migration"]["totals"]["matrix"].values()) == len(keys)
+        assert selected["field_audit"]["multi_agent_business_sql_records"] == len(keys)
+
+    with pytest.raises(replay.ReplayError, match="duplicate model"):
+        replay.analyze(
+            DATASET,
+            RUNS,
+            models=("strong-model", "strong-model"),
+        )
+
+
+def _run_cli(*args):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_cli_model_selection_denominators_and_duplicate_rejection():
+    for models, expected_cases in (
+        (("--model", "strong-model"), 30),
+        (("--model", "strong-model", "--model", "local-qwen3.5-9b"), 61),
+    ):
+        proc = _run_cli("--compact", *models)
+        assert proc.returncode == 0, proc.stderr
+        payload = json.loads(proc.stdout)
+        keys = [(case["model"], case["case_id"]) for case in payload["cases"]]
+        assert len(keys) == expected_cases
+        assert len(keys) == len(set(keys))
+        assert payload["migration"]["totals"]["records"] == expected_cases
+        assert sum(payload["migration"]["totals"]["matrix"].values()) == expected_cases
+        assert payload["field_audit"]["multi_agent_business_sql_records"] == expected_cases
+
+    duplicate = _run_cli(
+        "--compact",
+        "--model",
+        "strong-model",
+        "--model",
+        "strong-model",
+    )
+    assert duplicate.returncode == 1
+    assert duplicate.stdout == ""
+    assert "duplicate model" in duplicate.stderr
+
+
 def test_script_is_deterministic_across_hash_seeds(tmp_path):
     outputs = []
     for seed in ("0", "1"):
@@ -217,6 +305,57 @@ def _write_bundle(tmp_path, specs, *, models=("strong-model",)):
             multi_agent = {"trace_id": trace_id}
             if actual_rows is not _OMIT:
                 multi_agent["actual_rows"] = actual_rows
+
+            if "outcomes" in spec:
+                outcomes = spec["outcomes"]
+            elif spec.get("outcome") is None:
+                outcomes = []
+            else:
+                outcomes = [spec["outcome"]]
+            outcome_tools = [
+                entry["tool"]
+                for entry in outcomes
+                if isinstance(entry, dict) and isinstance(entry.get("tool"), str)
+            ]
+            default_intent = (
+                "sql"
+                if "business_sql" in outcome_tools
+                else "knowledge"
+                if outcome_tools
+                else "out_of_scope"
+            )
+            intent = spec.get("intent", default_intent)
+            route_tools = spec.get("route_tools", list(dict.fromkeys(outcome_tools)))
+            sql_recorded = spec.get(
+                "sql",
+                "SELECT 1" if "business_sql" in outcome_tools else None,
+            )
+            sql_attempts = spec.get(
+                "sql_attempts",
+                1 if "business_sql" in outcome_tools or sql_recorded is not None else 0,
+            )
+            tool_calls = spec.get("tool_calls", len(outcomes))
+            answer_status = spec.get(
+                "answer_status",
+                "answered"
+                if any(entry.get("status") == "ok" for entry in outcomes)
+                else "insufficient_evidence",
+            )
+            refusal_reason = spec.get(
+                "refusal_reason",
+                None if answer_status == "answered" else "unsupported_claims",
+            )
+            multi_agent.update(
+                {
+                    "intent": intent,
+                    "sql": sql_recorded,
+                    "sql_attempts": sql_attempts,
+                    "tool_calls": tool_calls,
+                    "answer_status": answer_status,
+                    "refusal_reason": refusal_reason,
+                }
+            )
+            multi_agent.update(spec.get("archive_fields", {}))
             archived.append(
                 {
                     "id": spec["id"],
@@ -226,29 +365,54 @@ def _write_bundle(tmp_path, specs, *, models=("strong-model",)):
                     "multi_agent": multi_agent,
                 }
             )
-            if "outcomes" in spec:
-                outcomes = spec["outcomes"]
-            elif spec.get("outcome") is None:
-                outcomes = []
-            else:
-                outcomes = [spec["outcome"]]
-            records = [_trace_record(trace_id, "route", 1, {})]
+            route_metadata = spec.get(
+                "route_metadata",
+                {"intent": intent, "tools": route_tools},
+            )
+            records = [_trace_record(trace_id, "route", 1, route_metadata)]
             if spec.get("execute", True):
+                execute_metadata = spec.get(
+                    "execute_metadata",
+                    {
+                        "outcomes": outcomes,
+                        "sql_attempts": sql_attempts,
+                        "tool_calls": tool_calls,
+                    },
+                )
                 records.append(
-                    _trace_record(trace_id, "execute", 2, {"outcomes": outcomes})
+                    _trace_record(trace_id, "execute", 2, execute_metadata)
                 )
             if spec.get("review", True):
-                support = []
-                if spec.get("old_status") is not None:
-                    support.append(
-                        {
-                            "tool": "business_sql",
-                            "status": spec["old_status"],
-                            "detail": spec.get("old_detail", "status=ok;rows=1"),
-                        }
-                    )
+                support = spec.get("review_support")
+                if support is None:
+                    support = []
+                    if spec.get("old_status") is not None:
+                        support.append(
+                            {
+                                "tool": "business_sql",
+                                "status": spec["old_status"],
+                                "detail": spec.get("old_detail", "status=ok;rows=1"),
+                            }
+                        )
+                    elif not any(tool == "business_sql" for tool in outcome_tools):
+                        support.extend(
+                            {
+                                "tool": tool,
+                                "status": "supported",
+                                "detail": "synthetic",
+                            }
+                            for tool in outcome_tools
+                        )
+                review_metadata = spec.get(
+                    "review_metadata",
+                    {
+                        "answer_status": answer_status,
+                        "refusal_reason": refusal_reason,
+                        "support": support,
+                    },
+                )
                 records.append(
-                    _trace_record(trace_id, "review", 3, {"support": support})
+                    _trace_record(trace_id, "review", 3, review_metadata)
                 )
             (traces_dir / f"{trace_id}.jsonl").write_text(
                 "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
@@ -329,6 +493,49 @@ def _synthetic_specs():
             outcome={"tool": "knowledge_search", "status": "ok", "rows": 1, "error_code": None},
             old_status=None,
         ),
+        _spec(
+            "missing-execute-sql",
+            execute=False,
+            outcome=None,
+            actual_rows=[{"count": 1}],
+            old_status="supported",
+            intent="sql",
+            route_tools=["business_sql"],
+            sql="SELECT 1",
+            sql_attempts=1,
+            tool_calls=1,
+            answer_status="answered",
+            refusal_reason=None,
+        ),
+        _spec(
+            "dropped-sql-outcome",
+            outcome=None,
+            outcomes=[],
+            actual_rows=[{"count": 1}],
+            old_status="supported",
+            intent="sql",
+            route_tools=["business_sql"],
+            sql="SELECT 1",
+            sql_attempts=1,
+            tool_calls=0,
+            answer_status="answered",
+            refusal_reason=None,
+        ),
+        _spec(
+            "out-of-scope-no-execute",
+            answerable=False,
+            execute=False,
+            outcome=None,
+            actual_rows=None,
+            old_status=None,
+            intent="out_of_scope",
+            route_tools=[],
+            sql=None,
+            sql_attempts=0,
+            tool_calls=0,
+            answer_status="insufficient_evidence",
+            refusal_reason="no_candidates",
+        ),
     ]
 
 
@@ -361,30 +568,79 @@ def test_synthetic_replay_handles_positive_and_negative_shapes(synthetic_report)
     assert cases["failed-outcome"]["new_review_status"] == "failed"
 
     assert "knowledge-only" not in cases
+    assert "out-of-scope-no-execute" not in cases
+
+    for case_id in ("missing-execute-sql", "dropped-sql-outcome"):
+        assert cases[case_id]["transition"] == "unreplayable"
+        assert cases[case_id]["new_review_status"] is None
+        assert "conflict:sql_evidence_without_business_sql_outcome" in (
+            cases[case_id]["unreplayable_reasons"]
+        )
+    assert "missing:execute_node" in cases["missing-execute-sql"]["unreplayable_reasons"]
+    assert "missing:execute.metadata.outcomes.business_sql" in (
+        cases["dropped-sql-outcome"]["unreplayable_reasons"]
+    )
 
 
 def test_synthetic_field_audit_marks_insufficient_fields_unreplayable(synthetic_report):
     audit = synthetic_report["field_audit"]["by_model_arm"]["strong-model"]["multi_agent"]
     business = audit["business_sql"]
-    assert business["records"] == 11
+    assert business["records"] == 13
     assert business["states"] == {
         "complete": 4,
         "real_empty_rows": 1,
         "missing": 2,
-        "conflict": 3,
+        "conflict": 5,
         "null_not_recorded": 1,
     }
     assert business["replayable"] == 5
-    assert business["unreplayable"] == 6
-    assert business["missing_records"] == ["missing-rows-count", "missing-status"]
+    assert business["unreplayable"] == 8
+    assert business["missing_records"] == [
+        "missing-rows-count",
+        "missing-status",
+        "missing-execute-sql",
+        "dropped-sql-outcome",
+    ]
     assert sorted(business["conflict_records"]) == [
+        "dropped-sql-outcome",
         "duplicate-outcomes",
+        "missing-execute-sql",
         "old-status-conflict",
         "row-count-conflict",
     ]
     assert business["null_not_recorded_records"] == ["null-actual-rows"]
     assert business["real_empty_rows_records"] == ["empty-rows"]
-    assert audit["not_applicable_no_business_sql"] == 1
+    assert audit["not_applicable_no_business_sql"] == 2
+    excluded = {
+        record["case_id"]: record["reason"]
+        for record in audit["not_applicable_no_business_sql_records"]
+    }
+    assert excluded == {
+        "knowledge-only": "knowledge_only",
+        "out-of-scope-no-execute": "out_of_scope_no_execute",
+    }
+    conservation = audit["group_conservation"]
+    assert conservation["totals"] == {
+        "total": 15,
+        "excluded": 2,
+        "business_sql_records": 13,
+        "replayable": 5,
+        "unreplayable": 8,
+    }
+    assert conservation["answerable"] == {
+        "total": 12,
+        "excluded": 0,
+        "business_sql_records": 12,
+        "replayable": 4,
+        "unreplayable": 8,
+    }
+    assert conservation["refusal_probe"] == {
+        "total": 3,
+        "excluded": 2,
+        "business_sql_records": 1,
+        "replayable": 1,
+        "unreplayable": 0,
+    }
 
     cases = {case["case_id"]: case for case in synthetic_report["cases"]}
     for case_id in (

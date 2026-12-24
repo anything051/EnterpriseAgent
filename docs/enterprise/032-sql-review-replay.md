@@ -1,8 +1,8 @@
-# 032 归档 SQL 审阅离线回放（EA-009）
+# 032 归档 SQL 审阅离线回放（EA-009F）
 
-> 分支：`sol/ea-009-sql-review-replay`
+> 分支：`sol/ea-009f-sql-review-replay-fixes`
 >
-> 基准提交：`14c0f6e7ac4ad91b84fee3aabe8d2d57ddf74c6d`（EA-008F 候选）
+> 基准提交：`c59a4d906e8cac8332292c800af778b4eb3daf2e`（EA-009 候选，终审退修基准）
 >
 > 日期：2026-12-25
 >
@@ -13,6 +13,11 @@
 ## 1. 任务与口径
 
 本卡把 EA-007 修复后的 SQL 证据形态判定规则（`ReviewAgent` 的 `_assess_sql`）离线回放到 032 已归档的 `business_sql` 结果上，只量化**审阅证据判定**层面的新旧差异，不重新运行模型，也不执行归档 SQL。
+
+本卡在 EA-009 候选 `c59a4d906e8cac8332292c800af778b4eb3daf2e` 上完成两项终审退修：
+
+1. **排除逻辑不得吞掉缺失/冲突**：交叉核对路由、执行、旧审阅和归档字段；只有确实无 SQL 证据且字段一致的题才排除，缺失或冲突的题保留在迁移分母中并标为 `unreplayable`，逐例给出原因。`status` 只认归档 `business_sql` outcome 自身，不由行数、正确率或旧审阅反推；`actual_rows=null` 不伪作零行。
+2. **重复模型参数不得重复计数**：`analyze()` 与 CLI 统一拒绝重复模型选择；单模型、双模型与重复参数的逐例键唯一，迁移分母与字段汇总分母同口径。
 
 范围按 EA 技术负责人 2026-12-25 终审信校准：
 
@@ -36,16 +41,19 @@
 
 脚本：`scripts/replay_032_sql_review.py`。只读归档，仅向 stdout 输出按 key 排序的 JSON；不提供 `--output`，不写入任何输入文件。
 
-1. **对齐校验**：题集与每个模型归档按完整 `id` 对齐；重复、缺失、未知题号、`answerable` 或 `question` 不一致、缺臂、缺 `trace_id`、`trace_id` 重复均显式抛错退出。同时核对 `summary.json` 的题数、可答题数、拒答探针数、数据集版本与 split。
-2. **trace 归属校验**：每个 `multi_agent` 题号通过归档 `trace_id` 定位同模型 `traces/<trace_id>.jsonl`；逐行校验 `trace_id` 一致、节点不重复、`sequence` 不重复，节点缺失或重复同样显式失败。
-3. **字段审计**：从 `execute.metadata.outcomes` 取 `business_sql` 条目，要求唯一；`status` 只认该条目自身（`ok` / `failed` / `rejected`），不由正确率、`error_codes` 或 `rows` 反推。`rows` 是该条目的行数，行明细取归档 `cases.json` 的 `multi_agent.actual_rows`。以下四类分开记录并计数：
+1. **模型选择校验**：`analyze()` 在读取归档前校验 `models`，空选择、非字符串模型或重复模型均显式抛出 `ReplayError`。CLI 对重复 `--model` 同样返回非零退出码，不输出 JSON。单模型与双模型按输入顺序处理，输出中的逐例明细按 `(model, case_id)` 排序，分母保持一致。
+2. **对齐校验**：题集与每个模型归档按完整 `id` 对齐；重复、缺失、未知题号、`answerable` 或 `question` 不一致、缺臂、缺 `trace_id`、`trace_id` 重复均显式抛错退出。同时核对 `summary.json` 的题数、可答题数、拒答探针数、数据集版本与 split。
+3. **trace 归属校验**：每个 `multi_agent` 题号通过归档 `trace_id` 定位同模型 `traces/<trace_id>.jsonl`；逐行校验 `trace_id` 一致、节点不重复、`sequence` 不重复。trace 文件缺失、归属错误、节点重复或序列重复显式失败；`route` / `review` 节点缺失，或 `execute` 缺失但存在 SQL 证据/字段冲突时，不直接排除，而是保留为 `unreplayable` 并记录逐例原因；只有越界且无工具、无 SQL 证据的 `execute` 缺失对照才合法排除。
+4. **跨节点与归档字段核对**：对 88 条 `multi_agent` 记录，交叉核对 `route.metadata`（`intent`、`tools`）、`execute.metadata`（`outcomes`、`sql_attempts`、`tool_calls`）、`review.metadata`（`support`、`answer_status`、`refusal_reason`）与归档 `multi_agent`（`intent`、`sql`、`sql_attempts`、`tool_calls`、`answer_status`、`refusal_reason`、`actual_rows`）。字段缺失记为 `missing`，值为 `null` 且不可接受记为 `null_not_recorded`，互相矛盾记为 `conflict`。
+5. **排除规则**：只有在没有 `business_sql` outcome（或没有 `execute` 节点）且上述字段一致、不存在任何 SQL 证据时才排除为 `not_applicable_no_business_sql`。SQL 证据包括 `business_sql` outcome、旧审阅 `business_sql` support、非空 `actual_rows`、归档 `sql` 非空、`sql_attempts > 0` 或路由/结果/support 工具中出现 `business_sql`。真实归档的合法排除原因仅两类：`knowledge_only` 19 条、`out_of_scope_no_execute` 8 条。
+6. **字段审计**：有唯一 `business_sql` outcome 时，`status` 只认该条目自身（`ok` / `failed` / `rejected`），不由正确率、`error_codes` 或 `rows` 反推。`rows` 是该条目的行数，行明细取归档 `cases.json` 的 `multi_agent.actual_rows`。以下四类分开记录并计数：
    - **缺失**：必需键不存在（如 `outcome.rows`、`outcome.status`、`execute.metadata.outcomes`、旧审阅 support 缺失）；
-   - **冲突**：字段互相矛盾（如 `rows` 与 `actual_rows` 长度不一致、旧审阅状态与旧规则不一致、`business_sql` 条目重复）；
+   - **冲突**：字段互相矛盾（如 `rows` 与 `actual_rows` 长度不一致、旧审阅状态与旧规则不一致、`business_sql` 条目重复、有 SQL 证据但执行节点/outcome 缺失）；
    - **null 未记录**：键存在但值为 `null`（如 `actual_rows=null`，不猜测成 `[]`）；
    - **真实 `[]`**：`actual_rows` 确实是空列表（与 `null` 分开）。
-4. **旧判定**：取归档 `review.metadata.support` 中唯一的 `business_sql.status`（即归档时旧规则的实际判定），并校验其与 `outcome.status` 在旧规则下一致（`ok -> supported`，`failed/rejected -> 同名状态`）。
-5. **新判定回放**：构造 `ToolOutcome`（`status`、`row_count=rows`、`data={"rows": actual_rows}`），调用现行 `ReviewAgent().review(question, "sql", ("business_sql",), [outcome])`，取 `support[0]` 即 EA-007 的 `_assess_sql` 规则。判定口径：`data` 非映射/缺 `rows`/畸形/合法零行/全 NULL 判 `unsupported`；存在非 `None` 值（含 `0`、`False`、部分 NULL）判 `supported`；工具非 `ok` 保持 `failed/rejected`。
-6. **迁移分类**：逐例比较旧/新 `business_sql` 审阅状态，归入 `supported_to_unsupported`、`unsupported_to_supported`、`unchanged`、`unreplayable`；另保留 `other_change` 守卫桶（真实归档为 0）。迁移矩阵完全由逐例明细 `cases` 复算，不硬编码题号结论。
+7. **旧判定**：取归档 `review.metadata.support` 中唯一的 `business_sql.status`（即归档时旧规则的实际判定），并校验其与 `outcome.status` 在旧规则下一致（`ok -> supported`，`failed/rejected -> 同名状态`）。
+8. **新判定回放**：构造 `ToolOutcome`（`status`、`row_count=rows`、`data={"rows": actual_rows}`），调用现行 `ReviewAgent().review(question, "sql", ("business_sql",), [outcome])`，取 `support[0]` 即 EA-007 的 `_assess_sql` 规则。判定口径：`data` 非映射/缺 `rows`/畸形/合法零行/全 NULL 判 `unsupported`；存在非 `None` 值（含 `0`、`False`、部分 NULL）判 `supported`；工具非 `ok` 保持 `failed/rejected`。
+9. **迁移分类**：逐例比较旧/新 `business_sql` 审阅状态，归入 `supported_to_unsupported`、`unsupported_to_supported`、`unchanged`、`unreplayable`；另保留 `other_change` 守卫桶（真实归档为 0）。迁移矩阵完全由逐例明细 `cases` 复算，不硬编码题号结论。
 
 ## 3. 字段审计
 
@@ -62,23 +70,35 @@
 
 `baseline` 共 88 条记录，全部标为 `not_applicable_no_review_chain`，回放数 0，不进入迁移矩阵。
 
-### 3.2 multi_agent `business_sql` 字段审计
+### 3.2 88 条 `multi_agent` 分组守恒
 
-两模型 `multi_agent` 共 **61** 条 `business_sql` 结果（strong 30 条 = 28 可答 + 2 拒答探针；local 31 条 = 28 可答 + 3 拒答探针）。其余 27 条 `multi_agent` 记录未调用 `business_sql`（knowledge / out_of_scope 等），单列 `not_applicable_no_business_sql`。
+字段审计与迁移分母统一按 88 条 `multi_agent` 记录守恒：`排除 + business_sql 候选 = 总数`，`可重判 + 不可判 = business_sql 候选`。分组口径与题集一致（36 可答 / 8 拒答探针，按两模型合计为 72 / 16）。
+
+| 分组 | multi_agent 总数 | 合法排除 | `business_sql` 候选 | 可重判 | 不可判 |
+| --- | --- | --- | --- | --- | --- |
+| 可答（`answerable`） | 72 | 16 | 56 | 56 | 0 |
+| 拒答探针（`refusal_probe`） | 16 | 11 | 5 | 5 | 0 |
+| **合计** | **88** | **27** | **61** | **61** | **0** |
+
+27 条合法排除全部来自无 SQL 证据且字段一致的知识题与越界题（`knowledge_only` 19 条、`out_of_scope_no_execute` 8 条）；没有缺失或冲突被静默排除。
+
+### 3.3 multi_agent `business_sql` 字段审计
+
+两模型 `multi_agent` 共 **61** 条 `business_sql` 结果（strong 30 条 = 28 可答 + 2 拒答探针；local 31 条 = 28 可答 + 3 拒答探针）。
 
 | 字段状态 | 计数 | 说明 |
 | --- | --- | --- |
-| 完整（`complete`） | 60 | 状态、行数、行明细、旧判定齐全且一致 |
+| 完整（`complete`） | 60 | 状态、行数、行明细、旧判定及跨节点字段齐全且一致 |
 | 真实空列表（`real_empty_rows`） | 1 | local `mixed-03-inventory-replenishment`：`rows=0` 且 `actual_rows=[]` |
 | 缺失（`missing`） | 0 | 无必需字段缺失 |
-| 冲突（`conflict`） | 0 | 无状态/行数/归属冲突 |
+| 冲突（`conflict`） | 0 | 无状态/行数/归属/跨节点冲突 |
 | null 未记录（`null_not_recorded`） | 0 | 无非 `ok` 场景外的 `actual_rows=null` |
 | 可重判 | **61 / 61** | 全部进入逐例回放 |
-| 不可重判 | **0 / 61** | 字段不足为 0 |
+| 不可重判 | **0 / 61** | 字段不足或跨节点冲突为 0 |
 
 ## 4. 迁移矩阵
 
-范围：两模型 `multi_agent` 臂，61 条 `business_sql` 结果。矩阵只表示审阅证据形态判定的迁移，不是整题分，也不换算为整题正确率变化。
+范围：两模型 `multi_agent` 臂，61 条 `business_sql` 候选。矩阵只表示审阅证据形态判定的迁移，不是整题分，也不换算为整题正确率变化。
 
 | 迁移 | 合计 | strong-model | local-qwen3.5-9b | 可答 | 拒答探针 |
 | --- | --- | --- | --- | --- | --- |
@@ -87,6 +107,8 @@
 | 不变（`unchanged`） | **60** | 30 | 30 | 55 | 5 |
 | 不可重判（`unreplayable`） | **0** | 0 | 0 | 0 | 0 |
 | 其他（`other_change`，守卫桶） | 0 | 0 | 0 | 0 | 0 |
+
+复算口径：`migration.totals.records = 61`，`sum(matrix) = 61`，`field_audit.multi_agent_business_sql_records = 61`；strong 与 local 的迁移分母分别为 30 与 31，均与逐例明细唯一键数一致。退修前后默认归档迁移矩阵均为 **1 / 0 / 60 / 0 / 0**，差异 **0 条**；原因是 88 条交叉核对全部通过、61 条 SQL 字段完整，没有新增不可判或漏计。
 
 不变项的精确状态对：`supported -> supported` 57 条、`failed -> failed` 3 条（strong `refuse-08`，local `refuse-07`/`refuse-08`）。归档中不存在旧审阅判为 `unsupported` 的 `business_sql` 条目，因此 `unsupported -> supported` 为 0。
 
@@ -98,12 +120,12 @@
 
 EA-004（`docs/enterprise/032-sql-deviation.md`）与本卡口径不同，数字不可混算：
 
-| 维度 | EA-004 偏差分类 | 本卡 EA-009 回放 |
+| 维度 | EA-004 偏差分类 | 本卡 EA-009F 回放 |
 | --- | --- | --- |
 | 对象 | 四臂（两模型 × `baseline` / `multi_agent`）错例 | 仅两模型 `multi_agent` 臂的 `business_sql` 结果 |
 | 判断内容 | SQL 语义偏差与错因（多列、错误度量、额外筛选、关联错误等） | 仅 SQL 结果的证据形态门槛（EA-007 规则） |
-| 依据 | 归档 SQL、期望/实际行、严格匹配、人工判读 | 归档 `business_sql.status`、行数、`actual_rows` 与旧审阅 support |
-| 分母 | 四臂错题对/标签 | 61 条 `multi_agent` `business_sql` 结果 |
+| 依据 | 归档 SQL、期望/实际行、严格匹配、人工判读 | 归档 `business_sql.status`、行数、`actual_rows`、旧审阅 support 与跨节点字段 |
+| 分母 | 四臂错题对/标签 | 61 条 `multi_agent` `business_sql` 候选 |
 
 EA-004 已指出 local `multi_agent` `mixed-03` 的空结果问题，与本卡该题 `actual_rows=[]` 的事实一致；但 EA-004 将其归入语义/错例分析，本卡只记录“审阅门槛由 `supported` 变为 `unsupported`”这一证据形态层面的迁移。本卡不把 EA-004 的错例数、偏差标签数或正确率与本卡迁移计数相加、相减或换算。
 
@@ -117,31 +139,37 @@ EA-004 已指出 local `multi_agent` `mixed-03` 的空结果问题，与本卡�
 
 ## 7. 运行与测试
 
-受限沙盒下裸 `uv run` 会因 `~/.cache/uv` 不可写而在启动前失败（退出码 2）；按环境自检规范设置 `UV_CACHE_DIR=/tmp/uv-cache` 后执行。以下为实际执行结果：
+受限断网环境下裸 `uv run` 会尝试联网解析构建依赖并失败；按环境自检规范先离线同步并显式 `--offline` 后执行。以下为实际执行结果：
 
 ```bash
 export UV_CACHE_DIR=/tmp/uv-cache
 uv sync --offline
 
-# 卡面验收测试
-uv run pytest -q tests/unit/test_sql_review_replay.py tests/unit/test_sql_evidence_review.py
-# 34 passed in 1.72s，退出码 0，无跳过项
+# 先红：新增回归在退修前实现上失败（4 failed, 12 deselected，退出码 1）
+uv run --offline pytest -q tests/unit/test_sql_review_replay.py \
+  -k 'model_selection or cli_model or synthetic'
 
-# 确定性：连续两次运行逐字节一致
-uv run --offline python scripts/replay_032_sql_review.py --compact > /tmp/032-replay-1.json
-uv run --offline python scripts/replay_032_sql_review.py --compact > /tmp/032-replay-2.json
-cmp /tmp/032-replay-1.json /tmp/032-replay-2.json   # identical
+# 卡面验收测试（退修后）
+uv run --offline pytest -q tests/unit/test_sql_review_replay.py \
+  tests/unit/test_sql_evidence_review.py
+# 37 passed in 3.79s，退出码 0，无跳过项
 
 # 相邻回归
-uv run --offline pytest -q tests/unit/test_sql_review_replay.py tests/unit/test_sql_evidence_review.py \
-  tests/unit/test_032_sql_analysis.py tests/unit/test_sql_prompt_contract.py
-# 65 passed in 4.18s，退出码 0
+uv run --offline pytest -q tests/unit/test_sql_review_replay.py \
+  tests/unit/test_sql_evidence_review.py tests/unit/test_032_sql_analysis.py \
+  tests/unit/test_sql_prompt_contract.py
+# 68 passed in 6.11s，退出码 0，无跳过项
+
+# 确定性：连续两次运行逐字节一致
+uv run --offline python scripts/replay_032_sql_review.py --compact > /tmp/ea-009f-replay-1.json
+uv run --offline python scripts/replay_032_sql_review.py --compact > /tmp/ea-009f-replay-2.json
+cmp /tmp/ea-009f-replay-1.json /tmp/ea-009f-replay-2.json   # identical
 ```
 
-测试覆盖：真实归档 44 题×4 臂对齐与 36/8 分组；迁移矩阵由逐例明细复算；baseline 不计迁移；local `mixed-03` 的 `supported -> unsupported`；不同 `PYTHONHASHSEED` 下输出一致；`--output` 被拒绝（退出码 2）且输入哈希不变；合成归档覆盖字段不足、`actual_rows=null` 与真实 `[]` 分离、行数冲突、旧状态冲突、重复 outcome、畸形 rows、全 NULL、`COUNT=0` 正例；重复/缺失/未知题号、重复 `trace_id` 与 trace 归属不一致均显式失败。
+测试覆盖：真实归档 44 题 × 4 臂对齐与 36/8 分组；88 条 `multi_agent` 分组守恒；迁移矩阵由逐例明细复算；baseline 不计迁移；local `mixed-03` 的 `supported -> unsupported`；不同 `PYTHONHASHSEED` 下输出一致；`--output` 被拒绝（退出码 2）且输入哈希不变；单模型/双模型/重复模型参数在函数与 CLI 上的逐例唯一性和分母一致性；合成归档覆盖字段不足、`actual_rows=null` 与真实 `[]` 分离、行数冲突、旧状态冲突、重复 outcome、畸形 rows、全 NULL、`COUNT=0` 正例，以及“业务行 + 旧 SQL support 但执行节点缺失”“outcomes 漏掉 SQL”“合法知识题”“越界无执行对照”等正负例；重复/缺失/未知题号、重复 `trace_id` 与 trace 归属不一致均显式失败。
 
 ## 8. 贡献归属
 
 - **AI 已完成**：`scripts/replay_032_sql_review.py`、`tests/unit/test_sql_review_replay.py`、本文件。
-- **用户 / EA 技术负责人已确认**：任务范围、只读与不重跑红线、范围校准（仅 multi_agent 回放、四臂字段审计、null 与 `[]` 分离）、验收口径。
+- **用户 / EA 技术负责人已确认**：任务范围、只读与不重跑红线、范围校准（仅 multi_agent 回放、四臂字段审计、null 与 `[]` 分离）、两项退修与验收口径。
 - **计划后续由用户亲自完成**：复核回放脚本与迁移明细、独立重跑测试命令、讨论 `mixed-03` 空结果在审阅门槛与整题评分中的边界（需先确认业务口径，不直接改结论）。

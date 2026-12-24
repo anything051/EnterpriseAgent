@@ -245,55 +245,182 @@ def _audit_baseline(
     return record
 
 
-def _business_sql_outcome(trace: Mapping[str, Any]) -> tuple[str, Any]:
-    """Return (state, value): value is the business_sql outcome, None, or an issue."""
+def _is_nonnegative_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _execute_audit(trace: Mapping[str, Any]) -> dict[str, Any]:
     execute_record = trace["nodes"].get("execute")
     if execute_record is None:
-        return "no_execute", None
+        return {
+            "present": False,
+            "state": "no_execute",
+            "metadata": None,
+            "outcomes": None,
+            "business_outcome": None,
+        }
     metadata = execute_record.get("metadata")
     if not isinstance(metadata, Mapping):
-        return "invalid_execute_metadata", None
+        return {
+            "present": True,
+            "state": "invalid_execute_metadata",
+            "metadata": None,
+            "outcomes": None,
+            "business_outcome": None,
+        }
     if "outcomes" not in metadata:
-        return "missing_outcomes", None
+        return {
+            "present": True,
+            "state": "missing_outcomes",
+            "metadata": metadata,
+            "outcomes": None,
+            "business_outcome": None,
+        }
     outcomes = metadata["outcomes"]
     if outcomes is None:
-        return "null_outcomes", None
+        return {
+            "present": True,
+            "state": "null_outcomes",
+            "metadata": metadata,
+            "outcomes": None,
+            "business_outcome": None,
+        }
     if not isinstance(outcomes, list):
-        return "invalid_outcomes", None
+        return {
+            "present": True,
+            "state": "invalid_outcomes",
+            "metadata": metadata,
+            "outcomes": None,
+            "business_outcome": None,
+        }
     entries = [
         entry for entry in outcomes
         if isinstance(entry, Mapping) and entry.get("tool") == "business_sql"
     ]
     if not entries:
-        return "no_business_sql", None
-    if len(entries) > 1:
-        return "duplicate_business_sql", None
-    return "ok", entries[0]
+        state = "no_business_sql"
+        business_outcome = None
+    elif len(entries) > 1:
+        state = "duplicate_business_sql"
+        business_outcome = None
+    else:
+        state = "ok"
+        business_outcome = entries[0]
+    return {
+        "present": True,
+        "state": state,
+        "metadata": metadata,
+        "outcomes": outcomes,
+        "business_outcome": business_outcome,
+    }
 
 
-def _old_review_support(trace: Mapping[str, Any]) -> tuple[str, Any]:
+def _review_audit(trace: Mapping[str, Any]) -> dict[str, Any]:
     review_record = trace["nodes"].get("review")
     if review_record is None:
-        return "missing_review", None
+        return {
+            "present": False,
+            "state": "missing_review",
+            "metadata": None,
+            "support": None,
+            "business_support": None,
+        }
     metadata = review_record.get("metadata")
     if not isinstance(metadata, Mapping):
-        return "invalid_review_metadata", None
+        return {
+            "present": True,
+            "state": "invalid_review_metadata",
+            "metadata": None,
+            "support": None,
+            "business_support": None,
+        }
     if "support" not in metadata:
-        return "missing_support", None
+        return {
+            "present": True,
+            "state": "missing_support",
+            "metadata": metadata,
+            "support": None,
+            "business_support": None,
+        }
     support = metadata["support"]
     if support is None:
-        return "null_support", None
-    if not isinstance(support, list):
-        return "invalid_support", None
+        return {
+            "present": True,
+            "state": "null_support",
+            "metadata": metadata,
+            "support": None,
+            "business_support": None,
+        }
+    if not isinstance(support, list) or any(not isinstance(entry, Mapping) for entry in support):
+        return {
+            "present": True,
+            "state": "invalid_support",
+            "metadata": metadata,
+            "support": None,
+            "business_support": None,
+        }
     entries = [
         entry for entry in support
-        if isinstance(entry, Mapping) and entry.get("tool") == "business_sql"
+        if entry.get("tool") == "business_sql"
     ]
     if not entries:
-        return "missing_business_sql_support", None
-    if len(entries) > 1:
-        return "duplicate_business_sql_support", None
-    return "ok", entries[0]
+        state = "missing_business_sql_support"
+        business_support = None
+    elif len(entries) > 1:
+        state = "duplicate_business_sql_support"
+        business_support = None
+    else:
+        state = "ok"
+        business_support = entries[0]
+    return {
+        "present": True,
+        "state": state,
+        "metadata": metadata,
+        "support": support,
+        "business_support": business_support,
+    }
+
+
+def _archive_string(
+    arm_record: Mapping[str, Any],
+    key: str,
+    issues: Mapping[str, list[str]],
+    *,
+    allow_none: bool = False,
+) -> tuple[str | None, bool]:
+    field = f"multi_agent.{key}"
+    if key not in arm_record:
+        issues["missing"].append(field)
+        return None, False
+    value = arm_record[key]
+    if value is None:
+        if allow_none:
+            return None, True
+        issues["null_not_recorded"].append(field)
+        return None, False
+    if not isinstance(value, str) or not value:
+        issues["conflict"].append(f"{field}_invalid")
+        return None, False
+    return value, True
+
+
+def _archive_nonnegative_int(
+    arm_record: Mapping[str, Any],
+    key: str,
+    issues: Mapping[str, list[str]],
+) -> tuple[int | None, bool]:
+    field = f"multi_agent.{key}"
+    if key not in arm_record:
+        issues["missing"].append(field)
+        return None, False
+    value = arm_record[key]
+    if value is None:
+        issues["null_not_recorded"].append(field)
+        return None, False
+    if not _is_nonnegative_int(value):
+        issues["conflict"].append(f"{field}_invalid")
+        return None, False
+    return value, True
 
 
 def _audit_multi_agent(
@@ -305,16 +432,12 @@ def _audit_multi_agent(
 ) -> dict[str, Any]:
     record = _base_case_record(model, REPLAY_ARM, case_id, answerable, arm_record)
     issues = record["issues"]
-    outcome_state, outcome = _business_sql_outcome(trace)
+    execution = _execute_audit(trace)
+    outcome_state = execution["state"]
+    outcome = execution["business_outcome"]
+    outcomes = execution["outcomes"]
+    execute_metadata = execution["metadata"]
 
-    if outcome_state == "no_execute":
-        record["field_state"] = "not_applicable_no_business_sql"
-        record["not_applicable_reason"] = "no_execute_node"
-        return record
-    if outcome_state == "no_business_sql":
-        record["field_state"] = "not_applicable_no_business_sql"
-        record["not_applicable_reason"] = "no_business_sql_outcome"
-        return record
     if outcome_state == "missing_outcomes":
         issues["missing"].append("execute.metadata.outcomes")
     elif outcome_state == "null_outcomes":
@@ -350,21 +473,169 @@ def _audit_multi_agent(
             rows_count = outcome["rows"]
         record["rows_count"] = rows_count
 
-    old_state, old_support = _old_review_support(trace)
-    old_status: str | None = None
-    if old_state == "missing_review":
+    route_record = trace["nodes"].get("route")
+    route_intent: str | None = None
+    route_tools: list[str] | None = None
+    if route_record is None:
+        issues["missing"].append("route_node")
+    else:
+        route_metadata = route_record.get("metadata")
+        if not isinstance(route_metadata, Mapping):
+            issues["conflict"].append("invalid_route_metadata")
+        else:
+            if "intent" not in route_metadata:
+                issues["missing"].append("route.intent")
+            elif route_metadata["intent"] is None:
+                issues["null_not_recorded"].append("route.intent")
+            elif not isinstance(route_metadata["intent"], str) or not route_metadata["intent"]:
+                issues["conflict"].append("invalid_route_intent")
+            else:
+                route_intent = route_metadata["intent"]
+            if "tools" not in route_metadata:
+                issues["missing"].append("route.tools")
+            elif route_metadata["tools"] is None:
+                issues["null_not_recorded"].append("route.tools")
+            elif not isinstance(route_metadata["tools"], list) or any(
+                not isinstance(tool, str) or not tool for tool in route_metadata["tools"]
+            ):
+                issues["conflict"].append("route_tools_invalid")
+            else:
+                route_tools = list(route_metadata["tools"])
+
+    archive_intent, archive_intent_valid = _archive_string(arm_record, "intent", issues)
+    if archive_intent_valid and route_intent is not None and archive_intent != route_intent:
+        issues["conflict"].append("route_intent_mismatch")
+    archive_sql, archive_sql_valid = _archive_string(
+        arm_record, "sql", issues, allow_none=True
+    )
+    archive_sql_attempts, sql_attempts_valid = _archive_nonnegative_int(
+        arm_record, "sql_attempts", issues
+    )
+    archive_tool_calls, tool_calls_valid = _archive_nonnegative_int(
+        arm_record, "tool_calls", issues
+    )
+    archive_answer_status, answer_status_valid = _archive_string(
+        arm_record, "answer_status", issues
+    )
+    archive_refusal_reason, refusal_reason_valid = _archive_string(
+        arm_record, "refusal_reason", issues, allow_none=True
+    )
+
+    outcome_tools: list[str] | None = None
+    if isinstance(outcomes, list):
+        valid_outcome_tools = True
+        parsed_outcome_tools: list[str] = []
+        for entry in outcomes:
+            if not isinstance(entry, Mapping):
+                valid_outcome_tools = False
+                break
+            tool = entry.get("tool")
+            if not isinstance(tool, str) or not tool:
+                valid_outcome_tools = False
+                break
+            parsed_outcome_tools.append(tool)
+        if valid_outcome_tools:
+            outcome_tools = parsed_outcome_tools
+        else:
+            issues["conflict"].append("invalid_outcome_entry")
+
+    if execution["present"]:
+        if isinstance(execute_metadata, Mapping):
+            if "sql_attempts" not in execute_metadata:
+                issues["missing"].append("execute.metadata.sql_attempts")
+            elif execute_metadata["sql_attempts"] is None:
+                issues["null_not_recorded"].append("execute.metadata.sql_attempts")
+            elif not _is_nonnegative_int(execute_metadata["sql_attempts"]):
+                issues["conflict"].append("execute.metadata.sql_attempts_invalid")
+            elif sql_attempts_valid and archive_sql_attempts != execute_metadata["sql_attempts"]:
+                issues["conflict"].append("sql_attempts_mismatch")
+            if outcome_tools is not None:
+                if "tool_calls" not in execute_metadata:
+                    issues["missing"].append("execute.metadata.tool_calls")
+                elif execute_metadata["tool_calls"] is None:
+                    issues["null_not_recorded"].append("execute.metadata.tool_calls")
+                elif not _is_nonnegative_int(execute_metadata["tool_calls"]):
+                    issues["conflict"].append("execute.metadata.tool_calls_invalid")
+                elif execute_metadata["tool_calls"] != len(outcome_tools):
+                    issues["conflict"].append("execute_tool_calls_mismatch")
+    else:
+        if sql_attempts_valid and archive_sql_attempts != 0:
+            issues["conflict"].append("sql_attempts_without_execute")
+        if tool_calls_valid and archive_tool_calls != 0:
+            issues["conflict"].append("tool_calls_without_execute")
+        if route_tools:
+            issues["conflict"].append("route_tools_without_execute")
+
+    if outcome_tools is not None:
+        if tool_calls_valid and archive_tool_calls != len(outcome_tools):
+            issues["conflict"].append("archive_tool_calls_mismatch_outcomes")
+        if route_tools is not None and route_tools != outcome_tools:
+            issues["conflict"].append("route_tools_mismatch_outcomes")
+
+    review = _review_audit(trace)
+    review_state = review["state"]
+    if review_state == "missing_review":
         issues["missing"].append("review_node")
-    elif old_state == "missing_support":
+    elif review_state == "missing_support":
         issues["missing"].append("review.metadata.support")
-    elif old_state == "null_support":
+    elif review_state == "null_support":
         issues["null_not_recorded"].append("review.metadata.support")
-    elif old_state in {"invalid_review_metadata", "invalid_support"}:
-        issues["conflict"].append(old_state)
-    elif old_state == "missing_business_sql_support":
-        issues["missing"].append("old_review.business_sql")
-    elif old_state == "duplicate_business_sql_support":
+    elif review_state in {"invalid_review_metadata", "invalid_support"}:
+        issues["conflict"].append(review_state)
+    elif review_state == "duplicate_business_sql_support":
         issues["conflict"].append("duplicate_old_review_business_sql")
-    elif isinstance(old_support, Mapping):
+
+    support_tools: list[str] | None = None
+    if review["support"] is not None:
+        parsed_support_tools: list[str] = []
+        valid_support_tools = True
+        for entry in review["support"]:
+            tool = entry.get("tool")
+            if not isinstance(tool, str) or not tool:
+                valid_support_tools = False
+                break
+            parsed_support_tools.append(tool)
+        if valid_support_tools:
+            support_tools = parsed_support_tools
+        else:
+            issues["conflict"].append("invalid_review_support_tool")
+    if outcome_tools is not None and support_tools is not None and support_tools != outcome_tools:
+        issues["conflict"].append("review_support_tools_mismatch_outcomes")
+    if not execution["present"] and support_tools:
+        issues["conflict"].append("support_tools_without_execute")
+
+    review_metadata = review["metadata"]
+    if isinstance(review_metadata, Mapping):
+        review_answer_status: str | None = None
+        if "answer_status" not in review_metadata:
+            issues["missing"].append("review.answer_status")
+        elif review_metadata["answer_status"] is None:
+            issues["null_not_recorded"].append("review.answer_status")
+        elif not isinstance(review_metadata["answer_status"], str) or not review_metadata[
+            "answer_status"
+        ]:
+            issues["conflict"].append("invalid_review_answer_status")
+        else:
+            review_answer_status = review_metadata["answer_status"]
+        if (
+            answer_status_valid
+            and review_answer_status is not None
+            and archive_answer_status != review_answer_status
+        ):
+            issues["conflict"].append("answer_status_mismatch")
+
+        if "refusal_reason" not in review_metadata:
+            issues["missing"].append("review.refusal_reason")
+        elif review_metadata["refusal_reason"] is not None and not isinstance(
+            review_metadata["refusal_reason"], str
+        ):
+            issues["conflict"].append("invalid_review_refusal_reason")
+        elif refusal_reason_valid and archive_refusal_reason != review_metadata["refusal_reason"]:
+            issues["conflict"].append("refusal_reason_mismatch")
+
+    old_support = review["business_support"]
+    old_status: str | None = None
+    if isinstance(old_support, Mapping):
         if "status" not in old_support:
             issues["missing"].append("old_review.status")
         elif old_support["status"] is None:
@@ -383,6 +654,7 @@ def _audit_multi_agent(
 
     actual_rows_state = record["actual_rows_state"]
     actual_rows = record["actual_rows"]
+    has_business_outcome_entry = bool(outcome_tools and "business_sql" in outcome_tools)
     if outcome_status == "ok":
         if actual_rows_state == "missing":
             issues["missing"].append("multi_agent.actual_rows")
@@ -399,6 +671,60 @@ def _audit_multi_agent(
             issues["conflict"].append("non_ok_status_nonzero_rows")
         if isinstance(actual_rows, list) and actual_rows:
             issues["conflict"].append("non_ok_status_has_rows")
+    elif not has_business_outcome_entry:
+        if actual_rows_state == "missing":
+            issues["missing"].append("multi_agent.actual_rows")
+        elif actual_rows_state == "other":
+            issues["conflict"].append("actual_rows_not_list")
+        elif actual_rows_state in {"list_nonempty", "list_empty"}:
+            issues["conflict"].append("sql_rows_without_business_sql_outcome")
+
+    sql_evidence = bool(
+        isinstance(outcome, Mapping)
+        or old_support is not None
+        or actual_rows_state in {"list_nonempty", "list_empty"}
+        or (archive_sql_valid and archive_sql is not None)
+        or (sql_attempts_valid and archive_sql_attempts and archive_sql_attempts > 0)
+        or (route_tools and "business_sql" in route_tools)
+        or (outcome_tools and "business_sql" in outcome_tools)
+        or (support_tools and "business_sql" in support_tools)
+    )
+
+    if outcome_state in {"no_execute", "no_business_sql"}:
+        if sql_evidence:
+            if outcome_state == "no_execute":
+                issues["missing"].append("execute_node")
+            else:
+                issues["missing"].append("execute.metadata.outcomes.business_sql")
+            issues["conflict"].append("sql_evidence_without_business_sql_outcome")
+        if review_state == "missing_business_sql_support" and sql_evidence:
+            issues["missing"].append("old_review.business_sql")
+        if archive_intent == "sql" and not sql_evidence:
+            issues["conflict"].append("sql_intent_without_business_sql_outcome")
+        if archive_intent == "out_of_scope" and (route_tools or outcome_tools or support_tools):
+            issues["conflict"].append("out_of_scope_has_tools")
+        if not sql_evidence and not any(issues.values()) and archive_intent != "sql":
+            record["field_state"] = "not_applicable_no_business_sql"
+            if archive_intent == "knowledge":
+                reason = "knowledge_only"
+            elif archive_intent == "out_of_scope":
+                reason = (
+                    "out_of_scope_no_execute"
+                    if not execution["present"]
+                    else "out_of_scope_no_tools"
+                )
+            else:
+                reason = "no_business_sql_evidence"
+            record["not_applicable_reason"] = reason
+            return record
+    else:
+        if review_state == "missing_business_sql_support":
+            issues["missing"].append("old_review.business_sql")
+        if outcome_state == "ok":
+            if archive_sql_valid and archive_sql is None:
+                issues["conflict"].append("business_sql_outcome_without_archived_sql")
+            if sql_attempts_valid and archive_sql_attempts == 0:
+                issues["conflict"].append("business_sql_outcome_with_zero_sql_attempts")
 
     if issues["conflict"]:
         record["field_state"] = "conflict"
@@ -473,6 +799,31 @@ def _replay_case(record: dict[str, Any], question: str) -> dict[str, Any]:
     return details
 
 
+def _group_conservation(records: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    result: dict[str, dict[str, int]] = {}
+    for group in (*GROUPS, "totals"):
+        selected = records if group == "totals" else [
+            record for record in records if record["group"] == group
+        ]
+        excluded = sum(
+            1 for record in selected
+            if record["field_state"] == "not_applicable_no_business_sql"
+        )
+        business_sql_records = len(selected) - excluded
+        replayable = sum(
+            1 for record in selected
+            if record["field_state"] != "not_applicable_no_business_sql" and record["replayable"]
+        )
+        result[group] = {
+            "total": len(selected),
+            "excluded": excluded,
+            "business_sql_records": business_sql_records,
+            "replayable": replayable,
+            "unreplayable": business_sql_records - replayable,
+        }
+    return result
+
+
 def _summarize_arm(
     records: list[dict[str, Any]],
     arm: str,
@@ -515,6 +866,14 @@ def _summarize_arm(
         + record["issues"]["conflict"] + record["issues"]["null_not_recorded"]
     )
     business_states = Counter(record["field_state"] for record in business_sql_records)
+    excluded_records = [
+        {
+            "case_id": record["case_id"],
+            "reason": record["not_applicable_reason"],
+        }
+        for record in records
+        if record["field_state"] == "not_applicable_no_business_sql"
+    ]
     summary["business_sql"] = {
         "records": len(business_sql_records),
         "answerable_records": sum(1 for record in business_sql_records if record["answerable"]),
@@ -531,7 +890,9 @@ def _summarize_arm(
         "real_empty_rows_records": real_empty_records,
         "issue_reasons": {key: reasons[key] for key in sorted(reasons)},
     }
-    summary["not_applicable_no_business_sql"] = len(records) - len(business_sql_records)
+    summary["not_applicable_no_business_sql"] = len(excluded_records)
+    summary["not_applicable_no_business_sql_records"] = excluded_records
+    summary["group_conservation"] = _group_conservation(records)
     return summary
 
 
@@ -550,10 +911,29 @@ def _matrix_for(cases: list[dict[str, Any]]) -> dict[str, Any]:
         if transition != "unreplayable":
             by_pair[f"{case['old_review_status']}->{case['new_review_status']}"] += 1
     return {
+        "records": len(cases),
+        "replayable": sum(1 for case in cases if case["replayable"]),
+        "unreplayable": sum(1 for case in cases if not case["replayable"]),
         "matrix": matrix,
         "by_group": by_group,
         "by_pair": {key: by_pair[key] for key in sorted(by_pair)},
     }
+
+
+def _validated_models(models: tuple[str, ...]) -> tuple[str, ...]:
+    if not models:
+        raise ReplayError("at least one model is required")
+    seen: set[str] = set()
+    duplicates: set[str] = set()
+    for model in models:
+        if not isinstance(model, str) or not model:
+            raise ReplayError("model names must be non-empty strings")
+        if model in seen:
+            duplicates.add(model)
+        seen.add(model)
+    if duplicates:
+        raise ReplayError(f"duplicate model selection: {sorted(duplicates)}")
+    return tuple(models)
 
 
 def analyze(
@@ -561,6 +941,7 @@ def analyze(
     runs_dir: Path = DEFAULT_RUNS,
     models: tuple[str, ...] = DEFAULT_MODELS,
 ) -> dict[str, Any]:
+    models = _validated_models(models)
     dataset_payload = _load_json(dataset_path)
     dataset_cases = _dataset_cases(dataset_payload)
     dataset_by_id = {case["id"]: case for case in dataset_cases}
@@ -654,6 +1035,29 @@ def analyze(
     multi_agent_summary = {
         model: field_audit_models[model]["multi_agent"]["business_sql"] for model in models
     }
+    multi_agent_arm_summaries = [
+        field_audit_models[model]["multi_agent"] for model in models
+    ]
+    aggregated_group_conservation = {
+        group: {
+            key: sum(
+                summary["group_conservation"][group][key]
+                for summary in multi_agent_arm_summaries
+            )
+            for key in ("total", "excluded", "business_sql_records", "replayable", "unreplayable")
+        }
+        for group in (*GROUPS, "totals")
+    }
+    aggregated_excluded_records = sorted(
+        (
+            {"model": model, **record}
+            for model in models
+            for record in field_audit_models[model]["multi_agent"][
+                "not_applicable_no_business_sql_records"
+            ]
+        ),
+        key=lambda item: (item["model"], item["case_id"]),
+    )
     aggregated_states = {
         key: sum(summary["states"][key] for summary in multi_agent_summary.values())
         for key in ("complete", "real_empty_rows", "missing", "conflict", "null_not_recorded")
@@ -672,6 +1076,8 @@ def analyze(
         "multi_agent_business_sql_records": aggregated_business_sql_records,
         "multi_agent_business_sql_replayable": aggregated_replayable,
         "multi_agent_business_sql_unreplayable": aggregated_unreplayable,
+        "multi_agent_group_conservation": aggregated_group_conservation,
+        "multi_agent_excluded_records": aggregated_excluded_records,
         "multi_agent_business_sql_states": aggregated_states,
         "multi_agent_business_sql_issue_counts": {
             "missing": sum(len(summary["missing_records"]) for summary in multi_agent_summary.values()),
