@@ -668,6 +668,199 @@ def test_synthetic_field_audit_marks_insufficient_fields_unreplayable(synthetic_
     )
 
 
+def _knowledge_outcome():
+    return {"tool": "knowledge_search", "status": "ok", "rows": 1, "error_code": None}
+
+
+def _intent_mapping_specs():
+    return [
+        _spec("legal-sql", intent="sql"),
+        _spec(
+            "legal-knowledge",
+            answerable=False,
+            intent="knowledge",
+            actual_rows=None,
+            outcome=_knowledge_outcome(),
+            old_status=None,
+        ),
+        _spec(
+            "legal-mixed",
+            intent="mixed",
+            outcomes=[_ok_outcome(), _knowledge_outcome()],
+            review_support=[
+                {"tool": "business_sql", "status": "supported", "detail": "status=ok;rows=1"},
+                {"tool": "knowledge_search", "status": "supported", "detail": "synthetic"},
+            ],
+        ),
+        _spec(
+            "legal-out-of-scope",
+            answerable=False,
+            execute=False,
+            intent="out_of_scope",
+            outcome=None,
+            actual_rows=None,
+            old_status=None,
+            route_tools=[],
+            sql=None,
+            sql_attempts=0,
+            tool_calls=0,
+            answer_status="insufficient_evidence",
+            refusal_reason="no_candidates",
+        ),
+        _spec(
+            "mixed-intent-knowledge-only",
+            answerable=False,
+            intent="mixed",
+            actual_rows=None,
+            outcome=_knowledge_outcome(),
+            old_status=None,
+            route_tools=["knowledge_search"],
+            sql=None,
+            sql_attempts=0,
+            tool_calls=1,
+        ),
+        _spec(
+            "knowledge-intent-out-of-scope-control",
+            answerable=False,
+            execute=False,
+            intent="knowledge",
+            outcome=None,
+            actual_rows=None,
+            old_status=None,
+            route_tools=[],
+            sql=None,
+            sql_attempts=0,
+            tool_calls=0,
+            answer_status="insufficient_evidence",
+            refusal_reason="no_candidates",
+        ),
+        _spec(
+            "out-of-scope-with-sql",
+            answerable=False,
+            intent="out_of_scope",
+            actual_rows=[{"count": 1}],
+            outcome=_ok_outcome(),
+            old_status="supported",
+            route_tools=["business_sql"],
+            sql="SELECT 1",
+            sql_attempts=1,
+            tool_calls=1,
+            answer_status="answered",
+            refusal_reason=None,
+        ),
+        _spec(
+            "unknown-intent",
+            answerable=False,
+            intent="hybrid",
+            actual_rows=None,
+            outcome=_knowledge_outcome(),
+            old_status=None,
+            route_tools=["knowledge_search"],
+            sql=None,
+            sql_attempts=0,
+            tool_calls=1,
+        ),
+    ]
+
+
+@pytest.fixture()
+def intent_mapping_report(tmp_path):
+    dataset_path, runs_dir = _write_bundle(tmp_path, _intent_mapping_specs())
+    return replay.analyze(dataset_path, runs_dir, models=("strong-model",))
+
+
+def test_intent_mapping_validates_route_execute_and_review(intent_mapping_report):
+    cases = {case["case_id"]: case for case in intent_mapping_report["cases"]}
+    audit = intent_mapping_report["field_audit"]["by_model_arm"]["strong-model"]["multi_agent"]
+    excluded = {
+        record["case_id"]: record["reason"]
+        for record in audit["not_applicable_no_business_sql_records"]
+    }
+
+    # Legal four-class controls keep their classification.
+    assert cases["legal-sql"]["transition"] == "unchanged"
+    assert cases["legal-sql"]["replayable"] is True
+    assert cases["legal-mixed"]["transition"] == "unchanged"
+    assert cases["legal-mixed"]["replayable"] is True
+    assert excluded == {
+        "legal-knowledge": "knowledge_only",
+        "legal-out-of-scope": "out_of_scope_no_execute",
+    }
+
+    # mixed intent with only knowledge_search evidence must not be excluded.
+    mixed = cases["mixed-intent-knowledge-only"]
+    assert mixed["transition"] == "unreplayable"
+    assert mixed["replayable"] is False
+    assert "conflict:route_tools_mismatch_intent" in mixed["unreplayable_reasons"]
+    assert "conflict:outcomes_mismatch_intent" in mixed["unreplayable_reasons"]
+    assert "conflict:review_support_tools_mismatch_intent" in mixed["unreplayable_reasons"]
+    assert "missing:execute.metadata.outcomes.business_sql" in mixed["unreplayable_reasons"]
+
+    # out_of_scope no-execute control relabeled as knowledge must not become knowledge_only.
+    relabeled = cases["knowledge-intent-out-of-scope-control"]
+    assert relabeled["transition"] == "unreplayable"
+    assert "conflict:route_tools_mismatch_intent" in relabeled["unreplayable_reasons"]
+    assert "conflict:review_support_tools_mismatch_intent" in relabeled["unreplayable_reasons"]
+
+    # Reverse: out_of_scope carrying a SQL execution is an explicit conflict.
+    reverse = cases["out-of-scope-with-sql"]
+    assert reverse["transition"] == "unreplayable"
+    assert "conflict:out_of_scope_has_tools" in reverse["unreplayable_reasons"]
+    assert "conflict:out_of_scope_has_execute" in reverse["unreplayable_reasons"]
+    assert "conflict:outcomes_mismatch_intent" in reverse["unreplayable_reasons"]
+
+    # Unknown intent is never silently excluded or treated as a normal migration.
+    unknown = cases["unknown-intent"]
+    assert unknown["transition"] == "unreplayable"
+    assert "conflict:unknown_route_intent" in unknown["unreplayable_reasons"]
+    assert "conflict:unknown_archive_intent" in unknown["unreplayable_reasons"]
+
+
+def test_missing_intent_is_unreplayable_not_excluded(tmp_path):
+    specs = [
+        _spec(
+            "missing-intent",
+            answerable=False,
+            actual_rows=None,
+            outcome=_knowledge_outcome(),
+            old_status=None,
+        )
+    ]
+    dataset_path, runs_dir = _write_bundle(tmp_path, specs)
+    cases_path = runs_dir / "strong-model/cases.json"
+    archived = json.loads(cases_path.read_text(encoding="utf-8"))
+    archived[0]["multi_agent"].pop("intent")
+    cases_path.write_text(json.dumps(archived, ensure_ascii=False), encoding="utf-8")
+    trace_path = runs_dir / "strong-model/traces/trace-missing-intent.jsonl"
+    records = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+    for record in records:
+        if record["node"] == "route":
+            record["metadata"].pop("intent")
+    trace_path.write_text(
+        "\n".join(json.dumps(record, ensure_ascii=False) for record in records) + "\n",
+        encoding="utf-8",
+    )
+
+    report = replay.analyze(dataset_path, runs_dir, models=("strong-model",))
+    audit = report["field_audit"]["by_model_arm"]["strong-model"]["multi_agent"]
+    assert audit["not_applicable_no_business_sql"] == 0
+    cases = {case["case_id"]: case for case in report["cases"]}
+    missing = cases["missing-intent"]
+    assert missing["transition"] == "unreplayable"
+    assert "missing:route.intent" in missing["unreplayable_reasons"]
+    assert "missing:multi_agent.intent" in missing["unreplayable_reasons"]
+
+
+def test_intent_tool_mapping_mirrors_router_source():
+    from enterprise_rag.apps.enterprise_agent.orchestration.router import (
+        INTENT_TOOLS as ROUTER_INTENT_TOOLS,
+    )
+
+    assert replay.INTENT_TOOLS == {
+        intent: tuple(tools) for intent, tools in ROUTER_INTENT_TOOLS.items()
+    }
+
+
 def _mutate_bundle(tmp_path, mutator):
     specs = [_spec("case-a"), _spec("case-b", actual_rows=[{"count": 0}])]
     dataset_path, runs_dir = _write_bundle(tmp_path, specs)

@@ -36,6 +36,15 @@ TRANSITIONS = (
 )
 GROUPS = ("answerable", "refusal_probe")
 
+# Mirrors router.py:26-31; orchestrator.py:98/114 dispatches on this mapping and
+# skips execution when the mapped tool tuple is empty (out_of_scope).
+INTENT_TOOLS: dict[str, tuple[str, ...]] = {
+    "sql": ("business_sql",),
+    "knowledge": ("knowledge_search",),
+    "mixed": ("business_sql", "knowledge_search"),
+    "out_of_scope": (),
+}
+
 
 class ReplayError(ValueError):
     """Raised when the archive cannot be aligned or attributed safely."""
@@ -247,6 +256,10 @@ def _audit_baseline(
 
 def _is_nonnegative_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _tools_match_intent(actual: list[str], expected: tuple[str, ...]) -> bool:
+    return sorted(actual) == sorted(expected)
 
 
 def _execute_audit(trace: Mapping[str, Any]) -> dict[str, Any]:
@@ -604,6 +617,28 @@ def _audit_multi_agent(
     if not execution["present"] and support_tools:
         issues["conflict"].append("support_tools_without_execute")
 
+    if route_intent is not None and route_intent not in INTENT_TOOLS:
+        issues["conflict"].append("unknown_route_intent")
+    if archive_intent is not None and archive_intent not in INTENT_TOOLS:
+        issues["conflict"].append("unknown_archive_intent")
+    intent: str | None = None
+    if route_intent in INTENT_TOOLS:
+        intent = route_intent
+    elif archive_intent in INTENT_TOOLS:
+        intent = archive_intent
+    if intent is not None:
+        expected_tools = INTENT_TOOLS[intent]
+        if route_tools is not None and not _tools_match_intent(route_tools, expected_tools):
+            issues["conflict"].append("route_tools_mismatch_intent")
+        if outcome_tools is not None and not _tools_match_intent(outcome_tools, expected_tools):
+            issues["conflict"].append("outcomes_mismatch_intent")
+        if support_tools is not None and not _tools_match_intent(support_tools, expected_tools):
+            issues["conflict"].append("review_support_tools_mismatch_intent")
+        if intent == "out_of_scope" and (route_tools or outcome_tools or support_tools):
+            issues["conflict"].append("out_of_scope_has_tools")
+        if intent == "out_of_scope" and execution["present"]:
+            issues["conflict"].append("out_of_scope_has_execute")
+
     review_metadata = review["metadata"]
     if isinstance(review_metadata, Mapping):
         review_answer_status: str | None = None
@@ -699,23 +734,19 @@ def _audit_multi_agent(
             issues["conflict"].append("sql_evidence_without_business_sql_outcome")
         if review_state == "missing_business_sql_support" and sql_evidence:
             issues["missing"].append("old_review.business_sql")
-        if archive_intent == "sql" and not sql_evidence:
+        if intent == "sql" and not sql_evidence:
             issues["conflict"].append("sql_intent_without_business_sql_outcome")
-        if archive_intent == "out_of_scope" and (route_tools or outcome_tools or support_tools):
-            issues["conflict"].append("out_of_scope_has_tools")
-        if not sql_evidence and not any(issues.values()) and archive_intent != "sql":
+        if intent in {"sql", "mixed"} and not sql_evidence:
+            issues["missing"].append("execute.metadata.outcomes.business_sql")
+        if (
+            intent in {"knowledge", "out_of_scope"}
+            and not sql_evidence
+            and not any(issues.values())
+        ):
             record["field_state"] = "not_applicable_no_business_sql"
-            if archive_intent == "knowledge":
-                reason = "knowledge_only"
-            elif archive_intent == "out_of_scope":
-                reason = (
-                    "out_of_scope_no_execute"
-                    if not execution["present"]
-                    else "out_of_scope_no_tools"
-                )
-            else:
-                reason = "no_business_sql_evidence"
-            record["not_applicable_reason"] = reason
+            record["not_applicable_reason"] = (
+                "knowledge_only" if intent == "knowledge" else "out_of_scope_no_execute"
+            )
             return record
     else:
         if review_state == "missing_business_sql_support":
