@@ -1,5 +1,6 @@
 """Service-layer semantic cache isolation with synthetic in-memory doubles."""
 
+from dataclasses import dataclass
 import hashlib
 import math
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -207,6 +208,122 @@ class SyntheticStore:
         return SyntheticSnapshot(candidates, candidates[2:])
 
 
+@dataclass(frozen=True)
+class GoldCase:
+    question: str
+    vector: tuple[float, float]
+    expected: str
+
+
+GOLD_UPPER_FACT = "合成事实：A 的配额上限是 100 元。"
+GOLD_LOWER_FACT = "合成事实：A 的配额下限是 10 元。"
+# 同一合成事实集下，按问句绑定固定向量与独立预期答案：
+# - canonical 为预热问句，向量 [1.0, 0.0]；
+# - antonym 问相反属性（下限），固定向量与 canonical 余弦 0.98（>= 0.92，误命中），
+#   互斥预期为 GOLD_LOWER_FACT；
+# - synonym 为同义改写（"最多" 即 "上限"），固定向量与 canonical 余弦 0.90（< 0.92，漏命中），
+#   一致预期为 GOLD_UPPER_FACT。
+GOLD_CASES = {
+    "canonical": GoldCase("A 的配额上限是多少？", (1.0, 0.0), GOLD_UPPER_FACT),
+    "antonym": GoldCase("A 的配额下限是多少？", tuple(_unit(0.98)), GOLD_LOWER_FACT),
+    "synonym": GoldCase("A 最多能有多少配额？", tuple(_unit(0.90)), GOLD_UPPER_FACT),
+}
+
+
+class QuestionVectorEmbedding:
+    """Bind one fixed query vector per synthetic question; never derive it from answers."""
+
+    def __init__(self, cases=GOLD_CASES):
+        self._vectors = {case.question: list(case.vector) for case in cases.values()}
+
+    def embed_query(self, question):
+        return list(self._vectors[question])
+
+    def embed_documents(self, texts):
+        return [list(self._vectors.get(text, [0.0, 1.0])) for text in texts]
+
+
+class GoldStandardStore:
+    """Same synthetic fact set for every phrasing, so only question/vector differ."""
+
+    def __init__(self):
+        self.version = CANONICAL_VERSION
+        self.top_chunks_calls = 0
+        self.snapshot_calls = 0
+
+    def cache_version(self, _scope, _profile_id):
+        return self.version
+
+    def has_ready_documents(self, _scope, _profile_id):
+        return True
+
+    def _candidates(self, scope):
+        return [
+            _candidate(scope, "parser", GOLD_UPPER_FACT, "gold-fact", 0),
+            _candidate(scope, "parser", GOLD_LOWER_FACT, "gold-fact", 1),
+        ]
+
+    def top_chunks(self, scope, _profile_id, _vector, k):
+        self.top_chunks_calls += 1
+        return self._candidates(scope)[:k]
+
+    def search_snapshot(self, scope, _profile_id):
+        self.snapshot_calls += 1
+        candidates = self._candidates(scope)
+        return SyntheticSnapshot(candidates, candidates)
+
+
+class GoldStandardChat:
+    """Answer from the matching synthetic fact; generation count exposes hit vs miss."""
+
+    version = "gold-chat-v1"
+
+    def __init__(self):
+        self.calls = 0
+
+    def generate(self, question, candidates):
+        self.calls += 1
+        asks_upper = any(token in question for token in ("上限", "最多", "最高"))
+        target = GOLD_UPPER_FACT if asks_upper else GOLD_LOWER_FACT
+        match = next(item for item in candidates if item.content == target)
+        draft = Draft(claims=[DraftClaim(text=match.content, evidence_ids=[match.evidence_id])])
+        return GeneratedDraft(draft, input_tokens=1, output_tokens=1)
+
+
+def _gold_service(cache, chat):
+    store = GoldStandardStore()
+    service = RAGService(
+        store,
+        QuestionVectorEmbedding(),
+        chat,
+        CANONICAL_PROFILE,
+        semantic_cache=cache,
+    )
+    return service, store
+
+
+def _ask_gold(service, key):
+    return service.ask(CANONICAL_SCOPE, GOLD_CASES[key].question, 2)
+
+
+def _assert_answer_matches_evidence(answer, expected_key):
+    """Assert the answer body is derived from this request's own evidence and citations."""
+    assert answer.answer_status == "answered"
+    assert answer.cache_hit is False
+    assert answer.answer.strip()
+    assert answer.evidence
+    assert answer.citations
+    evidence_ids = _evidence_ids(answer)
+    citation_evidence_ids = {item.evidence_id for item in answer.citations}
+    claim_ids = {item.claim_id for item in answer.claims}
+    assert citation_evidence_ids == evidence_ids
+    assert all(item.answer_id == answer.answer_id for item in answer.citations)
+    assert all(item.claim_id in claim_ids for item in answer.citations)
+    assert all(expected_key in item.content for item in answer.evidence)
+    assert all(item.content in answer.answer for item in answer.evidence)
+    assert expected_key in answer.answer
+
+
 def _ask(store, cache, *, scope, profile, k=2, mode="vector", reranker=None, chat=None,
          validation_mode="off", judge=None, question=QUESTION):
     service = RAGService(
@@ -249,6 +366,9 @@ MATRIX_CASES = [
     ("retrieval_reranker", {"mode": "hybrid"}, {"mode": "hybrid", "reranker": SyntheticReranker()}),
 ]
 
+# 这些因素只改变检索策略/k，底层仍是同一作用域与同一索引，片段 ID 可能合法重叠。
+SAME_STORE_FACTORS = {"retrieval_k", "retrieval_mode", "retrieval_reranker"}
+
 
 def _run_case(baseline_overrides, variation_overrides):
     redis = MemoryRedis()
@@ -283,19 +403,41 @@ def test_single_factor_isolation_matrix(factor, baseline_overrides, variation_ov
     variation_profile = variation_overrides.get("profile", CANONICAL_PROFILE)
     variation_version = variation_overrides.get("version", CANONICAL_VERSION)
     expected_key = f"{variation_scope.id}|{variation_profile.id[:12]}|{variation_version}"
+    baseline_evidence_ids = _evidence_ids(baseline)
+    variation_evidence_ids = _evidence_ids(variation)
 
     assert baseline.cache_hit is False
     assert baseline.answer_status == "answered"
     assert variation.cache_hit is False
     assert variation.answer_status == "answered"
     assert variation.answer_id != baseline.answer_id
-    assert _evidence_ids(variation) != _evidence_ids(baseline)
+    assert variation.answer != baseline.answer
     assert _citation_ids(variation).isdisjoint(_citation_ids(baseline))
     assert all(item.scope_id == variation_scope.id for item in variation.evidence)
-    assert all(expected_key in item.content for item in variation.evidence)
+    # 新答案正文须由本次新检索证据生成，引用非空且恰好指向本次证据。
+    _assert_answer_matches_evidence(variation, expected_key)
+
+    # 整份缓存复用会原样回放基准答案与证据，这里显式排除。同库不同 k/mode/reranker
+    # 允许合法片段重叠（共享 chunk_id），因此对它们只要求证据集合确有变化、答案正文为新生成；
+    # 其余命名空间因素（app/collection/版本/profile）证据必须完全不相交。
+    assert variation_evidence_ids != baseline_evidence_ids
+    if factor in SAME_STORE_FACTORS:
+        if factor == "retrieval_k":
+            # 同库 k=2 -> k=3：基准证据是变化后证据的真子集，属合法重叠而非整份复用。
+            assert baseline_evidence_ids < variation_evidence_ids
+            assert len(baseline.evidence) == 2
+            assert len(variation.evidence) == 3
+    else:
+        assert variation_evidence_ids.isdisjoint(baseline_evidence_ids)
+
+    # 重复查询命中缓存时保留新正文、新引用与新证据，而非回退到基准内容。
     assert repeat.cache_hit is True
     assert repeat.answer_id == variation.answer_id
-    assert _evidence_ids(repeat) == _evidence_ids(variation)
+    assert repeat.answer == variation.answer
+    assert [item.model_dump() for item in repeat.citations] == [
+        item.model_dump() for item in variation.citations]
+    assert [item.model_dump() for item in repeat.evidence] == [
+        item.model_dump() for item in variation.evidence]
     assert store.top_chunks_calls + store.snapshot_calls == 2
 
 
@@ -326,33 +468,64 @@ def test_similarity_threshold_is_configurable():
     assert cache.lookup("app-a:collection-a", "profile", CANONICAL_VERSION, _unit(0.7999)) is None
 
 
-def test_high_similarity_antonym_question_reuses_opposite_answer():
-    cache = SemanticAnswerCache(MemoryRedis(), similarity=0.92, ttl_seconds=60, max_entries=16)
-    original = _answer("最大限额是 100 元。")
-    cache.store("app-a:collection-a", "profile", CANONICAL_VERSION, "最大限额是多少？",
-                CANONICAL_VECTOR, original)
-
-    hit = cache.lookup("app-a:collection-a", "profile", CANONICAL_VERSION, _unit(0.98))
-
-    assert hit is not None
-    assert hit.answer_id == original.answer_id
-    assert hit.answer == original.answer
-
-
 def test_controlled_false_hit_false_miss_and_out_of_scope_reuse_counts():
     false_hits = 0
     false_misses = 0
     out_of_scope_reuses = 0
 
-    cache = SemanticAnswerCache(MemoryRedis(), similarity=0.92, ttl_seconds=60, max_entries=16)
-    original = _answer("最大限额是 100 元。")
-    cache.store("app-a:collection-a", "profile", CANONICAL_VERSION, "最大限额是多少？",
-                CANONICAL_VECTOR, original)
+    # 金标预期独立于被测返回：反义问法与规范问法预期互斥，同义改写与规范问法预期一致。
+    assert GOLD_CASES["antonym"].expected != GOLD_CASES["canonical"].expected
+    assert GOLD_CASES["synonym"].expected == GOLD_CASES["canonical"].expected
 
-    if cache.lookup("app-a:collection-a", "profile", CANONICAL_VERSION, _unit(0.98)) is not None:
+    # 冷缓存：两问法各自在空缓存下走完整 RAGService.ask，先核各自正确答案。
+    for key in ("antonym", "synonym"):
+        cold_chat = GoldStandardChat()
+        cold_service, cold_store = _gold_service(
+            SemanticAnswerCache(MemoryRedis(), similarity=0.92, ttl_seconds=60, max_entries=16),
+            cold_chat,
+        )
+        cold = _ask_gold(cold_service, key)
+        assert cold.cache_hit is False
+        assert cold.answer == GOLD_CASES[key].expected
+        assert cold_chat.calls == 1
+        assert cold_store.top_chunks_calls == 1
+
+    # 预热：以规范问法写入语义缓存，确认命中路径跳过检索与生成。
+    cache = SemanticAnswerCache(MemoryRedis(), similarity=0.92, ttl_seconds=60, max_entries=16)
+    chat = GoldStandardChat()
+    service, store = _gold_service(cache, chat)
+    canonical = _ask_gold(service, "canonical")
+    assert canonical.cache_hit is False
+    assert canonical.answer == GOLD_CASES["canonical"].expected
+    assert chat.calls == 1
+    assert store.top_chunks_calls == 1
+
+    # 反义问法：固定向量余弦 0.98 >= 0.92，命中并返回旧答案，违背其互斥预期 -> 误命中。
+    antonym = _ask_gold(service, "antonym")
+    if antonym.cache_hit and antonym.answer != GOLD_CASES["antonym"].expected:
         false_hits += 1
-    if cache.lookup("app-a:collection-a", "profile", CANONICAL_VERSION, _unit(0.90)) is None:
+    assert antonym.cache_hit is True
+    assert antonym.answer_id == canonical.answer_id
+    assert antonym.answer == GOLD_CASES["canonical"].expected
+    assert antonym.answer != GOLD_CASES["antonym"].expected
+    assert chat.calls == 1
+    assert store.top_chunks_calls == 1
+
+    # 同义问法：固定向量余弦 0.90 < 0.92，未命中后重生成且答案正确 -> 漏命中（阴性结果）。
+    synonym = _ask_gold(service, "synonym")
+    if synonym.cache_hit is False and synonym.answer == GOLD_CASES["synonym"].expected:
         false_misses += 1
+    assert synonym.cache_hit is False
+    assert synonym.answer_id != canonical.answer_id
+    assert synonym.answer == GOLD_CASES["synonym"].expected
+    assert chat.calls == 2
+    assert store.top_chunks_calls == 2
+
+    # 越界复用：直接命名空间维度 + 服务层单因素矩阵，均不得复用旧答案/越界证据。
+    direct = SemanticAnswerCache(MemoryRedis(), similarity=0.92, ttl_seconds=60, max_entries=16)
+    direct.store("app-a:collection-a", "profile", CANONICAL_VERSION,
+                 GOLD_CASES["canonical"].question, list(GOLD_CASES["canonical"].vector),
+                 _answer(GOLD_CASES["canonical"].expected))
 
     for namespace in (
         ("app-b:collection-a", "profile", CANONICAL_VERSION),
@@ -361,7 +534,7 @@ def test_controlled_false_hit_false_miss_and_out_of_scope_reuse_counts():
         ("app-a:collection-a", "other-profile", CANONICAL_VERSION),
         ("app-a:collection-a", "profile:chat-v2", CANONICAL_VERSION),
     ):
-        if cache.lookup(*namespace, CANONICAL_VECTOR) is not None:
+        if direct.lookup(*namespace, list(GOLD_CASES["canonical"].vector)) is not None:
             out_of_scope_reuses += 1
 
     for _factor, baseline_overrides, variation_overrides in MATRIX_CASES:
@@ -369,6 +542,7 @@ def test_controlled_false_hit_false_miss_and_out_of_scope_reuse_counts():
         variation_scope = variation_overrides.get("scope", CANONICAL_SCOPE)
         if (variation.cache_hit
                 or variation.answer_id == baseline.answer_id
+                or variation.answer == baseline.answer
                 or any(item.scope_id != variation_scope.id for item in variation.evidence)):
             out_of_scope_reuses += 1
 
