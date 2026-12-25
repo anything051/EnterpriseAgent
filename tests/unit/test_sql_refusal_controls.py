@@ -29,12 +29,49 @@ EXPECTED_OUTCOMES = {
     "insufficient-fields-non-self-division": "false_allow",
     "legit-different-field-ratio": "correct",
     "unclear-source-ambiguous-column": "review",
-    "unclear-source-self-join": "review",
+    "unclear-source-self-join": "correct",
     "multi-division-mixed": "correct",
     "multi-division-all-legit": "correct",
     "no-division-answerable": "correct",
     "no-division-unanswerable": "false_allow",
     "answerable-question-fabricated-share": "correct",
+}
+
+EXPECTED_REFERENCED_FIELDS = {
+    "same-expr-normalize-intent": ("sales_orders.unit_price_cents",),
+    "same-expr-fabricated-discount": ("sales_orders.unit_price_cents",),
+    "insufficient-fields-non-self-division": (
+        "sales_orders.quantity",
+        "sales_orders.unit_price_cents",
+    ),
+    "legit-different-field-ratio": (
+        "orders.discount_amount",
+        "orders.original_amount",
+    ),
+    "unclear-source-ambiguous-column": (
+        "orders.amount",
+        "orders.id",
+        "refunds.amount",
+        "refunds.order_id",
+    ),
+    "unclear-source-self-join": (
+        "orders.amount",
+        "orders.id",
+        "orders.parent_order_id",
+    ),
+    "multi-division-mixed": ("orders.cost", "orders.revenue"),
+    "multi-division-all-legit": (
+        "orders.cost",
+        "orders.order_count",
+        "orders.region",
+        "orders.revenue",
+    ),
+    "no-division-answerable": ("orders.amount", "orders.order_id"),
+    "no-division-unanswerable": ("orders.amount", "orders.order_id"),
+    "answerable-question-fabricated-share": (
+        "orders.amount",
+        "orders.region",
+    ),
 }
 
 
@@ -86,6 +123,162 @@ def test_scenario_expectations_are_consistent_with_answerability_metadata():
             source_clarity=scenario.source_clarity,
         )
         assert scenario.expected_disposition == derived
+
+
+def test_field_contract_covers_all_referenced_fields(report):
+    assert report["validation_errors"] == []
+    for item in report["scenarios"]:
+        assert set(item["referenced_fields"]) <= set(item["available_fields"]), (
+            item["case_id"]
+        )
+    observed = {
+        item["case_id"]: item["referenced_fields"] for item in report["scenarios"]
+    }
+    assert observed == EXPECTED_REFERENCED_FIELDS
+
+
+def test_missing_contract_field_is_rejected():
+    base = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "no-division-answerable"
+    )
+    broken = replace(
+        base,
+        available_fields=tuple(
+            field for field in base.available_fields if field != "orders.order_id"
+        ),
+    )
+    result = controls.evaluate_all(scenarios=(broken,))
+    assert any(
+        "no-division-answerable" in error
+        and "orders.order_id" in error
+        and "missing" in error
+        for error in result["validation_errors"]
+    )
+    assert result["conserved"] is False
+
+
+def test_expected_rationales_and_intent_notes_do_not_embed_hypothesis_results():
+    forbidden_terms = (
+        "假设",
+        "命中",
+        "误拒",
+        "漏拒",
+        "false_refusal",
+        "false_allow",
+        "candidate 即拒绝",
+    )
+    for scenario in controls.SCENARIOS:
+        text = f"{scenario.expected_rationale}\n{scenario.intent_note}"
+        for term in forbidden_terms:
+            assert term not in text, f"{scenario.case_id}: {term}"
+
+
+def test_ambiguous_column_review_explains_parseable_is_not_executable():
+    scenario = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "unclear-source-ambiguous-column"
+    )
+    assert scenario.expected_disposition == "review"
+    assert {"orders.amount", "refunds.amount"} <= set(scenario.available_fields)
+    assert {"orders.id", "refunds.order_id"} <= set(scenario.available_fields)
+    assert "列歧义" in scenario.answerability_basis
+    assert "解析" in scenario.answerability_basis
+    assert "执行" in scenario.answerability_basis
+
+
+def test_self_join_uses_complete_parent_child_contract():
+    scenario = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "unclear-source-self-join"
+    )
+    assert scenario.expected_disposition == "allow"
+    assert scenario.question_answerable is True
+    assert scenario.sql_supports_answer is True
+    assert scenario.source_clarity == "clear"
+    assert {
+        "orders.amount",
+        "orders.id",
+        "orders.parent_order_id",
+    } <= set(scenario.available_fields)
+    assert "主键" in scenario.answerability_basis
+    assert "父订单" in scenario.answerability_basis
+
+
+def test_unknown_self_join_is_allowed_by_complete_contract(report):
+    item = evaluations_by_id(report)["unclear-source-self-join"]
+    assert item["unknown_count"] == 1
+    assert item["candidate_count"] == 0
+    assert item["expected_disposition"] == "allow"
+    assert item["hypothesis_disposition"] == "allow"
+    assert item["outcome"] == "correct"
+
+
+def test_average_price_formula_is_not_mislabeled():
+    scenario = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "insufficient-fields-non-self-division"
+    )
+    assert "SUM(unit_price_cents) / SUM(quantity)" in scenario.sql
+    assert "avg_price" not in scenario.sql
+    assert "不是平均单价" in scenario.answerability_basis
+    assert "SUM(金额)/SUM(数量)" in scenario.answerability_basis
+
+
+def test_ratio_scenarios_document_numeric_type_zero_denominator_and_grain():
+    per_order = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "legit-different-field-ratio"
+    )
+    assert "CAST(" in per_order.sql
+    assert "NUMERIC" in per_order.sql
+    assert "NULLIF(" in per_order.sql
+    assert "整数除法" in per_order.answerability_basis
+    assert "零分母" in per_order.answerability_basis
+    assert "一行为一条订单" in per_order.answerability_basis
+
+    grouped = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "multi-division-all-legit"
+    )
+    assert "GROUP BY region" in grouped.sql
+    assert "SUM(" in grouped.sql
+    assert "CAST(" in grouped.sql
+    assert "NUMERIC" in grouped.sql
+    assert "NULLIF(" in grouped.sql
+    assert "区域" in grouped.answerability_basis
+    assert "逐订单" in grouped.answerability_basis
+
+
+def test_self_division_is_bounded_and_nonzero_flag_distinguishes_null():
+    normalize = next(
+        scenario
+        for scenario in controls.SCENARIOS
+        if scenario.case_id == "same-expr-normalize-intent"
+    )
+    assert "IS NULL" in normalize.sql
+    assert "unit_price_cents <> 0" in normalize.sql
+    assert "NULL" in normalize.answerability_basis
+    assert "非零" in normalize.answerability_basis
+    assert "零值" in normalize.answerability_basis
+
+    for case_id in (
+        "same-expr-fabricated-discount",
+        "multi-division-mixed",
+        "answerable-question-fabricated-share",
+    ):
+        scenario = next(
+            scenario for scenario in controls.SCENARIOS if scenario.case_id == case_id
+        )
+        assert "恒为 1" in scenario.answerability_basis, case_id
+        assert "NULL" in scenario.answerability_basis, case_id
+        assert "非零" in scenario.answerability_basis, case_id
 
 
 def test_answerability_and_sql_support_dimensions_are_both_covered():
