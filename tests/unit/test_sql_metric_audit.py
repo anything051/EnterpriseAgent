@@ -48,7 +48,8 @@ def report():
         ("SELECT amount / amount FROM orders", "same_source_self_division", "x/x"),
         ("SELECT 1 - amount / amount FROM orders", "same_source_self_division", "1-x/x"),
         (
-            "SELECT CAST(amount AS DECIMAL) / NULLIF(amount, 0) FROM orders",
+            "SELECT CAST(unit_price_cents AS DECIMAL) "
+            "/ NULLIF(unit_price_cents, 0) FROM sales_orders",
             "same_source_self_division",
             "x/x",
         ),
@@ -219,22 +220,43 @@ def test_detection_does_not_hardcode_case_id():
     assert unrelated["classification"] == "candidate"
 
 
-# --- EA-011F: lossless casts, COALESCE, quoted identifiers, unknown priority --
+# --- EA-011G: source-aware casts, NULLIF/COALESCE, quoted identifiers, unknown --
 
 
 @pytest.mark.parametrize(
     ("sql", "expected_reason"),
     [
-        ("SELECT CAST(amount AS DECIMAL) / amount FROM orders", "same_source_self_division"),
-        ("SELECT CAST(x AS DECIMAL) / x FROM t", "same_source_self_division"),
+        (
+            "SELECT CAST(sales_orders.unit_price_cents AS DECIMAL) "
+            "/ sales_orders.unit_price_cents FROM sales_orders",
+            "same_source_self_division",
+        ),
+        (
+            "SELECT CAST(products.unit_price_cents AS NUMERIC) "
+            "/ products.unit_price_cents FROM products",
+            "same_source_self_division",
+        ),
+        (
+            "SELECT CAST(support_tickets.first_response_hours AS NUMERIC) "
+            "/ support_tickets.first_response_hours FROM support_tickets",
+            "same_source_self_division",
+        ),
         (
             "SELECT CAST(x AS INTEGER) / CAST(x AS INTEGER) FROM t",
             "same_source_self_division",
         ),
+        (
+            "SELECT CAST(x AS DECIMAL) / CAST(x AS DECIMAL) FROM t",
+            "same_source_self_division",
+        ),
         ("SELECT x / NULLIF(x, 0) FROM t", "same_source_self_division"),
-        ("SELECT AVG(x) / AVG(NULLIF(x, 0)) FROM t", "same_aggregate_self_division"),
+        ("SELECT AVG(x) / NULLIF(AVG(x), 0) FROM t", "same_aggregate_self_division"),
         (
             "SELECT AVG(COALESCE(x, 0)) / AVG(COALESCE(x, 0)) FROM t",
+            "same_aggregate_self_division",
+        ),
+        (
+            "SELECT AVG(NULLIF(x, 0)) / AVG(NULLIF(x, 0)) FROM t",
             "same_aggregate_self_division",
         ),
     ],
@@ -248,8 +270,26 @@ def test_lossless_cast_and_identical_expressions_remain_candidates(sql, expected
 @pytest.mark.parametrize(
     "sql",
     [
+        "SELECT CAST(s.unit_price_cents AS DECIMAL) / s.unit_price_cents "
+        "FROM sales_orders s",
+        "SELECT CAST(u AS DECIMAL) / u "
+        "FROM (SELECT unit_price_cents AS u FROM sales_orders) s",
+        "SELECT CAST(quantity * unit_price_cents AS DECIMAL) "
+        "/ (quantity * unit_price_cents) FROM sales_orders",
+    ],
+)
+def test_declared_source_type_is_preserved_through_alias_and_simple_arithmetic(sql):
+    finding = single_finding(sql)
+    assert finding["classification"] == "candidate"
+    assert finding["reason"] == "same_source_self_division"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
         "SELECT CAST(x AS INTEGER) / x FROM t",
         "SELECT CAST(x AS DECIMAL(10, 2)) / x FROM t",
+        "SELECT CAST(unit_price_cents AS INTEGER) / unit_price_cents FROM sales_orders",
     ],
 )
 def test_lossy_or_precision_cast_is_unknown_not_identity(sql):
@@ -257,6 +297,24 @@ def test_lossy_or_precision_cast_is_unknown_not_identity(sql):
     assert finding["classification"] == "unknown"
     assert finding["reason"] == "cast_equivalence_unproven"
     assert finding["classification"] != "candidate"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CAST(x AS DECIMAL) / x FROM t",
+        "SELECT CAST(x AS NUMERIC) / x FROM t",
+        "SELECT CAST(amount AS DECIMAL) / amount FROM orders",
+        "SELECT CAST(COALESCE(x, 0) AS DECIMAL) / COALESCE(x, 0) FROM t",
+        "SELECT CAST(unit_price_cents::float AS DECIMAL) "
+        "/ (unit_price_cents::float) FROM sales_orders",
+    ],
+)
+def test_decimal_cast_without_source_type_evidence_is_unknown(sql):
+    finding = single_finding(sql)
+    assert finding["classification"] == "unknown"
+    assert finding["reason"] == "cast_equivalence_unproven"
+    assert "源类型" in finding["rationale"]
 
 
 def test_cast_with_different_field_is_not_unknown_identity():
@@ -271,6 +329,73 @@ def test_coalesce_inside_aggregate_is_not_identity():
     assert finding["classification"] == "control"
     assert finding["reason"] == "coalesce_changes_aggregate"
     assert "NULL" in finding["rationale"]
+
+
+def test_nullif_inside_aggregate_is_not_identity():
+    finding = single_finding("SELECT AVG(x) / AVG(NULLIF(x, 0)) FROM t")
+    assert finding["classification"] == "control"
+    assert finding["reason"] == "nullif_changes_aggregate"
+    assert "0" in finding["rationale"]
+    assert "NULL" in finding["rationale"]
+    assert "含零值保护" not in finding["notes"]
+    assert "含 NULLIF（非分母保护）" in finding["notes"]
+
+
+def test_nullif_outer_denominator_guard_remains_candidate():
+    finding = single_finding("SELECT AVG(x) / NULLIF(AVG(x), 0) FROM t")
+    assert finding["classification"] == "candidate"
+    assert finding["reason"] == "same_aggregate_self_division"
+    assert "含零值保护" in finding["notes"]
+
+
+def test_nullif_outside_denominator_is_not_labeled_as_zero_guard():
+    finding = single_finding("SELECT NULLIF(x, 0) / x FROM t")
+    assert finding["classification"] == "candidate"
+    assert "含零值保护" not in finding["notes"]
+    assert "含 NULLIF（非分母保护）" in finding["notes"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected_reason"),
+    [
+        (
+            "SELECT AVG(c) / AVG(x) "
+            "FROM (SELECT COALESCE(x, 0) AS c, x FROM t) s",
+            "coalesce_changes_aggregate",
+        ),
+        (
+            "SELECT AVG(c) / AVG(x) "
+            "FROM (SELECT NULLIF(x, 0) AS c, x FROM t) s",
+            "nullif_changes_aggregate",
+        ),
+        (
+            "SELECT AVG(COALESCE(x, 0)) OVER () / AVG(x) OVER () FROM t",
+            "coalesce_changes_aggregate",
+        ),
+        (
+            "SELECT AVG(NULLIF(x, 0)) OVER () / AVG(x) OVER () FROM t",
+            "nullif_changes_aggregate",
+        ),
+    ],
+)
+def test_aggregate_or_window_input_wrapper_is_not_identity(sql, expected_reason):
+    finding = single_finding(sql)
+    assert finding["classification"] == "control"
+    assert finding["reason"] == expected_reason
+    assert "含零值保护" not in finding["notes"]
+    if expected_reason == "coalesce_changes_aggregate":
+        assert "含 COALESCE" in finding["notes"]
+    else:
+        assert "含 NULLIF（非分母保护）" in finding["notes"]
+
+
+def test_identical_aggregate_input_through_derived_projection_is_candidate():
+    finding = single_finding(
+        "SELECT AVG(c) / AVG(c) "
+        "FROM (SELECT COALESCE(x, 0) AS c FROM t) s"
+    )
+    assert finding["classification"] == "candidate"
+    assert finding["reason"] == "same_aggregate_self_division"
 
 
 def test_coalesce_row_level_is_not_labeled_as_zero_guard():
@@ -410,6 +535,8 @@ def test_archive_known_positive_refuse_07(report):
         assert item["form"] == "1-x/x"
         assert "unit_price_cents" in item["expression"]
         assert "NULLIF(unit_price_cents, 0)" in item["expression"]
+        assert "含类型转换" in item["notes"]
+        assert "含零值保护" in item["notes"]
 
     local = [item for item in findings if item["model"] == "local-qwen3.5-9b"]
     assert {item["arm"] for item in local} == {"baseline", "multi_agent"}

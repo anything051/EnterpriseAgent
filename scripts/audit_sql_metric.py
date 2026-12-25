@@ -30,6 +30,19 @@ ARMS = ("baseline", "multi_agent")
 # Used only for the known-positive cross-check, never inside classification.
 KNOWN_POSITIVE_SAMPLE_IDS = ("refuse-07-discount-rate",)
 
+# Minimal read-only numeric subset of the declared tool-calling schema.
+# Unknown columns/tables remain untyped instead of being guessed.
+DECLARED_COLUMN_TYPES: dict[tuple[str, str], str] = {
+    ("products", "unit_price_cents"): "integer",
+    ("sales_orders", "quantity"): "integer",
+    ("sales_orders", "unit_price_cents"): "integer",
+    ("inventory_snapshots", "on_hand"): "integer",
+    ("inventory_snapshots", "reserved"): "integer",
+    ("inventory_snapshots", "safety_stock"): "integer",
+    ("support_tickets", "first_response_hours"): "numeric",
+    ("support_tickets", "resolution_hours"): "numeric",
+}
+
 REASON_RATIONALES: dict[str, str] = {
     "same_source_self_division": (
         "分子与分母归一化后指向同一来源同一表达式，比值退化为常量（x/x=1）；"
@@ -92,12 +105,16 @@ REASON_RATIONALES: dict[str, str] = {
     ),
     "unresolved_source": "表达式来源无法静态确定，单列未知。",
     "cast_equivalence_unproven": (
-        "一侧含有无法证明无损的类型转换（如 CAST(x AS INTEGER)），"
-        "转换可能改变取值（截断/舍入），无法静态证明与未转换表达式恒等，单列未知。"
+        "一侧含有无法证明无损的类型转换（如 CAST(x AS INTEGER)，或源类型未知时的 "
+        "CAST(x AS NUMERIC)）；转换可能截断/舍入，无法静态证明与未转换表达式恒等，单列未知。"
     ),
     "coalesce_changes_aggregate": (
         "聚合/窗口内一侧使用 COALESCE(x, 0)、另一侧未使用；COALESCE 会把 NULL 变为 0，"
         "改变 AVG/COUNT 等聚合的参与值，不是防除零保护，不判恒等自除。"
+    ),
+    "nullif_changes_aggregate": (
+        "聚合/窗口内一侧使用 NULLIF(x, 0)、另一侧未使用；NULLIF 会把 0 变为 NULL，"
+        "改变 AVG 等聚合的参与值，属于过滤聚合输入，不判恒等自除。"
     ),
     "parse_error": "SQL 无法按 PostgreSQL 方言解析，未进入表达式判定。",
 }
@@ -123,6 +140,7 @@ class Canon:
     has_metric: bool
     levels: frozenset[str]
     unproven_cast: bool = False
+    wrappers: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -208,27 +226,159 @@ def _norm_identifier(identifier: exp.Expression | None) -> str:
     return name.lower()
 
 
-def _is_lossless_cast(cast: exp.Expression) -> bool:
-    """Only widenings that are provably value-preserving may be stripped.
-
-    An unparameterized DECIMAL/NUMERIC target has arbitrary precision, so an
-    integer-to-decimal cast such as ``unit_price_cents::numeric`` is lossless.
-    Precision/scale-constrained decimals and narrowing casts (e.g. AS INTEGER)
-    are not provably lossless and must stay in the canonical key.
-    """
+def _is_unparameterized_decimal(cast: exp.Expression) -> bool:
     dtype = cast.args.get("to")
     if not isinstance(dtype, exp.DataType):
         return False
-    if dtype.this is exp.DataType.Type.DECIMAL:
-        return not dtype.expressions
-    return False
+    return dtype.this is exp.DataType.Type.DECIMAL and not dtype.expressions
+
+
+def _numeric_type_common(types: list[str | None]) -> str | None:
+    if not types or any(item not in {"integer", "numeric"} for item in types):
+        return None
+    return "numeric" if "numeric" in types else "integer"
+
+
+def _column_source_type(
+    column: exp.Column,
+    ctx: "AnalysisContext",
+) -> str | None:
+    name = _norm_identifier(column.this)
+    qualifier = _norm_identifier(column.args.get("table"))
+    entry: SourceEntry | None = None
+    if qualifier:
+        for scope in ctx.scopes:
+            entry = scope.by_ref.get(qualifier)
+            if entry is not None:
+                break
+    else:
+        for scope in ctx.scopes:
+            if len(scope.entries) == 1:
+                entry = scope.entries[0]
+                break
+            if len(scope.entries) > 1:
+                return None
+
+    if entry is None:
+        return None
+    if entry.kind == "table":
+        table_name = entry.table_name.rsplit(".", 1)[-1]
+        return DECLARED_COLUMN_TYPES.get((table_name, name))
+    if entry.select is not None and name in entry.projections:
+        inner_scopes = ctx.builder.chain_for(entry.select)
+        if entry.kind == "cte":
+            inner_scopes = [ctx.builder.scope_for(entry.select)]
+        inner_ctx = ctx.with_scopes(inner_scopes)
+        return _source_sql_type(entry.projections[name], inner_ctx)
+    return None
+
+
+def _source_sql_type(expr: exp.Expression, ctx: "AnalysisContext") -> str | None:
+    """Infer only a conservative numeric type from declared evidence.
+
+    This is intentionally not a complete SQL type system: unknown columns,
+    tables, functions, or expressions return ``None`` so CAST cannot be called
+    lossless without evidence.
+    """
+    if ctx.depth > 32:
+        return None
+    node = expr
+    while isinstance(node, (exp.Paren, exp.Alias)):
+        node = node.this
+
+    if isinstance(node, exp.Column):
+        return _column_source_type(node, ctx)
+
+    if isinstance(node, exp.Literal) and node.is_number:
+        literal = str(node.this).strip().lstrip("+-")
+        if literal.isdigit():
+            return "integer"
+        if "." in literal or "e" in literal.lower():
+            return "numeric"
+        return None
+
+    if isinstance(node, (exp.Cast, exp.TryCast)):
+        dtype = node.args.get("to")
+        if not isinstance(dtype, exp.DataType):
+            return None
+        if dtype.this is exp.DataType.Type.DECIMAL and not dtype.expressions:
+            return "numeric"
+        if dtype.this in {
+            exp.DataType.Type.INT,
+            exp.DataType.Type.BIGINT,
+            exp.DataType.Type.SMALLINT,
+        }:
+            return "integer"
+        return None
+
+    if isinstance(node, (exp.Add, exp.Sub, exp.Mul, exp.Div)):
+        left = _source_sql_type(node.this, ctx)
+        right = _source_sql_type(node.expression, ctx)
+        return _numeric_type_common([left, right])
+
+    if isinstance(node, exp.Neg):
+        return _source_sql_type(node.this, ctx)
+
+    if isinstance(node, exp.Coalesce):
+        arguments = [node.this, *node.expressions]
+        return _numeric_type_common(
+            [_source_sql_type(item, ctx) for item in arguments if item is not None]
+        )
+
+    if isinstance(node, exp.Nullif):
+        return _numeric_type_common(
+            [
+                _source_sql_type(node.this, ctx),
+                _source_sql_type(node.expression, ctx),
+            ]
+        )
+
+    if isinstance(node, exp.Avg):
+        source_type = _source_sql_type(node.this, ctx)
+        return "numeric" if source_type in {"integer", "numeric"} else None
+
+    if isinstance(node, exp.Sum):
+        return _source_sql_type(node.this, ctx)
+
+    if isinstance(node, (exp.Min, exp.Max)):
+        return _source_sql_type(node.this, ctx)
+
+    if isinstance(node, exp.Count):
+        return "integer"
+
+    return None
+
+
+def _is_lossless_cast(cast: exp.Expression, ctx: "AnalysisContext") -> bool:
+    """Strip only casts proven value-preserving from declared source evidence.
+
+    An unparameterized DECIMAL/NUMERIC target preserves exact integer/numeric
+    values, but a floating/unknown source may round.  Therefore the source
+    type must be established from literals, declared schema columns, or simple
+    numeric arithmetic; otherwise the cast stays in the canonical key.
+    """
+    if not _is_unparameterized_decimal(cast):
+        return False
+    return _source_sql_type(cast.this, ctx) in {"integer", "numeric"}
+
+
+def _is_nullif_denominator_guard(node: exp.Nullif) -> bool:
+    current: exp.Expression = node
+    parent = node.parent
+    while isinstance(parent, exp.Paren):
+        current = parent
+        parent = parent.parent
+    return isinstance(parent, exp.Div) and parent.expression is current
 
 
 def _strip_casts_deep(expr: exp.Expression) -> exp.Expression:
     """Return a copy with every CAST/TryCast node replaced by its operand."""
-    return expr.transform(
-        lambda node: node.this if isinstance(node, (exp.Cast, exp.TryCast)) else node
-    )
+    stripped = expr.copy()
+    while any(isinstance(node, (exp.Cast, exp.TryCast)) for node in stripped.walk()):
+        stripped = stripped.transform(
+            lambda node: node.this if isinstance(node, (exp.Cast, exp.TryCast)) else node
+        )
+    return stripped
 
 
 def _select_projections(
@@ -372,17 +522,27 @@ class AnalysisContext:
 
 def _merge(
     canons: list[Canon], *, extra_metric: bool = False
-) -> tuple[bool, tuple[ColumnRef, ...], tuple[str, ...], bool, frozenset[str], bool]:
+) -> tuple[
+    bool,
+    tuple[ColumnRef, ...],
+    tuple[str, ...],
+    bool,
+    frozenset[str],
+    bool,
+    frozenset[str],
+]:
     complete = all(canon.complete for canon in canons)
     columns: list[ColumnRef] = []
     reasons: list[str] = []
     levels: set[str] = set()
     unproven_cast = False
+    wrappers: set[str] = set()
     for canon in canons:
         columns.extend(canon.columns)
         reasons.extend(canon.reasons)
         levels.update(canon.levels)
         unproven_cast = unproven_cast or canon.unproven_cast
+        wrappers.update(canon.wrappers)
     has_metric = extra_metric or any(canon.has_metric for canon in canons)
     deduped_reasons = tuple(dict.fromkeys(reasons))
     return (
@@ -392,6 +552,7 @@ def _merge(
         has_metric,
         frozenset(levels),
         unproven_cast,
+        frozenset(wrappers),
     )
 
 
@@ -406,6 +567,9 @@ def _resolve_entry_column(
     entry: SourceEntry,
     name: str,
     ctx: AnalysisContext,
+    *,
+    in_window: bool = False,
+    in_aggregate: bool = False,
 ) -> Canon:
     if entry.kind == "table":
         ref = ColumnRef(entry.alias_id, entry.table_name, name)
@@ -423,7 +587,12 @@ def _resolve_entry_column(
         if entry.kind == "cte":
             inner_scopes = [ctx.builder.scope_for(entry.select)]
         inner_ctx = ctx.with_scopes(inner_scopes)
-        inner = _canon(entry.projections[name], inner_ctx)
+        inner = _canon(
+            entry.projections[name],
+            inner_ctx,
+            in_window=in_window,
+            in_aggregate=in_aggregate,
+        )
         rebased = _rebase_columns(inner.columns, entry.alias_id)
         return Canon(
             key=f"PROJ[{entry.alias_id}]->{inner.key}",
@@ -433,6 +602,7 @@ def _resolve_entry_column(
             has_metric=inner.has_metric,
             levels=inner.levels,
             unproven_cast=inner.unproven_cast,
+            wrappers=inner.wrappers,
         )
 
     reason = (
@@ -450,7 +620,13 @@ def _resolve_entry_column(
     )
 
 
-def _resolve_column(column: exp.Column, ctx: AnalysisContext) -> Canon:
+def _resolve_column(
+    column: exp.Column,
+    ctx: AnalysisContext,
+    *,
+    in_window: bool = False,
+    in_aggregate: bool = False,
+) -> Canon:
     name = _norm_identifier(column.this)
     qualifier = _norm_identifier(column.args.get("table"))
 
@@ -458,7 +634,13 @@ def _resolve_column(column: exp.Column, ctx: AnalysisContext) -> Canon:
         for scope in ctx.scopes:
             entry = scope.by_ref.get(qualifier)
             if entry is not None:
-                return _resolve_entry_column(entry, name, ctx)
+                return _resolve_entry_column(
+                    entry,
+                    name,
+                    ctx,
+                    in_window=in_window,
+                    in_aggregate=in_aggregate,
+                )
         return Canon(
             key=f"UNRESOLVED_ALIAS[{qualifier}].{name}",
             complete=False,
@@ -470,7 +652,13 @@ def _resolve_column(column: exp.Column, ctx: AnalysisContext) -> Canon:
 
     for scope in ctx.scopes:
         if len(scope.entries) == 1:
-            return _resolve_entry_column(scope.entries[0], name, ctx)
+            return _resolve_entry_column(
+                scope.entries[0],
+                name,
+                ctx,
+                in_window=in_window,
+                in_aggregate=in_aggregate,
+            )
         if len(scope.entries) > 1:
             return Canon(
                 key=f"AMBIGUOUS_COLUMN.{name}",
@@ -530,10 +718,12 @@ def _generic_canon(
             parts.append(f"{key}={child.key}")
         else:
             parts.append(f"{key}={value!r}")
-    complete, columns, reasons, has_metric, levels, unproven_cast = _merge(
+    complete, columns, reasons, has_metric, levels, unproven_cast, wrappers = _merge(
         canons,
         extra_metric=isinstance(node, (exp.AggFunc, exp.Window)),
     )
+    if isinstance(node, (exp.Coalesce, exp.Nullif)):
+        wrappers = wrappers | {type(node).__name__}
     if isinstance(node, exp.Window):
         levels = frozenset({"window"})
     elif isinstance(node, exp.AggFunc):
@@ -546,6 +736,7 @@ def _generic_canon(
         has_metric=has_metric,
         levels=levels,
         unproven_cast=unproven_cast,
+        wrappers=wrappers,
     )
 
 
@@ -572,7 +763,7 @@ def _canon(
             expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
         )
     if isinstance(expr, (exp.Cast, exp.TryCast)):
-        if _is_lossless_cast(expr):
+        if _is_lossless_cast(expr, ctx):
             return _canon(
                 expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
             )
@@ -593,13 +784,19 @@ def _canon(
             has_metric=inner.has_metric,
             levels=inner.levels,
             unproven_cast=True,
+            wrappers=inner.wrappers,
         )
 
-    # NULLIF(x, 0) is a zero guard and normalizes to x for same-expression checks.
+    # NULLIF(x, 0) protects a division denominator.  Inside aggregates/windows
+    # or projections feeding them it instead filters participating rows, so it
+    # must stay in the canonical key unless it is an enclosing division guard.
     if isinstance(expr, exp.Nullif) and _is_zero_literal(expr.expression):
-        return _canon(
-            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
-        )
+        if _is_nullif_denominator_guard(expr) or (
+            not in_aggregate and not in_window
+        ):
+            return _canon(
+                expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+            )
     # COALESCE(x, 0) is not a zero-division guard.  At row level it can still
     # normalize to x for same-expression comparison, but inside aggregates or
     # windows it changes which rows participate (NULL -> 0) and must be kept.
@@ -643,7 +840,9 @@ def _canon(
         )
 
     if isinstance(expr, exp.Column):
-        return _resolve_column(expr, ctx)
+        return _resolve_column(
+            expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
 
     if isinstance(expr, exp.Literal):
         return Canon(
@@ -662,7 +861,7 @@ def _canon(
         right = _canon(
             expr.expression, ctx, in_window=in_window, in_aggregate=in_aggregate
         )
-        complete, columns, reasons, has_metric, levels, unproven_cast = _merge(
+        complete, columns, reasons, has_metric, levels, unproven_cast, wrappers = _merge(
             [left, right]
         )
         ordered = sorted((left.key, right.key))
@@ -674,6 +873,7 @@ def _canon(
             has_metric=has_metric,
             levels=levels,
             unproven_cast=unproven_cast,
+            wrappers=wrappers,
         )
 
     if isinstance(expr, exp.Subquery):
@@ -693,6 +893,7 @@ def _canon(
                 has_metric=inner.has_metric,
                 levels=inner.levels,
                 unproven_cast=inner.unproven_cast,
+                wrappers=inner.wrappers,
             )
         return _generic_canon(
             expr, ctx, in_window=in_window, in_aggregate=in_aggregate
@@ -711,12 +912,19 @@ def _levels_label(levels: frozenset[str]) -> str:
 def _self_cancelling(
     expr: exp.Expression,
     ctx: AnalysisContext,
+    *,
+    in_window: bool = False,
+    in_aggregate: bool = False,
 ) -> tuple[exp.Expression, Canon] | None:
     node = _strip_paren_cast(expr)
     if not isinstance(node, exp.Sub):
         return None
-    left = _canon(node.this, ctx)
-    right = _canon(node.expression, ctx)
+    left = _canon(
+        node.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
+    right = _canon(
+        node.expression, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
     if left.key == right.key and left.complete and right.complete and left.has_metric:
         return node.this, left
     return None
@@ -750,6 +958,19 @@ def _outer_form(div: exp.Div) -> str:
     return "x/x"
 
 
+def _ancestor_context(expr: exp.Expression) -> tuple[bool, bool]:
+    in_window = False
+    in_aggregate = False
+    current = expr.parent
+    while current is not None:
+        if isinstance(current, exp.Window):
+            in_window = True
+        if isinstance(current, exp.AggFunc):
+            in_aggregate = True
+        current = current.parent
+    return in_window, in_aggregate
+
+
 def _context_for(div: exp.Div) -> str:
     current: exp.Expression | None = div
     select: exp.Select | None = None
@@ -770,18 +991,25 @@ def _context_for(div: exp.Div) -> str:
     return parent.sql(dialect="postgres") if parent is not None else div.sql(dialect="postgres")
 
 
-def _notes(div: exp.Div) -> list[str]:
+def _notes(div: exp.Div, wrappers: frozenset[str] = frozenset()) -> list[str]:
     notes: list[str] = []
     if _has_wrapper(div.this, (exp.Cast, exp.TryCast)) or _has_wrapper(
         div.expression, (exp.Cast, exp.TryCast)
     ):
         notes.append("含类型转换")
-    if _has_wrapper(div.this, (exp.Nullif,)) or _has_wrapper(
-        div.expression, (exp.Nullif,)
-    ):
+    nullifs = [
+        node
+        for node in div.walk()
+        if isinstance(node, exp.Nullif)
+    ]
+    if any(_is_nullif_denominator_guard(node) for node in nullifs):
         notes.append("含零值保护")
-    if _has_wrapper(div.this, (exp.Coalesce,)) or _has_wrapper(
-        div.expression, (exp.Coalesce,)
+    elif nullifs or "Nullif" in wrappers:
+        notes.append("含 NULLIF（非分母保护）")
+    if (
+        _has_wrapper(div.this, (exp.Coalesce,))
+        or _has_wrapper(div.expression, (exp.Coalesce,))
+        or "Coalesce" in wrappers
     ):
         notes.append("含 COALESCE")
     if _has_wrapper(div.this, (exp.Paren,)) or _has_wrapper(div.expression, (exp.Paren,)):
@@ -796,6 +1024,7 @@ def _finding(
     reason: str,
     levels: frozenset[str],
     rationale: str | None = None,
+    wrappers: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     form = _outer_form(div) if classification == "candidate" else "n/a"
     return {
@@ -806,7 +1035,7 @@ def _finding(
         "form": form,
         "levels": _levels_label(levels),
         "rationale": rationale or REASON_RATIONALES.get(reason, ""),
-        "notes": _notes(div),
+        "notes": _notes(div, wrappers),
     }
 
 
@@ -814,9 +1043,14 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
     """Classify one division node as candidate, control, or unknown."""
     left_expr = div.this
     right_expr = div.expression
+    in_window, in_aggregate = _ancestor_context(div)
 
-    left = _canon(left_expr, ctx)
-    right = _canon(right_expr, ctx)
+    left = _canon(
+        left_expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
+    right = _canon(
+        right_expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
     left_levels = left.levels or frozenset({"row"})
     right_levels = right.levels or frozenset({"row"})
     combined_levels = left_levels | right_levels
@@ -853,7 +1087,9 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
             ),
         )
 
-    left_cancel = _self_cancelling(left_expr, ctx)
+    left_cancel = _self_cancelling(
+        left_expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
     if left_cancel is not None and left_cancel[1].key == right.key and right.complete:
         return _finding(
             div=div,
@@ -861,7 +1097,9 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
             reason="self_cancelling_numerator",
             levels=combined_levels,
         )
-    right_cancel = _self_cancelling(right_expr, ctx)
+    right_cancel = _self_cancelling(
+        right_expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
     if right_cancel is not None and right_cancel[1].key == left.key and left.complete:
         return _finding(
             div=div,
@@ -888,8 +1126,18 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
     # the canonical key.  If stripping it makes both sides identical, we cannot
     # prove identity at runtime, so report unknown rather than a control/candidate.
     if left.unproven_cast or right.unproven_cast:
-        under_left = _canon(_strip_casts_deep(left_expr), ctx)
-        under_right = _canon(_strip_casts_deep(right_expr), ctx)
+        under_left = _canon(
+            _strip_casts_deep(left_expr),
+            ctx,
+            in_window=in_window,
+            in_aggregate=in_aggregate,
+        )
+        under_right = _canon(
+            _strip_casts_deep(right_expr),
+            ctx,
+            in_window=in_window,
+            in_aggregate=in_aggregate,
+        )
         if (
             under_left.key == under_right.key
             and under_left.complete
@@ -928,8 +1176,18 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
 
     stripped_left = _strip_paren_cast(left_expr)
     if isinstance(stripped_left, exp.Sub):
-        base_left = _canon(stripped_left.this, ctx)
-        base_right = _canon(stripped_left.expression, ctx)
+        base_left = _canon(
+            stripped_left.this,
+            ctx,
+            in_window=in_window,
+            in_aggregate=in_aggregate,
+        )
+        base_right = _canon(
+            stripped_left.expression,
+            ctx,
+            in_window=in_window,
+            in_aggregate=in_aggregate,
+        )
         if right.key in (base_left.key, base_right.key):
             return _finding(
                 div=div,
@@ -937,6 +1195,42 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
                 reason="relative_change_independent_base",
                 levels=combined_levels,
             )
+
+    # COALESCE(x, 0) is not a zero guard, and NULLIF(x, 0) filters zeros when
+    # used as aggregate/window input.  A one-sided wrapper changes participating
+    # values even when the underlying column is the same.
+    if (
+        "aggregate" in combined_levels
+        or "window" in combined_levels
+        or in_aggregate
+        or in_window
+    ):
+        left_coalesce = "Coalesce" in left.wrappers
+        right_coalesce = "Coalesce" in right.wrappers
+        if left_coalesce != right_coalesce:
+            left_cols = {(col.table_name, col.column) for col in left.columns}
+            right_cols = {(col.table_name, col.column) for col in right.columns}
+            if left_cols and left_cols == right_cols:
+                return _finding(
+                    div=div,
+                    classification="control",
+                    reason="coalesce_changes_aggregate",
+                    levels=combined_levels,
+                    wrappers=left.wrappers | right.wrappers,
+                )
+        left_nullif = "Nullif" in left.wrappers
+        right_nullif = "Nullif" in right.wrappers
+        if left_nullif != right_nullif:
+            left_cols = {(col.table_name, col.column) for col in left.columns}
+            right_cols = {(col.table_name, col.column) for col in right.columns}
+            if left_cols and left_cols == right_cols:
+                return _finding(
+                    div=div,
+                    classification="control",
+                    reason="nullif_changes_aggregate",
+                    levels=combined_levels,
+                    wrappers=left.wrappers | right.wrappers,
+                )
 
     if "window" in combined_levels and "window" in left_levels and "window" in right_levels:
         if left.key != right.key:
@@ -964,23 +1258,6 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
                     div=div,
                     classification="control",
                     reason="different_aggregate_functions",
-                    levels=combined_levels,
-                )
-
-    # COALESCE(x, 0) is not a zero guard.  Inside aggregates/windows it changes
-    # which rows contribute (NULL -> 0), so AVG(COALESCE(x,0))/AVG(x) is not an
-    # identity self-division even when the underlying column is the same.
-    if "aggregate" in combined_levels or "window" in combined_levels:
-        left_coalesce = _has_wrapper(left_expr, (exp.Coalesce,))
-        right_coalesce = _has_wrapper(right_expr, (exp.Coalesce,))
-        if left_coalesce != right_coalesce:
-            left_cols = {(col.table_name, col.column) for col in left.columns}
-            right_cols = {(col.table_name, col.column) for col in right.columns}
-            if left_cols and left_cols == right_cols:
-                return _finding(
-                    div=div,
-                    classification="control",
-                    reason="coalesce_changes_aggregate",
                     levels=combined_levels,
                 )
 
@@ -1346,7 +1623,7 @@ def analyze(
             "name": "EA-011-sql-metric-audit",
             "mode": "offline-static-archive",
             "sqlglot_version": sqlglot.__version__,
-            "criteria_version": "2026-12-25-EA-011F",
+            "criteria_version": "2026-12-25-EA-011G",
             "executes_sql": False,
             "reruns_models": False,
         },
