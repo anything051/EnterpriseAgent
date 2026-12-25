@@ -92,6 +92,12 @@ class SQLiteMemoryStore:
                     source_digest TEXT PRIMARY KEY,
                     deleted_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS semantic_memory_reusers (
+                    memory_id TEXT NOT NULL,
+                    source_digest TEXT NOT NULL,
+                    PRIMARY KEY (memory_id, source_digest)
+                );
                 """
             )
 
@@ -116,9 +122,18 @@ class SQLiteMemoryStore:
         return row is not None
 
     def _mark_deleted_locked(self, owner_id: str, thread_id: str, run_id: str) -> None:
+        self._mark_deleted_digest_locked(self._source_digest(owner_id, thread_id, run_id))
+
+    def _mark_deleted_digest_locked(self, source_digest: str) -> None:
         self._conn.execute(
             "INSERT OR IGNORE INTO deleted_memory_sources (source_digest, deleted_at) VALUES (?, ?)",
-            (self._source_digest(owner_id, thread_id, run_id), _iso(datetime.now(timezone.utc))),
+            (source_digest, _iso(datetime.now(timezone.utc))),
+        )
+
+    def _record_reuse_locked(self, memory_id: str, source_digest: str) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO semantic_memory_reusers (memory_id, source_digest) VALUES (?, ?)",
+            (memory_id, source_digest),
         )
 
     def is_source_deleted(self, owner_id: str, thread_id: str, run_id: str) -> bool:
@@ -252,6 +267,13 @@ class SQLiteMemoryStore:
         if active_row is not None and active_row["content"] == candidate.content and (
             active_row["valid_until"] == (_iso(candidate.valid_until) if candidate.valid_until else None)
         ):
+            if (active_row["source_thread_id"], active_row["source_run_id"]) != (
+                source_thread_id, source_run_id,
+            ):
+                self._record_reuse_locked(
+                    active_row["memory_id"],
+                    self._source_digest(owner_id, source_thread_id, source_run_id),
+                )
             return self._semantic_item(active_row), None
 
         memory_id = f"sem-{uuid4().hex}"
@@ -400,10 +422,22 @@ class SQLiteMemoryStore:
             ).fetchone()
             if row is None:
                 return False
+            reuser_digests = [
+                item["source_digest"]
+                for item in self._conn.execute(
+                    "SELECT source_digest FROM semantic_memory_reusers WHERE memory_id=?",
+                    (memory_id,),
+                ).fetchall()
+            ]
             deleted = self._conn.execute(
                 "DELETE FROM semantic_memories WHERE owner_id=? AND memory_id=?", (owner_id, memory_id)
             )
             if deleted.rowcount:
                 self._mark_deleted_locked(owner_id, row["source_thread_id"], row["source_run_id"])
+                for digest in reuser_digests:
+                    self._mark_deleted_digest_locked(digest)
+                self._conn.execute(
+                    "DELETE FROM semantic_memory_reusers WHERE memory_id=?", (memory_id,)
+                )
                 return True
             return False

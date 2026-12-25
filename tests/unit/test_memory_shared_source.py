@@ -11,7 +11,11 @@ import pytest
 
 from enterprise_rag.apps.enterprise_agent.api import create_enterprise_app
 from enterprise_rag.apps.enterprise_agent.contracts import AgentReport, TaskInput
-from enterprise_rag.apps.enterprise_agent.memory import MemoryService, SQLiteMemoryStore
+from enterprise_rag.apps.enterprise_agent.memory import (
+    FactCandidate,
+    MemoryService,
+    SQLiteMemoryStore,
+)
 from enterprise_rag.config import Settings
 
 
@@ -21,9 +25,12 @@ THREAD = "thread-shared-source"
 RUN_A = "run-shared-a"
 RUN_B = "run-shared-b"
 RUN_C = "run-shared-c"
+RUN_D = "run-shared-d"
+RUN_E = "run-shared-e"
 T0 = datetime(2026, 6, 1, 9, tzinfo=timezone.utc)
 CLOCK_NOW = datetime(2026, 6, 2, 9, tzinfo=timezone.utc)
 VALID_UNTIL = datetime(2026, 7, 1, 9, tzinfo=timezone.utc)
+VALID_UNTIL_ALT = datetime(2026, 8, 1, 9, tzinfo=timezone.utc)
 
 TARGET_KEY = "preference:response_style"
 TARGET_CONTENT = "以后回答风格是简洁"
@@ -116,6 +123,19 @@ def _facts() -> list[dict]:
     ]
 
 
+def _fact(
+    key: str,
+    content: str,
+    *,
+    kind: str = "fact",
+    valid_until: datetime | None = None,
+) -> dict:
+    payload = {"kind": kind, "fact_key": key, "content": content, "confidence": 0.9}
+    if valid_until is not None:
+        payload["valid_until"] = valid_until.isoformat()
+    return payload
+
+
 def _post_session_response(
     client: TestClient,
     token: str,
@@ -123,6 +143,7 @@ def _post_session_response(
     run_id: str,
     thread_id: str = THREAD,
     label: str | None = None,
+    facts: list[dict] | None = None,
 ):
     return client.post(
         "/agent/memories/sessions",
@@ -132,13 +153,22 @@ def _post_session_response(
             "run_id": run_id,
             "occurred_at": T0.isoformat(),
             "messages": [{"role": "user", "content": f"合成会话 {label or run_id}"}],
-            "facts": _facts(),
+            "facts": _facts() if facts is None else facts,
         },
     )
 
 
-def _post_session(client: TestClient, token: str, *, run_id: str, thread_id: str = THREAD) -> dict:
-    response = _post_session_response(client, token, run_id=run_id, thread_id=thread_id)
+def _post_session(
+    client: TestClient,
+    token: str,
+    *,
+    run_id: str,
+    thread_id: str = THREAD,
+    facts: list[dict] | None = None,
+) -> dict:
+    response = _post_session_response(
+        client, token, run_id=run_id, thread_id=thread_id, facts=facts,
+    )
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -327,6 +357,27 @@ def _markers(db_path) -> list[dict]:
         ]
 
 
+def _source_digest(owner: str, thread: str, run: str) -> str:
+    digest = sha256(b"enterprise-memory-source-v1\0")
+    for part in (owner, thread, run):
+        encoded = part.encode("utf-8")
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+    return digest.hexdigest()
+
+
+def _reuse_digests(db_path, memory_id: str) -> list[str]:
+    with sqlite3.connect(db_path) as conn:
+        return [
+            row[0]
+            for row in conn.execute(
+                "SELECT source_digest FROM semantic_memory_reusers "
+                "WHERE memory_id=? ORDER BY source_digest",
+                (memory_id,),
+            ).fetchall()
+        ]
+
+
 def _seed_shared(
     client: TestClient,
     *,
@@ -462,7 +513,7 @@ def test_shared_fact_owner_source_delete_marker_reopen_and_owner_isolation(tmp_p
     store = SQLiteMemoryStore(db_path)
     try:
         assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
-        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is True
         assert store.is_source_deleted(VIEWER_OWNER, THREAD, RUN_A) is False
         assert _store_snapshot(store, ANALYST_OWNER) == after_delete
         assert _store_snapshot(store, VIEWER_OWNER) == viewer_before
@@ -470,8 +521,16 @@ def test_shared_fact_owner_source_delete_marker_reopen_and_owner_isolation(tmp_p
         store.close()
 
     markers = _markers(db_path)
-    assert len(markers) == 1
-    assert markers[0]["deleted_at"] == CLOCK_NOW.isoformat()
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    }
+    assert all(marker["deleted_at"] == CLOCK_NOW.isoformat() for marker in markers)
+    assert _reuse_digests(db_path, seeded["target_id"]) == []
+    assert _reuse_digests(db_path, seeded["control_id"]) == [
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    ]
 
 
 def test_old_run_a_replay_after_shared_delete_is_blocked_twice(tmp_path, fixed_memory_clock):
@@ -500,14 +559,19 @@ def test_old_run_a_replay_after_shared_delete_is_blocked_twice(tmp_path, fixed_m
     store = SQLiteMemoryStore(db_path)
     try:
         assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
-        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is True
         assert store.is_source_deleted(VIEWER_OWNER, THREAD, RUN_A) is False
     finally:
         store.close()
-    assert len(_markers(db_path)) == 1
+    markers = _markers(db_path)
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    }
 
 
-def test_old_run_b_replay_after_shared_delete_recreates_under_b_once(tmp_path, fixed_memory_clock):
+def test_old_run_b_replay_after_shared_delete_is_blocked_twice(tmp_path, fixed_memory_clock):
     db_path = tmp_path / "replay-run-b.sqlite3"
     with TestClient(_memory_app(db_path)) as client:
         seeded = _seed_shared_and_delete(client, viewer=True)
@@ -516,61 +580,43 @@ def test_old_run_b_replay_after_shared_delete_recreates_under_b_once(tmp_path, f
         assert before == seeded["after_delete"]
         assert len(before["semantic"]) == 1
 
-        first = _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
-        first_target = _by_key(first, TARGET_KEY)
-        first_control = _by_key(first, CONTROL_KEY)
-        assert first["episodic"]["memory_id"] == seeded["episodic_b"]
-        assert first["episodic"]["run_id"] == RUN_B
-        assert first_target["memory_id"] != seeded["target_id"]
-        assert first_target["source"] == f"thread:{THREAD}/run:{RUN_B}/semantic:{first_target['memory_id']}"
-        assert first_target["source_session"] == f"{THREAD}/{RUN_B}"
-        assert first_target["run_id"] == RUN_B
-        assert first_target["content"] == TARGET_CONTENT
-        assert first_target["active"] is True
-        assert first_control["memory_id"] == seeded["control_id"]
-        assert first_control["source"] == seeded["control_source"]
+        for _ in range(2):
+            response = _post_session_response(client, ANALYST_TOKEN, run_id=RUN_B)
+            assert response.status_code == 409, response.text
+            payload = response.json()
+            assert payload["error"]["code"] == "memory_source_deleted"
+            assert seeded["target_id"] not in response.text
+            assert TARGET_CONTENT not in response.text
+            assert _api_snapshot(client, ANALYST_TOKEN) == before
+            assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
+            _assert_no_target_context(client, ANALYST_TOKEN)
+            _assert_control_context(client, ANALYST_TOKEN, seeded["control_id"], seeded["control_source"])
+            _assert_summary_context(
+                client, ANALYST_TOKEN, run_id=RUN_B, expected_id=seeded["episodic_b"],
+            )
 
-        after_first = _api_snapshot(client, ANALYST_TOKEN)
-        semantic = _semantic_by_key(after_first)
-        episodic = _episodic_by_run(after_first)
-        assert set(episodic) == {RUN_A, RUN_B}
-        assert set(semantic) == {TARGET_KEY, CONTROL_KEY}
-        assert semantic[TARGET_KEY][0] == first_target["memory_id"]
-        assert semantic[TARGET_KEY][3] == TARGET_CONTENT
-        assert semantic[TARGET_KEY][4] == first_target["source"]
-        assert semantic[TARGET_KEY][7] == RUN_B
-        assert semantic[TARGET_KEY][11] is True
-        assert semantic[CONTROL_KEY][0] == seeded["control_id"]
-        assert semantic[CONTROL_KEY][4] == seeded["control_source"]
-        assert semantic[CONTROL_KEY][7] == RUN_A
-        assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
-        _assert_target_context(client, ANALYST_TOKEN, first_target["memory_id"], first_target["source"])
-        _assert_control_context(client, ANALYST_TOKEN, seeded["control_id"], seeded["control_source"])
-        _assert_summary_context(
-            client, ANALYST_TOKEN, run_id=RUN_B, expected_id=seeded["episodic_b"],
-        )
-
-        second = _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
-        assert second["episodic"]["memory_id"] == seeded["episodic_b"]
-        assert _by_key(second, TARGET_KEY)["memory_id"] == first_target["memory_id"]
-        assert _by_key(second, TARGET_KEY)["source"] == first_target["source"]
-        assert _by_key(second, CONTROL_KEY)["memory_id"] == seeded["control_id"]
-        assert _api_snapshot(client, ANALYST_TOKEN) == after_first
-        assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
-        _assert_target_context(client, ANALYST_TOKEN, first_target["memory_id"], first_target["source"])
-        _assert_control_context(client, ANALYST_TOKEN, seeded["control_id"], seeded["control_source"])
-        _assert_summary_context(
-            client, ANALYST_TOKEN, run_id=RUN_B, expected_id=seeded["episodic_b"],
-        )
+    with TestClient(_memory_app(db_path)) as reopened_client:
+        response = _post_session_response(reopened_client, ANALYST_TOKEN, run_id=RUN_B)
+        assert response.status_code == 409, response.text
+        assert response.json()["error"]["code"] == "memory_source_deleted"
+        assert _api_snapshot(reopened_client, ANALYST_TOKEN) == before
+        assert _api_snapshot(reopened_client, VIEWER_TOKEN) == viewer_before
 
     store = SQLiteMemoryStore(db_path)
     try:
         assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
-        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_C) is False
         assert store.is_source_deleted(VIEWER_OWNER, THREAD, RUN_A) is False
     finally:
         store.close()
-    assert len(_markers(db_path)) == 1
+    markers = _markers(db_path)
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    }
+    assert _reuse_digests(db_path, seeded["target_id"]) == []
 
 
 def test_new_run_c_after_shared_delete_resupplies_fact_under_c(tmp_path, fixed_memory_clock):
@@ -616,12 +662,297 @@ def test_new_run_c_after_shared_delete_resupplies_fact_under_c(tmp_path, fixed_m
     store = SQLiteMemoryStore(db_path)
     try:
         assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
-        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is True
         assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_C) is False
         assert store.is_source_deleted(VIEWER_OWNER, THREAD, RUN_A) is False
     finally:
         store.close()
-    assert len(_markers(db_path)) == 1
+    markers = _markers(db_path)
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    }
+    assert _reuse_digests(db_path, target_c["memory_id"]) == []
+
+
+def test_reuse_association_deduplicated_and_delete_marks_each_reuser(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "reuse-dedupe.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        created_a = _post_session(client, ANALYST_TOKEN, run_id=RUN_A)
+        target_id = _by_key(created_a, TARGET_KEY)["memory_id"]
+        assert _reuse_digests(db_path, target_id) == []
+        _post_session(client, ANALYST_TOKEN, run_id=RUN_A)
+        assert _reuse_digests(db_path, target_id) == []
+        created_b = _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
+        assert _by_key(created_b, TARGET_KEY)["memory_id"] == target_id
+        _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
+        assert _reuse_digests(db_path, target_id) == [
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+        ]
+        created_d = _post_session(client, ANALYST_TOKEN, run_id=RUN_D)
+        assert _by_key(created_d, TARGET_KEY)["memory_id"] == target_id
+        assert _reuse_digests(db_path, target_id) == sorted([
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+            _source_digest(ANALYST_OWNER, THREAD, RUN_D),
+        ])
+        created_viewer = _post_session(client, VIEWER_TOKEN, run_id=RUN_A)
+        viewer_before = _api_snapshot(client, VIEWER_TOKEN)
+        assert _by_key(created_viewer, TARGET_KEY)["memory_id"] != target_id
+        assert _reuse_digests(db_path, target_id) == sorted([
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+            _source_digest(ANALYST_OWNER, THREAD, RUN_D),
+        ])
+
+        _delete(client, ANALYST_TOKEN, target_id)
+        after_delete = _api_snapshot(client, ANALYST_TOKEN)
+        assert _reuse_digests(db_path, target_id) == []
+        assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
+        for run_id in (RUN_B, RUN_D):
+            response = _post_session_response(client, ANALYST_TOKEN, run_id=run_id)
+            assert response.status_code == 409, response.text
+            assert response.json()["error"]["code"] == "memory_source_deleted"
+            assert _api_snapshot(client, ANALYST_TOKEN) == after_delete
+            assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
+
+        created_c = _post_session(client, ANALYST_TOKEN, run_id=RUN_C)
+        assert _by_key(created_c, TARGET_KEY)["memory_id"] != target_id
+        assert _by_key(created_c, TARGET_KEY)["run_id"] == RUN_C
+        assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
+
+    markers = _markers(db_path)
+    assert len(markers) == 3
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_D),
+    }
+    assert _source_digest(ANALYST_OWNER, THREAD, RUN_C) not in {
+        marker["source_digest"] for marker in markers
+    }
+    assert _source_digest(VIEWER_OWNER, THREAD, RUN_A) not in {
+        marker["source_digest"] for marker in markers
+    }
+
+
+def test_deleting_summary_only_does_not_propagate_marker_to_reusers(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "summary-only.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        seeded = _seed_shared(client, viewer=True)
+        target_a = _by_key(seeded["a"], TARGET_KEY)
+        viewer_before = _api_snapshot(client, VIEWER_TOKEN)
+        _delete(client, ANALYST_TOKEN, seeded["episodic_a"])
+
+        markers = _markers(db_path)
+        assert markers == [{
+            "source_digest": _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+            "deleted_at": CLOCK_NOW.isoformat(),
+        }]
+        assert _reuse_digests(db_path, seeded["target_id"]) == [
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+        ]
+        _assert_target_context(client, ANALYST_TOKEN, seeded["target_id"], target_a["source"])
+        replay_b = _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
+        assert _by_key(replay_b, TARGET_KEY)["memory_id"] == seeded["target_id"]
+        assert _by_key(replay_b, TARGET_KEY)["source"] == target_a["source"]
+        assert _reuse_digests(db_path, seeded["target_id"]) == [
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+        ]
+        assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
+
+    store = SQLiteMemoryStore(db_path)
+    try:
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+        assert store.is_source_deleted(VIEWER_OWNER, THREAD, RUN_A) is False
+    finally:
+        store.close()
+
+
+def test_reuse_association_write_failure_rolls_back_session(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "reuse-failure.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        created_a = _post_session(client, ANALYST_TOKEN, run_id=RUN_A)
+        target_id = _by_key(created_a, TARGET_KEY)["memory_id"]
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TRIGGER fail_reuse BEFORE INSERT ON semantic_memory_reusers "
+            "BEGIN SELECT RAISE(ABORT, 'reuse write failed'); END"
+        )
+    fact = FactCandidate(
+        kind="preference",
+        fact_key=TARGET_KEY,
+        content=TARGET_CONTENT,
+        confidence=0.95,
+        valid_until=VALID_UNTIL,
+    )
+    store = SQLiteMemoryStore(db_path)
+    try:
+        before = _store_snapshot(store, ANALYST_OWNER)
+        with pytest.raises(sqlite3.IntegrityError):
+            store.record_session(
+                ANALYST_OWNER, THREAD, RUN_B, "合成会话 B", T0, CLOCK_NOW, 1, [fact],
+            )
+        assert _store_snapshot(store, ANALYST_OWNER) == before
+        assert store.has_episodic(ANALYST_OWNER, THREAD, RUN_B) is False
+        assert _reuse_digests(db_path, target_id) == []
+
+        store._conn.execute("DROP TRIGGER fail_reuse")
+        store._conn.commit()
+        store.record_session(
+            ANALYST_OWNER, THREAD, RUN_B, "合成会话 B", T0, CLOCK_NOW, 1, [fact],
+        )
+        assert store.has_episodic(ANALYST_OWNER, THREAD, RUN_B) is True
+        assert _reuse_digests(db_path, target_id) == [
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+        ]
+    finally:
+        store.close()
+
+
+def test_delete_marker_failure_rolls_back_delete_and_associations(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "delete-failure.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        seeded = _seed_shared(client)
+        target_id = seeded["target_id"]
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "CREATE TRIGGER fail_second_marker BEFORE INSERT ON deleted_memory_sources "
+            "WHEN (SELECT COUNT(*) FROM deleted_memory_sources) >= 1 "
+            "BEGIN SELECT RAISE(ABORT, 'marker write failed'); END"
+        )
+    store = SQLiteMemoryStore(db_path)
+    try:
+        before = _store_snapshot(store, ANALYST_OWNER)
+        expected_reusers = [_source_digest(ANALYST_OWNER, THREAD, RUN_B)]
+        assert _reuse_digests(db_path, target_id) == expected_reusers
+        with pytest.raises(sqlite3.IntegrityError):
+            store.delete(ANALYST_OWNER, target_id)
+        assert store.get(ANALYST_OWNER, target_id) is not None
+        assert _store_snapshot(store, ANALYST_OWNER) == before
+        assert _reuse_digests(db_path, target_id) == expected_reusers
+        assert _markers(db_path) == []
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is False
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+    finally:
+        store.close()
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DROP TRIGGER fail_second_marker")
+    store = SQLiteMemoryStore(db_path)
+    try:
+        assert store.delete(ANALYST_OWNER, target_id) is True
+        assert store.get(ANALYST_OWNER, target_id) is None
+        assert _reuse_digests(db_path, target_id) == []
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is True
+    finally:
+        store.close()
+    markers = _markers(db_path)
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    }
+
+
+def test_run_without_reuse_and_different_validity_remain_writable(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "legit-paths.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        created_a = _post_session(client, ANALYST_TOKEN, run_id=RUN_A)
+        target_a = _by_key(created_a, TARGET_KEY)
+        control_a = _by_key(created_a, CONTROL_KEY)
+        _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
+        created_d = _post_session(
+            client, ANALYST_TOKEN, run_id=RUN_D,
+            facts=[_fact(CONTROL_KEY, CONTROL_CONTENT)],
+        )
+        assert _by_key(created_d, CONTROL_KEY)["memory_id"] == control_a["memory_id"]
+        created_e = _post_session(
+            client, ANALYST_TOKEN, run_id=RUN_E,
+            facts=[
+                _fact(TARGET_KEY, TARGET_CONTENT, kind="preference", valid_until=VALID_UNTIL_ALT),
+                _fact(CONTROL_KEY, CONTROL_CONTENT),
+            ],
+        )
+        target_e = _by_key(created_e, TARGET_KEY)
+        assert target_e["memory_id"] != target_a["memory_id"]
+        assert target_e["run_id"] == RUN_E
+        assert target_e["active"] is True
+        assert _normalized_datetime(target_e["valid_until"]) == VALID_UNTIL_ALT.isoformat()
+        created_viewer = _post_session(client, VIEWER_TOKEN, run_id=RUN_A)
+        viewer_before = _api_snapshot(client, VIEWER_TOKEN)
+        assert _by_key(created_viewer, TARGET_KEY)["memory_id"] != target_a["memory_id"]
+        assert _reuse_digests(db_path, target_a["memory_id"]) == [
+            _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+        ]
+
+        _delete(client, ANALYST_TOKEN, target_a["memory_id"])
+        assert _api_snapshot(client, VIEWER_TOKEN) == viewer_before
+        _assert_target_context(client, ANALYST_TOKEN, target_e["memory_id"], target_e["source"])
+        replay_e = _post_session(
+            client, ANALYST_TOKEN, run_id=RUN_E,
+            facts=[
+                _fact(TARGET_KEY, TARGET_CONTENT, kind="preference", valid_until=VALID_UNTIL_ALT),
+                _fact(CONTROL_KEY, CONTROL_CONTENT),
+            ],
+        )
+        assert _by_key(replay_e, TARGET_KEY)["memory_id"] == target_e["memory_id"]
+        assert _by_key(replay_e, TARGET_KEY)["source"] == target_e["source"]
+
+        created_d_target = _post_session(client, ANALYST_TOKEN, run_id=RUN_D)
+        target_d = _by_key(created_d_target, TARGET_KEY)
+        assert target_d["memory_id"] not in {target_a["memory_id"], target_e["memory_id"]}
+        assert target_d["run_id"] == RUN_D
+        assert target_d["active"] is True
+        assert _normalized_datetime(target_d["valid_until"]) == VALID_UNTIL.isoformat()
+        _assert_target_context(client, ANALYST_TOKEN, target_d["memory_id"], target_d["source"])
+
+    store = SQLiteMemoryStore(db_path)
+    try:
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_D) is False
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_E) is False
+        assert store.is_source_deleted(VIEWER_OWNER, THREAD, RUN_A) is False
+        target_e_item = store.get(ANALYST_OWNER, target_e["memory_id"])
+        assert target_e_item is not None
+        assert target_e_item.active is False
+        assert target_e_item.superseded_by == target_d["memory_id"]
+    finally:
+        store.close()
+    markers = _markers(db_path)
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, THREAD, RUN_A),
+        _source_digest(ANALYST_OWNER, THREAD, RUN_B),
+    }
+
+
+def test_old_database_without_reuser_table_opens_without_backfill(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "old-schema.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        seeded = _seed_shared(client)
+        before = _api_snapshot(client, ANALYST_TOKEN)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("DROP TABLE semantic_memory_reusers")
+    store = SQLiteMemoryStore(db_path)
+    try:
+        assert _store_snapshot(store, ANALYST_OWNER) == before
+        assert _reuse_digests(db_path, seeded["target_id"]) == []
+        assert store.delete(ANALYST_OWNER, seeded["target_id"]) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_A) is True
+        assert store.is_source_deleted(ANALYST_OWNER, THREAD, RUN_B) is False
+    finally:
+        store.close()
+    markers = _markers(db_path)
+    assert len(markers) == 1
+    assert markers[0]["source_digest"] == _source_digest(ANALYST_OWNER, THREAD, RUN_A)
+    with TestClient(_memory_app(db_path)) as client:
+        replay_b = _post_session(client, ANALYST_TOKEN, run_id=RUN_B)
+        target_b = _by_key(replay_b, TARGET_KEY)
+        assert target_b["memory_id"] != seeded["target_id"]
+        assert target_b["run_id"] == RUN_B
 
 
 class _FakeSessionStore:
@@ -671,7 +1002,7 @@ def _resume_row(thread, run, question: str) -> dict:
 
 
 def test_completed_report_resume_b_after_shared_delete_hits_retained_summary(
-    tmp_path, fixed_memory_clock,
+    tmp_path, fixed_memory_clock, monkeypatch,
 ):
     pytest.importorskip("langgraph.graph")
     from enterprise_rag.apps.enterprise_agent.agents.sessions import SessionService
@@ -688,10 +1019,23 @@ def test_completed_report_resume_b_after_shared_delete_hits_retained_summary(
     store = SQLiteMemoryStore(db_path)
     try:
         service = MemoryService(store)
+        calls = {"has_episodic": 0, "record_session": 0}
+        original_has_episodic = store.has_episodic
+
+        def _spy_has_episodic(*args, **kwargs):
+            calls["has_episodic"] += 1
+            return original_has_episodic(*args, **kwargs)
+
+        def _spy_record_session(*args, **kwargs):
+            calls["record_session"] += 1
+            raise AssertionError("completed resume must not record memory again")
+
+        monkeypatch.setattr(store, "has_episodic", _spy_has_episodic)
+        monkeypatch.setattr(service, "record_session", _spy_record_session)
         before = _store_snapshot(store, ANALYST_OWNER)
         assert before == seeded["after_delete"]
         assert store.is_source_deleted(ANALYST_OWNER, thread_id, run_a_id) is True
-        assert store.is_source_deleted(ANALYST_OWNER, thread_id, run_b_id) is False
+        assert store.is_source_deleted(ANALYST_OWNER, thread_id, run_b_id) is True
         assert service.context(ANALYST_OWNER, TARGET_QUERY).items == []
         summary_context = service.context(ANALYST_OWNER, f"合成会话 {run_b_id}").items
         assert any(
@@ -713,6 +1057,7 @@ def test_completed_report_resume_b_after_shared_delete_hits_retained_summary(
         first_resume = session_service.resume(ANALYST_OWNER, "analyst", thread, run_b)
         assert first_resume.run_id == run_b
         assert first_resume.report is not None
+        assert calls == {"has_episodic": 1, "record_session": 0}
         assert _store_snapshot(store, ANALYST_OWNER) == before
         assert service.context(ANALYST_OWNER, TARGET_QUERY).items == []
         summary_context = service.context(ANALYST_OWNER, f"合成会话 {run_b_id}").items
@@ -725,6 +1070,7 @@ def test_completed_report_resume_b_after_shared_delete_hits_retained_summary(
         second_resume = session_service.resume(ANALYST_OWNER, "analyst", thread, run_b)
         assert second_resume.run_id == run_b
         assert second_resume.report is not None
+        assert calls == {"has_episodic": 2, "record_session": 0}
         assert fake_store.prepare_calls == 2
         assert _store_snapshot(store, ANALYST_OWNER) == before
         assert service.context(ANALYST_OWNER, TARGET_QUERY).items == []
@@ -739,8 +1085,14 @@ def test_completed_report_resume_b_after_shared_delete_hits_retained_summary(
             for item in control_context
         )
         assert store.is_source_deleted(ANALYST_OWNER, thread_id, run_a_id) is True
-        assert store.is_source_deleted(ANALYST_OWNER, thread_id, run_b_id) is False
+        assert store.is_source_deleted(ANALYST_OWNER, thread_id, run_b_id) is True
     finally:
         store.close()
 
-    assert len(_markers(db_path)) == 1
+    markers = _markers(db_path)
+    assert len(markers) == 2
+    assert {marker["source_digest"] for marker in markers} == {
+        _source_digest(ANALYST_OWNER, thread_id, run_a_id),
+        _source_digest(ANALYST_OWNER, thread_id, run_b_id),
+    }
+    assert _reuse_digests(db_path, seeded["target_id"]) == []

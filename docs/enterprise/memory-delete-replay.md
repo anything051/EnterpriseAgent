@@ -7,6 +7,7 @@
 > 卡面模型：`deepseek-v4.1-flash`（执行方按卡面指定；本轮未调用任何模型服务）
 > 范围：EA-017 修改 `memory/store.py`、`api.py`、`agents/sessions.py`、专项测试、本文件与 `033-tiered-memory.md`；本卡（EA-017H）仅修订专项测试与本文件，未改产品代码、依赖、`uv.lock`、部署配置或真实数据库。
 > 贡献归属：EA-017 实现与本卡退修、测试和文档均由 AI 按任务卡完成；用户仅确认任务范围与约束，尚未亲自复核。
+> 后续更新（EA-019，2026-12-25）：来源级阻止扩展到被删语义事实行的**实际复用来源**；仍不是 `owner + fact_key` 全局遗忘。详见 2.4 与 4.7。
 
 ## 1. 结论
 
@@ -24,6 +25,8 @@ EA-017 在本地 SQLite 增加最小来源删除标记，并让写入在同一�
 
 边界与限制：这是**来源级重放保护**，不是全局遗忘。保留摘要仍可能被检索到并包含被删事实的字面内容；标记不跨来源、跨 owner/thread/run 生效；旧版本不读取标记，旧库不补写历史删除记录；显式新 `run_id` 可重新供述，且既有跨 run 去重可能复用其他 run 的有效事实行。
 
+EA-019 补充：当语义事实行被另一来源复用时，系统在同一事务内记录最小复用关联；删除该行时，原来源与已记录复用来源一并写入删除标记并清理关联。该扩展只覆盖实际复用该行的来源，不按 `owner + fact_key` 或内容全局屏蔽，也不因删除摘要而传播到语义行复用方。
+
 ## 2. 来源删除标记
 
 ### 2.1 表结构与摘要
@@ -33,26 +36,42 @@ CREATE TABLE IF NOT EXISTS deleted_memory_sources (
     source_digest TEXT PRIMARY KEY,
     deleted_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS semantic_memory_reusers (
+    memory_id TEXT NOT NULL,
+    source_digest TEXT NOT NULL,
+    PRIMARY KEY (memory_id, source_digest)
+);
 ```
 
 - `source_digest = SHA-256("enterprise-memory-source-v1\0" || 8字节长度前缀 || UTF-8(owner_id) || ... )`，按 `(owner_id, thread_id, run_id)` 顺序对三元组做无歧义编码后求摘要。
 - 表中不保存 owner/thread/run 原文、事实值、摘要文本、memory_id 或令牌；`source_digest` 为主键，保证同一三元组唯一。
 - `CREATE TABLE IF NOT EXISTS` 仅做非破坏性建表；旧库打开时自动补建空表，不扫描、不回填历史删除记录。
+- `semantic_memory_reusers` 只记录 `(memory_id, 复用方 source_digest)`，按主键去重，不保存内容、owner/thread/run 原文或令牌；旧库打开时自动补建空表，不回填无证据历史。
 - 标记只写本地 SQLite，不进入 git，也不操作用户实际库；本轮所有测试使用临时合成 SQLite 文件。
 
 ### 2.2 写入与事务边界
 
-- `SQLiteMemoryStore.delete(owner_id, memory_id)` 在 `BEGIN IMMEDIATE` 事务内定位并删除属于该 owner 的行；删除成功后调用 `INSERT OR IGNORE` 写标记，二者同事务提交。标记写入失败会使删除一并回滚。
+- `SQLiteMemoryStore.delete(owner_id, memory_id)` 在 `BEGIN IMMEDIATE` 事务内定位并删除属于该 owner 的行；语义行删除成功后，原来源与 `semantic_memory_reusers` 中记录的复用来源一并 `INSERT OR IGNORE` 写标记，并清理该行关联，全部同事务提交。任一步失败会使删除、标记与关联清理整体回滚。
 - 重复删除、越权删除、不存在的 ID 不删除任何行，也不生成标记。
 - `record_session`、`save_session`、`add_fact` 在 `BEGIN IMMEDIATE` 后、任何写入前检查标记；检查与写入在同一锁与同一事务内完成，不存在“先查再脱锁写”的窗口。冲突时整个会话写入回滚，不留下半条 episodic 或 semantic 记录，保留 EA-015 的整体回滚语义。
+- `_add_fact_locked` 复用同 owner 活动事实行时，若当前来源不是该行原来源，在同一事务内写入复用关联；复用关联写入失败会使本次会话写入整体回滚。
 
 ### 2.3 持久化范围、成本与局限
 
-- **范围**：仅阻止同一 `owner_id + thread_id + run_id` 的后续写入重建；同一线程的其他 `run_id`、其他 owner、其他线程不受影响。
+- **范围**：阻止被删行原来源与该行实际复用来源的后续写入重建；未复用该行的其他 `run_id`、新 `run_id`、其他 owner、不同有效期和已被替代的不同事实 ID 不受影响。这不是按 `owner + fact_key` 或内容的全局遗忘。
 - **持久化与成本**：标记持久化在本地 SQLite，每个被删除来源三元组占一行（64 位十六进制摘要 + 时间戳），随删除来源数量线性增长；当前不设过期或清理任务。
 - **旧版本**：旧代码不读取 `deleted_memory_sources`，仍会按旧行为重放；升级后旧库无需迁移即可读取该表。
 - **跨 run 去重**：新 `run_id` 允许重新供述；若其他 run 仍有相同 `fact_key + content` 的有效事实，现有 `_add_fact_locked` 去重逻辑可能复用该行，这是既有跨来源去重语义，不是标记失效。
 - **非全局遗忘**：标记不删除保留的摘要、对照事实或其他层；被删事实的字面内容仍可能出现在未删摘要中并被检索到。
+
+### 2.4 EA-019 实际复用来源扩展
+
+- 复用关联只在语义事实行被另一来源复用时产生，记录 `memory_id + 复用方 source_digest`，不存内容或令牌；同一行同一来源重复复用由主键去重。
+- 删除语义行时，原来源与关联复用来源同时进入 `deleted_memory_sources`，关联随删除清理；任一步失败整体回滚。
+- 旧 A、旧 B 同来源重放均返回 `409 memory_source_deleted`，无新增事实；已有摘要的 B 走 `resume` 时由 `has_episodic` 命中短路，不调用 `record_session`，报告仍可恢复。
+- 合法路径保留：删除后新 run C 主动重供可写；未复用该行的其他 run 可写；不同 owner 可写；不同有效期可写；已被替代的不同事实 ID 不受牵连；只删除摘要不会把标记传播给语义行复用方。
+- 旧库打开时自动补建空的 `semantic_memory_reusers` 表，不回填无证据历史；未验证边界仍包括真实 Postgres、多进程并发、断电/WAL 崩溃恢复与真实模型抽取。
 
 ## 3. 行为矩阵与证据口径
 
@@ -145,6 +164,15 @@ UV_CACHE_DIR=/tmp/uv-cache .venv/bin/python -m pytest -q \
 - **本地实跑**：卡面专项 `14 passed, 3 skipped`（exit 0）；三组回归 `30 passed, 9 skipped`（exit 0）；任务入口 4 组合 × 2 次重放与 1 条非删除异常传播（exit 0）；红绿对照（旧基准 4 failed / exit 1，修后 4 passed / exit 0）。
 - **锁定 CI**：本轮 `network: false` 且本地缺锁定 extra 缓存，**未核实**；需 runner 推送后在候选 SHA 上由 CI 实跑 `--locked --extra course --extra agent`，重点补 `resume` 3 条与锁定 extra 关键路径。
 - **静态推断**：`resume` 路径的修前/修后行为（含“保留摘要时不重建”与“删摘要+目标事实修前静态推断会重建”）、真实工作流是否复用 `task_id`（不声称会复用）、跨 run 去重与未删摘要的检索风险。
+
+### 4.7 EA-019 实际复用来源扩展实测
+
+- 卡面专项：`UV_CACHE_DIR=/tmp/uv-cache uv run --offline pytest -q tests/unit/test_memory_shared_source.py`，退出码 0，`10 passed, 1 skipped`；跳过项为 resume B 用例（本地缺 `langgraph.graph`），spy 断言已写入用例，待同版 CI 实跑。
+- 四组回归：`test_memory_delete_replay.py`、`test_memory_write_recovery.py`、`test_memory_reopen.py`、`test_tiered_memory.py`，退出码 0，`44 passed, 12 skipped`；跳过均为本地缺 `langgraph`。
+- 全量单元：`tests/unit`，退出码 0，`419 passed, 15 skipped`。
+- 红绿对照：用 `git archive fd528678` 导出旧源码并以 `PYTHONPATH` 指向旧 `src` 运行 `test_old_run_b_replay_after_shared_delete_is_blocked_twice`，旧基准退出码 1，失败在业务断言 `assert 201 == 409`（旧 B 重放重建了新 semantic ID）；修后同用例退出码 0，`1 passed`。
+- 锁定 extra 离线入口：`UV_CACHE_DIR=/tmp/uv-cache uv run --offline --locked --extra course --extra agent pytest -q tests/unit/test_memory_shared_source.py` 退出码 1，依赖解析阶段提示本地缓存缺 `langgraph-checkpoint==4.3.2`，断网无法下载；按卡面未联网安装、未改 `uv.lock`，锁定 extra 与 resume 路径留待同版 CI 实跑。
+- 未验证边界：真实 Postgres、多进程并发删除/重放、断电/WAL 崩溃恢复、真实模型抽取，以及锁定 extra 下的 resume 实测。
 
 ## 5. 复现
 
