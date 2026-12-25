@@ -20,16 +20,16 @@
 
 | 阶段 | 凭据与配置 | 实测结果 | 证据 |
 | --- | --- | --- | --- |
-| A | analyst 合成凭据 A + viewer 合成凭据 | A 写入两条独立来源（keep / drop）；删除 drop 的语义与摘要后 GET 404，旧 `thread_id`/`run_id` 重放返回 `409 memory_source_deleted`；keep 原记录可读；viewer 仅见自己的记录，对 A 记录读删均 404 | `test_owner_config_switch_a_b_a_preserves_isolation_and_delete_markers` |
-| B | 同角色 analyst 换合成凭据 B，viewer 凭据不变 | 旧 A 凭据访问列表、context、按 ID 读、删除、写会话均 `401`；B 列表/context 不含 A 内容，对 A 的 keep/drop ID 读删均 404；B 用与 A 相同的 `thread_id`/`run_id` 和 `fact_key` 主动写入成功（201），得到独立新 ID 且不串读 A 内容；viewer 记录不变 | 同上 |
-| A 恢复 | 切回 analyst 凭据 A，viewer 凭据不变 | keep 摘要与语义快照逐字段一致；drop 仍 404 且旧重放仍 `409 memory_source_deleted`（证明 B 的相同来源写入未解除 A 的标记）；A 的列表/context 仅见自身 keep 内容，B 的 ID 读删均 404；viewer 记录仍不变 | 同上 |
-| B 复开 | 再次切回 analyst 凭据 B | B 的两条语义快照保持不变，A 的 keep/drop ID 对 B 仍 404（证明 A 的读删尝试未改变 B 记录） | 同上 |
+| A | analyst 合成凭据 A + viewer 合成凭据 | A 写入 keep/drop，viewer 写入 view；A 读取 keep 语义/摘要，删除 drop 语义/摘要后 GET 404，旧 `thread_id`/`run_id` 重放返回 `409 memory_source_deleted`，列表仅余 keep；viewer 列表仅见自身，且仅对 A 已删 drop 语义 ID 做 GET/DELETE，均 404 | `test_owner_config_switch_a_b_a_preserves_isolation_and_delete_markers` |
+| B | 同角色 analyst 换合成凭据 B，viewer 凭据不变 | 旧 A 凭据访问列表、context、读取/删除 A keep 语义 ID、写会话均 `401`；B 列表为空、context 不含 A 内容，对 A keep 的语义/摘要 ID 读删均 404（A drop 已删，未复测），并尝试删除 viewer 语义 ID 得 404；B 用与 A 相同的 `thread_id`/`run_id` 和 `fact_key` 主动写入成功（201），得到独立新 ID 且列表/context 仅见自身；viewer 列表、自身快照与 context 不变 | 同上 |
+| A 恢复 | 切回 analyst 凭据 A，viewer 凭据不变 | keep 摘要与语义快照逐字段一致；drop 语义/摘要仍 404 且旧重放仍 `409 memory_source_deleted`（证明 B 的相同来源写入未解除 A 的标记）；A 的列表/context 仅见自身 keep 内容，对 B 的两条语义 ID 读删均 404；viewer 列表与自身摘要/语义快照不变 | 同上 |
+| B 复开 | 再次切回 analyst 凭据 B | B 的两条语义快照保持不变；仅对 A 的 keep/drop 两个语义 ID 做 GET，均 404（B 复开未再测删除或摘要 ID） | 同上 |
 
 ### 隔离与删除标记核对
 
-- owner 隔离：`owner_id` 由角色与凭据共同派生，换 analyst 凭据即换 owner；B 的列表、context、按 ID 读删均无法触达 A 记录，A 恢复后也无法触达 B 记录。
+- owner 隔离：`owner_id` 由角色与凭据共同派生，换 analyst 凭据即换 owner；B 的列表为空、context 不含 A 内容，且对 A keep 的语义/摘要 ID 读删 404（A drop 已删）；A 恢复后的列表/context 仅见自身，且对 B 的两条语义 ID 读删 404。
 - 标记隔离：删除标记按 owner + `thread_id` + `run_id` 的摘要存储。B 在相同 `thread_id`/`run_id` 写入成功，且 A 恢复后旧重放仍 409，说明 B 的写入不解除 A 的标记、B 自身也不被 A 的标记阻塞。
-- 对照不变：viewer 凭据在 A/B/A 三阶段不变，其摘要与语义记录快照保持一致，且始终看不到 analyst 记录。
+- viewer 对照：viewer 凭据在 A 初次、B、A 恢复三个阶段被核对（B 复开未再核对 viewer）；三阶段列表均仅见自身，A 初次、B、A 恢复均读取自身摘要/语义快照且保持一致，B 阶段 context 仅返回自身语义记录；A 初次仅断言 viewer 对 A 已删 drop 语义 ID 的 GET/DELETE 为 404，B 阶段另有 analyst B 删除 viewer 语义 ID 为 404。
 - 口径纪律：上述「不可见」均指 API 按 owner 过滤后的不可见，不等于物理删除；A 的 keep 记录在数据库中仍存在，drop 删除是显式删除并留下来源删除标记。
 
 ## 3. 实测证据
