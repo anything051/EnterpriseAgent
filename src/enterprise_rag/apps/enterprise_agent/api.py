@@ -29,6 +29,7 @@ from .memory import (
     MemoryContext, MemoryItem, MemoryList, MemoryMessage, MemoryService,
     SessionEndRequest, SessionEndResponse, SQLiteMemoryStore,
 )
+from .memory.store import MemorySourceDeletedError
 from .tool_calling.agent import ToolCallingAgent, ToolQueryRequest, ToolQueryResponse
 from .tools import BusinessTools, InventoryClient, POLICY_FILENAME, POLICY_PATH, SalesRepository
 
@@ -199,9 +200,12 @@ def create_enterprise_app(
                 sections = "；".join(section.text for section in result.sections)
                 if sections:
                     messages.append(MemoryMessage(role="assistant", content=sections[:4000]))
-                memory.record_session(
-                    identity.owner_id, f"task:{result.task_id}", str(result.task_id), messages,
-                )
+                try:
+                    memory.record_session(
+                        identity.owner_id, f"task:{result.task_id}", str(result.task_id), messages,
+                    )
+                except MemorySourceDeletedError:
+                    pass
             LOGGER.info("agent_task request_id=%s task_id=%s role=%s status=%s model_calls=%d tool_calls=%d reason=%s",
                         request.state.request_id, result.task_id, identity.role, result.status, result.model_calls,
                         len(result.audit), result.stop_reason)
@@ -268,6 +272,13 @@ def create_enterprise_app(
                 return sessions.resume(identity.owner_id, identity.role, thread_id, run_id)
 
         if memory is not None:
+            @app.exception_handler(MemorySourceDeletedError)
+            async def memory_source_deleted(request: Request, error: MemorySourceDeletedError):
+                return _error(
+                    request, 409, "memory_source_deleted",
+                    "Memories for this thread and run were deleted. Submit new memories with a new run ID.",
+                )
+
             @router.get("/memories")
             def list_memories(
                 identity: Annotated[Operator, Depends(operator)],

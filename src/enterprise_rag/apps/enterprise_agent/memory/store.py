@@ -10,6 +10,10 @@ from uuid import uuid4
 from .models import FactCandidate, MemoryItem
 
 
+class MemorySourceDeletedError(Exception):
+    """Raised when a session write targets a source whose memory was explicitly deleted."""
+
+
 def utc(value: datetime) -> datetime:
     return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
 
@@ -83,8 +87,43 @@ class SQLiteMemoryStore:
                     ON semantic_memories (owner_id, fact_key, active, occurred_at DESC);
                 CREATE UNIQUE INDEX IF NOT EXISTS semantic_one_active_per_key
                     ON semantic_memories (owner_id, fact_key) WHERE active = 1;
+
+                CREATE TABLE IF NOT EXISTS deleted_memory_sources (
+                    source_digest TEXT PRIMARY KEY,
+                    deleted_at TEXT NOT NULL
+                );
                 """
             )
+
+    @staticmethod
+    def _source_digest(owner_id: str, thread_id: str, run_id: str) -> str:
+        digest = sha256(b"enterprise-memory-source-v1\0")
+        for part in (owner_id, thread_id, run_id):
+            encoded = part.encode("utf-8")
+            digest.update(len(encoded).to_bytes(8, "big"))
+            digest.update(encoded)
+        return digest.hexdigest()
+
+    def _begin_immediate(self) -> None:
+        if not self._conn.in_transaction:
+            self._conn.execute("BEGIN IMMEDIATE")
+
+    def _is_source_deleted_locked(self, owner_id: str, thread_id: str, run_id: str) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM deleted_memory_sources WHERE source_digest=?",
+            (self._source_digest(owner_id, thread_id, run_id),),
+        ).fetchone()
+        return row is not None
+
+    def _mark_deleted_locked(self, owner_id: str, thread_id: str, run_id: str) -> None:
+        self._conn.execute(
+            "INSERT OR IGNORE INTO deleted_memory_sources (source_digest, deleted_at) VALUES (?, ?)",
+            (self._source_digest(owner_id, thread_id, run_id), _iso(datetime.now(timezone.utc))),
+        )
+
+    def is_source_deleted(self, owner_id: str, thread_id: str, run_id: str) -> bool:
+        with self._lock:
+            return self._is_source_deleted_locked(owner_id, thread_id, run_id)
 
     def _expire_stale(self, owner_id: str, now: datetime) -> None:
         self._conn.execute(
@@ -142,6 +181,8 @@ class SQLiteMemoryStore:
         created_at: datetime,
         turn_count: int,
     ) -> MemoryItem:
+        if self._is_source_deleted_locked(owner_id, thread_id, run_id):
+            raise MemorySourceDeletedError("Memories for this thread and run were deleted.")
         existing = self._conn.execute(
             "SELECT * FROM episodic_memories WHERE owner_id=? AND thread_id=? AND run_id=?",
             (owner_id, thread_id, run_id),
@@ -170,6 +211,7 @@ class SQLiteMemoryStore:
     ) -> MemoryItem:
         occurred_at, created_at = utc(occurred_at), utc(created_at)
         with self._lock, self._conn:
+            self._begin_immediate()
             return self._save_session_locked(
                 owner_id, thread_id, run_id, summary, occurred_at, created_at, turn_count,
             )
@@ -191,6 +233,8 @@ class SQLiteMemoryStore:
         occurred_at: datetime,
         created_at: datetime,
     ) -> tuple[MemoryItem, MemoryItem | None]:
+        if self._is_source_deleted_locked(owner_id, source_thread_id, source_run_id):
+            raise MemorySourceDeletedError("Memories for this thread and run were deleted.")
         key = candidate.fact_key or sha256(candidate.content.encode("utf-8")).hexdigest()[:12]
         self._expire_stale(owner_id, occurred_at)
         duplicate = self._conn.execute(
@@ -274,6 +318,7 @@ class SQLiteMemoryStore:
     ) -> tuple[MemoryItem, MemoryItem | None]:
         occurred_at, created_at = utc(occurred_at), utc(created_at)
         with self._lock, self._conn:
+            self._begin_immediate()
             return self._add_fact_locked(
                 owner_id, candidate, source_thread_id, source_run_id, occurred_at, created_at,
             )
@@ -291,6 +336,7 @@ class SQLiteMemoryStore:
     ) -> tuple[MemoryItem, list[tuple[MemoryItem, MemoryItem | None]]]:
         occurred_at, created_at = utc(occurred_at), utc(created_at)
         with self._lock, self._conn:
+            self._begin_immediate()
             episodic = self._save_session_locked(
                 owner_id, thread_id, run_id, summary, occurred_at, created_at, turn_count,
             )
@@ -335,12 +381,29 @@ class SQLiteMemoryStore:
 
     def delete(self, owner_id: str, memory_id: str) -> bool:
         with self._lock, self._conn:
-            episodic = self._conn.execute(
-                "DELETE FROM episodic_memories WHERE owner_id=? AND memory_id=?", (owner_id, memory_id)
-            )
-            if episodic.rowcount:
-                return True
-            semantic = self._conn.execute(
+            self._begin_immediate()
+            row = self._conn.execute(
+                "SELECT thread_id, run_id FROM episodic_memories WHERE owner_id=? AND memory_id=?",
+                (owner_id, memory_id),
+            ).fetchone()
+            if row is not None:
+                deleted = self._conn.execute(
+                    "DELETE FROM episodic_memories WHERE owner_id=? AND memory_id=?", (owner_id, memory_id)
+                )
+                if deleted.rowcount:
+                    self._mark_deleted_locked(owner_id, row["thread_id"], row["run_id"])
+                    return True
+            row = self._conn.execute(
+                "SELECT source_thread_id, source_run_id FROM semantic_memories "
+                "WHERE owner_id=? AND memory_id=?",
+                (owner_id, memory_id),
+            ).fetchone()
+            if row is None:
+                return False
+            deleted = self._conn.execute(
                 "DELETE FROM semantic_memories WHERE owner_id=? AND memory_id=?", (owner_id, memory_id)
             )
-            return bool(semantic.rowcount)
+            if deleted.rowcount:
+                self._mark_deleted_locked(owner_id, row["source_thread_id"], row["source_run_id"])
+                return True
+            return False

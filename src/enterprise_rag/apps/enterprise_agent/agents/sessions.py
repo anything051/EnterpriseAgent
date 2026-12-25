@@ -14,6 +14,7 @@ from pydantic import TypeAdapter, ValidationError
 
 from ..contracts import AgentReport, AgentStep, BusinessEvidence, Role, SNAPSHOT, TaskInput, ToolAudit
 from ..memory import MemoryMessage, MemoryService
+from ..memory.store import MemorySourceDeletedError
 from ..tools import BusinessTools, ToolFailure
 from .planner import CALL_ID, Planner, PlannerFailure
 from .state_store import STATE_VERSION, SessionConflict, SessionRun, SessionStore
@@ -337,4 +338,7 @@ class SessionService:
         sections = "；".join(section.text for section in report.sections)
         if sections:
             messages.append(MemoryMessage(role="assistant", content=sections[:4000]))
-        self.memory_service.record_session(owner, thread_id, run_id, messages)
+        try:
+            self.memory_service.record_session(owner, thread_id, run_id, messages)
+        except MemorySourceDeletedError:
+            return

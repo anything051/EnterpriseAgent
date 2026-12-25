@@ -1,15 +1,15 @@
-"""EA-016: replay-after-delete characterization on temporary synthetic SQLite files.
+"""EA-017: deleted-source replay protection on temporary synthetic SQLite files.
 
-These tests pin the observed behavior first recorded at base
-acf9a267dc3500ab4c9e306885a14671a154266e and revalidated on EA-016F base
-2bc3e0f3d63b0c36ddc2f0c3f7046f34e68c6776. They are investigation evidence, not
-desired semantics: where replay currently recreates deleted content under a new
-ID, the assertions describe that defect and must be updated when the separate fix
-lands.
+These tests pin the post-fix semantics for the EA-016/EA-016F replay defect: a
+successful owner-scoped DELETE records a minimal (owner, thread, run) source marker in
+the same transaction, and later writes to that marked source are blocked atomically.
+Other owners, other runs, retained rows, and explicit new-run resupply stay unaffected.
 """
 
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
+import sqlite3
 from uuid import uuid4
 
 import pytest
@@ -17,12 +17,18 @@ from fastapi.testclient import TestClient
 
 from enterprise_rag.apps.enterprise_agent.api import create_enterprise_app
 from enterprise_rag.apps.enterprise_agent.contracts import AgentReport, TaskInput
-from enterprise_rag.apps.enterprise_agent.memory import MemoryService, SQLiteMemoryStore
+from enterprise_rag.apps.enterprise_agent.memory import (
+    FactCandidate, MemoryService, SQLiteMemoryStore,
+)
+from enterprise_rag.apps.enterprise_agent.memory.store import MemorySourceDeletedError
 from enterprise_rag.config import Settings
 
 
 OWNER_A = "synthetic-delete-replay-owner-alpha"
 OWNER_B = "synthetic-delete-replay-owner-beta"
+LEGACY_OWNER = "synthetic-legacy-owner"
+LEGACY_THREAD = "legacy-thread"
+LEGACY_RUN = "legacy-run"
 THREAD = "thread-delete-replay"
 RUN = "run-delete-replay"
 NEW_RUN = "run-delete-replay-explicit-supply"
@@ -73,6 +79,21 @@ def _as_utc(value) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _api_owner(role: str, token: str) -> str:
+    return sha256(b"enterprise-thread-v1\0" + role.encode() + b"\0" + token.encode()).hexdigest()
+
+
+def _marker_rows(db_path) -> list[dict]:
+    with sqlite3.connect(db_path) as conn:
+        conn.row_factory = sqlite3.Row
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT source_digest, deleted_at FROM deleted_memory_sources ORDER BY source_digest"
+            ).fetchall()
+        ]
+
+
 def _memory_app(db_path):
     settings = Settings(
         _env_file=None,
@@ -103,8 +124,10 @@ def _headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _post_session(client: TestClient, token: str, *, run_id: str = RUN, content: str = QUESTION_A) -> dict:
-    response = client.post(
+def _post_session_response(
+    client: TestClient, token: str, *, run_id: str = RUN, content: str = QUESTION_A,
+):
+    return client.post(
         "/agent/memories/sessions",
         headers=_headers(token),
         json={
@@ -114,8 +137,22 @@ def _post_session(client: TestClient, token: str, *, run_id: str = RUN, content:
             "messages": [{"role": "user", "content": content}],
         },
     )
+
+
+def _post_session(client: TestClient, token: str, *, run_id: str = RUN, content: str = QUESTION_A) -> dict:
+    response = _post_session_response(client, token, run_id=run_id, content=content)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def _assert_deleted_conflict(response, forbidden=()) -> dict:
+    assert response.status_code == 409, response.text
+    payload = response.json()
+    assert payload["error"]["code"] == "memory_source_deleted"
+    assert "new run" in payload["error"]["message"].lower()
+    for value in forbidden:
+        assert value not in response.text
+    return payload
 
 
 def _by_key(payload: dict, key: str) -> dict:
@@ -196,7 +233,7 @@ def _delete(client: TestClient, token: str, memory_id: str) -> None:
     assert response.status_code == 204, response.text
 
 
-def test_api_replay_after_deleting_fact_only_keeps_summary_then_rebuilds_fact(
+def test_api_replay_after_deleting_fact_only_is_blocked_without_rebuild(
     tmp_path, fixed_memory_clock,
 ):
     db_path = tmp_path / "api-delete-fact.sqlite3"
@@ -235,6 +272,13 @@ def test_api_replay_after_deleting_fact_only_keeps_summary_then_rebuilds_fact(
 
         _delete(client, ANALYST_TOKEN, target_id)
 
+    marker_digest = SQLiteMemoryStore._source_digest(
+        _api_owner("analyst", ANALYST_TOKEN), THREAD, RUN,
+    )
+    markers = _marker_rows(db_path)
+    assert [row["source_digest"] for row in markers] == [marker_digest]
+    assert len(marker_digest) == 64
+
     with TestClient(_memory_app(db_path)) as client:
         reopened = _layer_state(client, ANALYST_TOKEN)
         assert reopened == {
@@ -246,40 +290,29 @@ def test_api_replay_after_deleting_fact_only_keeps_summary_then_rebuilds_fact(
             "episodic": (episodic_id, episodic_source, SUMMARY_CONTENT),
         }
 
-        first = _post_session(client, ANALYST_TOKEN)
-        second = _post_session(client, ANALYST_TOKEN)
-        rebuilt_target_id = _by_key(first, TARGET_KEY)["memory_id"]
-        rebuilt_target_source = f"thread:{THREAD}/run:{RUN}/semantic:{rebuilt_target_id}"
-        assert rebuilt_target_id != target_id
-        assert _by_key(second, TARGET_KEY)["memory_id"] == rebuilt_target_id
-        assert first["episodic"]["memory_id"] == episodic_id
-        assert second["episodic"]["memory_id"] == episodic_id
-        assert _by_key(first, CONTROL_KEY)["memory_id"] == control_id
-        assert _by_key(second, CONTROL_KEY)["memory_id"] == control_id
-
-        expected_rebuilt_target = (
-            rebuilt_target_id, TARGET_KEY, TARGET_CONTENT,
-            rebuilt_target_source, CLOCK_NOW, T0, True,
+        forbidden = (
+            TARGET_CONTENT, CONTROL_CONTENT, SUMMARY_CONTENT, target_id, episodic_id,
+            THREAD, RUN,
         )
-        after_replay = _layer_state(client, ANALYST_TOKEN)
-        assert after_replay == {
-            "episodic": (expected_episodic,),
-            "semantic": (expected_control, expected_rebuilt_target),
-        }
-        assert target_id not in {row[0] for row in after_replay["semantic"]}
+        for _ in range(2):
+            _assert_deleted_conflict(_post_session_response(client, ANALYST_TOKEN), forbidden=forbidden)
 
+        assert _layer_state(client, ANALYST_TOKEN) == reopened
         assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == {
-            "semantic": (rebuilt_target_id, rebuilt_target_source, TARGET_CONTENT),
             "episodic": (episodic_id, episodic_source, SUMMARY_CONTENT),
         }
 
+        viewer_replay = _post_session(client, VIEWER_TOKEN, content=QUESTION_B)
+        assert viewer_replay["episodic"]["memory_id"] == other_owner_before[0]["episodic"][0][0]
         assert (
             _layer_state(client, VIEWER_TOKEN),
             _api_context_state(client, VIEWER_TOKEN, TARGET_QUERY),
         ) == other_owner_before
 
+    assert len(_marker_rows(db_path)) == 1
 
-def test_api_replay_after_deleting_summary_and_fact_rebuilds_both_layers(
+
+def test_api_replay_after_deleting_summary_and_fact_is_blocked_without_rebuild(
     tmp_path, fixed_memory_clock,
 ):
     db_path = tmp_path / "api-delete-summary-fact.sqlite3"
@@ -328,47 +361,120 @@ def test_api_replay_after_deleting_summary_and_fact_rebuilds_both_layers(
             "semantic": (control_id, control_source, CONTROL_CONTENT),
         }
 
-        first = _post_session(client, ANALYST_TOKEN)
-        second = _post_session(client, ANALYST_TOKEN)
-        rebuilt_episodic_id = first["episodic"]["memory_id"]
-        rebuilt_target_id = _by_key(first, TARGET_KEY)["memory_id"]
-        rebuilt_episodic_source = (
-            f"thread:{THREAD}/run:{RUN}/episodic:{rebuilt_episodic_id}"
+        forbidden = (
+            TARGET_CONTENT, CONTROL_CONTENT, SUMMARY_CONTENT, target_id, episodic_id,
+            THREAD, RUN,
         )
-        rebuilt_target_source = f"thread:{THREAD}/run:{RUN}/semantic:{rebuilt_target_id}"
-        assert rebuilt_episodic_id != episodic_id
-        assert rebuilt_target_id != target_id
-        assert second["episodic"]["memory_id"] == rebuilt_episodic_id
-        assert _by_key(second, TARGET_KEY)["memory_id"] == rebuilt_target_id
-        assert _by_key(first, CONTROL_KEY)["memory_id"] == control_id
-        assert _by_key(second, CONTROL_KEY)["memory_id"] == control_id
+        for _ in range(2):
+            _assert_deleted_conflict(_post_session_response(client, ANALYST_TOKEN), forbidden=forbidden)
 
-        expected_rebuilt_episodic = (
-            rebuilt_episodic_id, SUMMARY_CONTENT, rebuilt_episodic_source, CLOCK_NOW, T0,
-        )
-        expected_rebuilt_target = (
-            rebuilt_target_id, TARGET_KEY, TARGET_CONTENT,
-            rebuilt_target_source, CLOCK_NOW, T0, True,
-        )
-        after_replay = _layer_state(client, ANALYST_TOKEN)
-        assert after_replay == {
-            "episodic": (expected_rebuilt_episodic,),
-            "semantic": (expected_control, expected_rebuilt_target),
-        }
-        assert episodic_id not in {row[0] for row in after_replay["episodic"]}
-        assert target_id not in {row[0] for row in after_replay["semantic"]}
-
-        assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == {
-            "semantic": (rebuilt_target_id, rebuilt_target_source, TARGET_CONTENT),
-            "episodic": (
-                rebuilt_episodic_id, rebuilt_episodic_source, SUMMARY_CONTENT,
-            ),
+        assert _layer_state(client, ANALYST_TOKEN) == reopened
+        assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == {}
+        assert _api_context_state(client, ANALYST_TOKEN, "消息摘要") == {}
+        assert _api_context_state(client, ANALYST_TOKEN, "Alice") == {
+            "semantic": (control_id, control_source, CONTROL_CONTENT),
         }
 
+        viewer_replay = _post_session(client, VIEWER_TOKEN, content=QUESTION_B)
+        assert viewer_replay["episodic"]["memory_id"] == other_owner_before[0]["episodic"][0][0]
         assert (
             _layer_state(client, VIEWER_TOKEN),
             _api_context_state(client, VIEWER_TOKEN, TARGET_QUERY),
         ) == other_owner_before
+
+    assert len(_marker_rows(db_path)) == 1
+
+
+def test_api_replay_after_deleting_summary_only_is_blocked_without_rebuild(
+    tmp_path, fixed_memory_clock,
+):
+    db_path = tmp_path / "api-delete-summary-only.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        created = _post_session(client, ANALYST_TOKEN)
+        episodic_id = created["episodic"]["memory_id"]
+        target_id = _by_key(created, TARGET_KEY)["memory_id"]
+        control_id = _by_key(created, CONTROL_KEY)["memory_id"]
+        target_source = f"thread:{THREAD}/run:{RUN}/semantic:{target_id}"
+        control_source = f"thread:{THREAD}/run:{RUN}/semantic:{control_id}"
+        _delete(client, ANALYST_TOKEN, episodic_id)
+
+    with TestClient(_memory_app(db_path)) as client:
+        reopened = _layer_state(client, ANALYST_TOKEN)
+        assert reopened["episodic"] == ()
+        assert {row[0] for row in reopened["semantic"]} == {target_id, control_id}
+        assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == {
+            "semantic": (target_id, target_source, TARGET_CONTENT),
+        }
+
+        forbidden = (TARGET_CONTENT, CONTROL_CONTENT, SUMMARY_CONTENT, target_id, episodic_id)
+        for _ in range(2):
+            _assert_deleted_conflict(_post_session_response(client, ANALYST_TOKEN), forbidden=forbidden)
+
+        assert _layer_state(client, ANALYST_TOKEN) == reopened
+        assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == {
+            "semantic": (target_id, target_source, TARGET_CONTENT),
+        }
+        assert _api_context_state(client, ANALYST_TOKEN, "Alice") == {
+            "semantic": (control_id, control_source, CONTROL_CONTENT),
+        }
+
+    assert len(_marker_rows(db_path)) == 1
+
+
+def test_api_delete_markers_are_isolated_between_owners(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "api-owner-isolation.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        analyst = _post_session(client, ANALYST_TOKEN)
+        viewer = _post_session(client, VIEWER_TOKEN, content=QUESTION_B)
+        analyst_episodic = analyst["episodic"]["memory_id"]
+        analyst_target = _by_key(analyst, TARGET_KEY)["memory_id"]
+        analyst_control = _by_key(analyst, CONTROL_KEY)["memory_id"]
+        viewer_episodic = viewer["episodic"]["memory_id"]
+        viewer_target = _by_key(viewer, TARGET_KEY)["memory_id"]
+        viewer_control = _by_key(viewer, CONTROL_KEY)["memory_id"]
+        _delete(client, ANALYST_TOKEN, analyst_target)
+
+    with TestClient(_memory_app(db_path)) as client:
+        _assert_deleted_conflict(
+            _post_session_response(client, ANALYST_TOKEN),
+            forbidden=(TARGET_CONTENT, CONTROL_CONTENT, SUMMARY_CONTENT, analyst_target, analyst_episodic),
+        )
+        viewer_replay = _post_session(client, VIEWER_TOKEN, content=QUESTION_B)
+        assert viewer_replay["episodic"]["memory_id"] == viewer_episodic
+        assert _by_key(viewer_replay, TARGET_KEY)["memory_id"] == viewer_target
+        assert _by_key(viewer_replay, CONTROL_KEY)["memory_id"] == viewer_control
+
+        _delete(client, VIEWER_TOKEN, viewer_target)
+        _assert_deleted_conflict(
+            _post_session_response(client, VIEWER_TOKEN, content=QUESTION_B),
+            forbidden=("详细", "Bob", viewer_target, viewer_episodic),
+        )
+
+        analyst_state = _layer_state(client, ANALYST_TOKEN)
+        assert analyst_state["episodic"][0][0] == analyst_episodic
+        assert _semantic_row(analyst_state, CONTROL_KEY)[0] == analyst_control
+        viewer_state = _layer_state(client, VIEWER_TOKEN)
+        assert viewer_state["episodic"][0][0] == viewer_episodic
+        assert _semantic_row(viewer_state, CONTROL_KEY)[0] == viewer_control
+
+    markers = _marker_rows(db_path)
+    assert {row["source_digest"] for row in markers} == {
+        SQLiteMemoryStore._source_digest(_api_owner("analyst", ANALYST_TOKEN), THREAD, RUN),
+        SQLiteMemoryStore._source_digest(_api_owner("viewer", VIEWER_TOKEN), THREAD, RUN),
+    }
+
+
+def test_api_normal_duplicate_session_without_deletion_stays_idempotent(
+    tmp_path, fixed_memory_clock,
+):
+    db_path = tmp_path / "api-normal-idempotency.sqlite3"
+    with TestClient(_memory_app(db_path)) as client:
+        first = _post_session(client, ANALYST_TOKEN)
+        second = _post_session(client, ANALYST_TOKEN)
+        assert second == first
+        assert len(_layer_state(client, ANALYST_TOKEN)["episodic"]) == 1
+        assert len(_layer_state(client, ANALYST_TOKEN)["semantic"]) == 2
+    assert _marker_rows(db_path) == []
 
 
 def test_explicit_new_run_resupply_is_not_old_run_replay(tmp_path, fixed_memory_clock):
@@ -421,6 +527,190 @@ def test_explicit_new_run_resupply_is_not_old_run_replay(tmp_path, fixed_memory_
                 supplied_episodic_id, supplied_episodic_source, SUMMARY_CONTENT,
             ),
         }
+
+        _assert_deleted_conflict(
+            _post_session_response(client, ANALYST_TOKEN, run_id=RUN),
+            forbidden=(TARGET_CONTENT, CONTROL_CONTENT, SUMMARY_CONTENT, target_id, episodic_id),
+        )
+        repeated = _post_session(client, ANALYST_TOKEN, run_id=NEW_RUN)
+        assert repeated["episodic"]["memory_id"] == supplied_episodic_id
+        assert _by_key(repeated, TARGET_KEY)["memory_id"] == supplied_target_id
+
+    markers = _marker_rows(db_path)
+    assert [row["source_digest"] for row in markers] == [
+        SQLiteMemoryStore._source_digest(_api_owner("analyst", ANALYST_TOKEN), THREAD, RUN)
+    ]
+
+
+def test_delete_marker_failure_rolls_back_deletion_and_marker(
+    tmp_path, fixed_memory_clock,
+):
+    db_path = tmp_path / "delete-marker-failure.sqlite3"
+    store, memory_service = _open_memory(db_path)
+    try:
+        created = memory_service.record_session(
+            OWNER_A, THREAD, RUN, [{"role": "user", "content": QUESTION_A}], occurred_at=T0,
+        )
+        episodic_id = created.episodic.memory_id
+        target_id = next(item.memory_id for item in created.semantic if item.fact_key == TARGET_KEY)
+        control_id = next(item.memory_id for item in created.semantic if item.fact_key == CONTROL_KEY)
+        before = _owner_snapshot(store, OWNER_A)
+
+        store._conn.execute(
+            "CREATE TRIGGER block_marker_insert BEFORE INSERT ON deleted_memory_sources "
+            "BEGIN SELECT RAISE(ABORT, 'marker failure'); END"
+        )
+        store._conn.commit()
+
+        with pytest.raises(sqlite3.DatabaseError, match="marker failure"):
+            store.delete(OWNER_A, target_id)
+        assert _owner_snapshot(store, OWNER_A) == before
+        assert store.get(OWNER_A, target_id) is not None
+        assert store.is_source_deleted(OWNER_A, THREAD, RUN) is False
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 0
+
+        store._conn.execute("DROP TRIGGER block_marker_insert")
+        store._conn.commit()
+        assert store.delete(OWNER_A, target_id) is True
+        assert store.get(OWNER_A, target_id) is None
+        assert store.get(OWNER_A, episodic_id) is not None
+        assert store.get(OWNER_A, control_id) is not None
+        assert store.is_source_deleted(OWNER_A, THREAD, RUN) is True
+
+        rows = store._conn.execute(
+            "SELECT source_digest, deleted_at FROM deleted_memory_sources"
+        ).fetchall()
+        assert len(rows) == 1
+        expected_digest = SQLiteMemoryStore._source_digest(OWNER_A, THREAD, RUN)
+        assert rows[0]["source_digest"] == expected_digest
+        assert len(expected_digest) == 64
+        marker_text = " ".join(str(value) for value in rows[0])
+        for forbidden in (OWNER_A, THREAD, RUN, TARGET_CONTENT, SUMMARY_CONTENT, target_id, episodic_id):
+            assert forbidden not in marker_text
+
+        assert store.delete(OWNER_A, target_id) is False
+        assert store.delete(OWNER_B, target_id) is False
+        assert store.delete(OWNER_A, "missing-memory-id") is False
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 1
+    finally:
+        store.close()
+
+
+def test_deleted_source_blocks_direct_writes_without_partial_rows(tmp_path, fixed_memory_clock):
+    db_path = tmp_path / "direct-write-guard.sqlite3"
+    store, memory_service = _open_memory(db_path)
+    try:
+        created = memory_service.record_session(
+            OWNER_A, THREAD, RUN, [{"role": "user", "content": QUESTION_A}], occurred_at=T0,
+        )
+        target_id = next(item.memory_id for item in created.semantic if item.fact_key == TARGET_KEY)
+        assert store.delete(OWNER_A, target_id) is True
+        before = _owner_snapshot(store, OWNER_A)
+
+        with pytest.raises(MemorySourceDeletedError):
+            store.record_session(
+                OWNER_A, THREAD, RUN, SUMMARY_CONTENT, T0, CLOCK_NOW, 1, [],
+            )
+        with pytest.raises(MemorySourceDeletedError):
+            store.save_session(OWNER_A, THREAD, RUN, SUMMARY_CONTENT, T0, CLOCK_NOW, 1)
+        with pytest.raises(MemorySourceDeletedError):
+            store.add_fact(
+                OWNER_A,
+                FactCandidate(fact_key=TARGET_KEY, content=TARGET_CONTENT),
+                THREAD, RUN, T0, CLOCK_NOW,
+            )
+        assert _owner_snapshot(store, OWNER_A) == before
+
+        other_run, _ = store.record_session(
+            OWNER_A, THREAD, NEW_RUN, SUMMARY_CONTENT, T0, CLOCK_NOW, 1, [],
+        )
+        assert other_run.run_id == NEW_RUN
+        other_owner, _ = store.record_session(
+            OWNER_B, THREAD, RUN, SUMMARY_CONTENT, T0, CLOCK_NOW, 1, [],
+        )
+        assert other_owner.run_id == RUN
+    finally:
+        store.close()
+
+
+def test_old_database_opens_without_backfilling_deletion_markers(tmp_path):
+    db_path = tmp_path / "legacy-memory.sqlite3"
+    with sqlite3.connect(db_path) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE episodic_memories (
+                memory_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                thread_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                turn_count INTEGER NOT NULL,
+                UNIQUE (owner_id, thread_id, run_id)
+            );
+            CREATE TABLE semantic_memories (
+                memory_id TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                fact_key TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('fact', 'preference')),
+                content TEXT NOT NULL,
+                confidence REAL NOT NULL CHECK (confidence >= 0 AND confidence <= 1),
+                source_thread_id TEXT NOT NULL,
+                source_run_id TEXT NOT NULL,
+                source_message_index INTEGER,
+                source_excerpt TEXT,
+                occurred_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+                supersedes TEXT,
+                superseded_by TEXT,
+                invalidation_reason TEXT,
+                invalidated_at TEXT,
+                valid_until TEXT
+            );
+            """
+        )
+        conn.execute(
+            "INSERT INTO episodic_memories "
+            "(memory_id,owner_id,thread_id,run_id,summary,occurred_at,created_at,turn_count) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (
+                "ep-legacy", LEGACY_OWNER, LEGACY_THREAD, LEGACY_RUN, SUMMARY_CONTENT,
+                T0.isoformat(), CLOCK_NOW.isoformat(), 1,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO semantic_memories "
+            "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,"
+            "source_run_id,occurred_at,created_at,active) VALUES (?,?,?,?,?,?,?,?,?,?,1)",
+            (
+                "sem-legacy", LEGACY_OWNER, TARGET_KEY, "preference", TARGET_CONTENT,
+                0.95, LEGACY_THREAD, LEGACY_RUN, T0.isoformat(), CLOCK_NOW.isoformat(),
+            ),
+        )
+
+    store = SQLiteMemoryStore(db_path)
+    try:
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 0
+        assert store.is_source_deleted(LEGACY_OWNER, LEGACY_THREAD, LEGACY_RUN) is False
+        assert store.get(LEGACY_OWNER, "ep-legacy") is not None
+        assert store.get(LEGACY_OWNER, "sem-legacy") is not None
+
+        assert store.delete(LEGACY_OWNER, "sem-legacy") is True
+        assert store.is_source_deleted(LEGACY_OWNER, LEGACY_THREAD, LEGACY_RUN) is True
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 1
+        assert store.get(LEGACY_OWNER, "ep-legacy") is not None
+    finally:
+        store.close()
 
 
 def _report() -> AgentReport:
@@ -561,6 +851,7 @@ def test_resume_replay_after_deleting_fact_only_keeps_summary_without_rebuild(
             "episodic": (expected_episodic,),
             "semantic": (expected_control,),
         }
+        assert store.is_source_deleted(OWNER_A, str(thread), str(run)) is True
     finally:
         store.close()
 
@@ -572,12 +863,15 @@ def test_resume_replay_after_deleting_fact_only_keeps_summary_without_rebuild(
             "semantic": (expected_control,),
         }
         assert target_id not in {row[0] for row in reopened["semantic"]}
+        assert store.is_source_deleted(OWNER_A, str(thread), str(run)) is True
         assert _resume_context_state(memory_service, OWNER_A, TARGET_QUERY) == {
             "episodic": (episodic_id, episodic_source, SUMMARY_CONTENT),
         }
 
         service = _session_service(memory_service, row_a)
-        service.resume(OWNER_A, "analyst", thread, run)
+        resumed = service.resume(OWNER_A, "analyst", thread, run)
+        assert resumed.run_id == run
+        assert resumed.report is not None
         after_first = _owner_snapshot(store, OWNER_A)
         service.resume(OWNER_A, "analyst", thread, run)
         after_replay = _owner_snapshot(store, OWNER_A)
@@ -586,15 +880,20 @@ def test_resume_replay_after_deleting_fact_only_keeps_summary_without_rebuild(
             "episodic": (episodic_id, episodic_source, SUMMARY_CONTENT),
         }
 
+        other_resumed = _session_service(memory_service, row_b).resume(OWNER_B, "analyst", thread, run)
+        assert other_resumed.report is not None
         assert (
             _owner_snapshot(store, OWNER_B),
             _resume_context_state(memory_service, OWNER_B, TARGET_QUERY),
         ) == other_owner_before
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 1
     finally:
         store.close()
 
 
-def test_resume_replay_after_deleting_summary_and_fact_rebuilds_both_layers(
+def test_resume_replay_after_deleting_summary_and_fact_does_not_rebuild(
     tmp_path, fixed_memory_clock,
 ):
     pytest.importorskip("langgraph.graph")
@@ -644,6 +943,7 @@ def test_resume_replay_after_deleting_summary_and_fact_rebuilds_both_layers(
         assert memory_service.delete(OWNER_A, episodic_id) is True
         after_delete = _owner_snapshot(store, OWNER_A)
         assert after_delete == {"episodic": (), "semantic": (expected_control,)}
+        assert store.is_source_deleted(OWNER_A, str(thread), str(run)) is True
     finally:
         store.close()
 
@@ -658,44 +958,93 @@ def test_resume_replay_after_deleting_summary_and_fact_rebuilds_both_layers(
         }
 
         service = _session_service(memory_service, row_a)
+        resumed = service.resume(OWNER_A, "analyst", thread, run)
+        assert resumed.run_id == run
+        assert resumed.report is not None
+        after_first = _owner_snapshot(store, OWNER_A)
         service.resume(OWNER_A, "analyst", thread, run)
-        first = _owner_snapshot(store, OWNER_A)
-        service.resume(OWNER_A, "analyst", thread, run)
-        second = _owner_snapshot(store, OWNER_A)
-
-        rebuilt_episodic_id = first["episodic"][0][0]
-        rebuilt_target_id = _semantic_row(first, TARGET_KEY)[0]
-        rebuilt_episodic_source = (
-            f"thread:{thread}/run:{run}/episodic:{rebuilt_episodic_id}"
-        )
-        rebuilt_target_source = f"thread:{thread}/run:{run}/semantic:{rebuilt_target_id}"
-        assert rebuilt_episodic_id != episodic_id
-        assert rebuilt_target_id != target_id
-        assert second == first
-        expected_rebuilt_episodic = (
-            rebuilt_episodic_id, SUMMARY_CONTENT, rebuilt_episodic_source,
-            CLOCK_NOW, CLOCK_NOW,
-        )
-        expected_rebuilt_target = (
-            rebuilt_target_id, TARGET_KEY, TARGET_CONTENT,
-            rebuilt_target_source, CLOCK_NOW, CLOCK_NOW, True,
-        )
-        assert second == {
-            "episodic": (expected_rebuilt_episodic,),
-            "semantic": (expected_control, expected_rebuilt_target),
-        }
-        assert episodic_id not in {row[0] for row in second["episodic"]}
-        assert target_id not in {row[0] for row in second["semantic"]}
-        assert _resume_context_state(memory_service, OWNER_A, TARGET_QUERY) == {
-            "semantic": (rebuilt_target_id, rebuilt_target_source, TARGET_CONTENT),
-            "episodic": (
-                rebuilt_episodic_id, rebuilt_episodic_source, SUMMARY_CONTENT,
-            ),
+        after_replay = _owner_snapshot(store, OWNER_A)
+        assert after_first == after_replay == reopened
+        assert _resume_context_state(memory_service, OWNER_A, TARGET_QUERY) == {}
+        assert _resume_context_state(memory_service, OWNER_A, "消息摘要") == {}
+        assert _resume_context_state(memory_service, OWNER_A, "Alice") == {
+            "semantic": (control_id, control_source, CONTROL_CONTENT),
         }
 
+        other_resumed = _session_service(memory_service, row_b).resume(OWNER_B, "analyst", thread, run)
+        assert other_resumed.report is not None
         assert (
             _owner_snapshot(store, OWNER_B),
             _resume_context_state(memory_service, OWNER_B, TARGET_QUERY),
         ) == other_owner_before
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 1
+    finally:
+        store.close()
+
+
+def test_resume_replay_after_deleting_summary_only_does_not_rebuild(
+    tmp_path, fixed_memory_clock,
+):
+    pytest.importorskip("langgraph.graph")
+    thread, run = uuid4(), uuid4()
+    row_a = _resume_row(thread, run, QUESTION_A)
+    row_b = _resume_row(thread, run, QUESTION_B)
+    db_path = tmp_path / "resume-delete-summary-only.sqlite3"
+
+    store, memory_service = _open_memory(db_path)
+    try:
+        _session_service(memory_service, row_a).resume(OWNER_A, "analyst", thread, run)
+        _session_service(memory_service, row_b).resume(OWNER_B, "analyst", thread, run)
+
+        before = _owner_snapshot(store, OWNER_A)
+        episodic_id = before["episodic"][0][0]
+        target_id = _semantic_row(before, TARGET_KEY)[0]
+        control_id = _semantic_row(before, CONTROL_KEY)[0]
+        target_source = f"thread:{thread}/run:{run}/semantic:{target_id}"
+        control_source = f"thread:{thread}/run:{run}/semantic:{control_id}"
+        other_owner_before = (
+            _owner_snapshot(store, OWNER_B),
+            _resume_context_state(memory_service, OWNER_B, TARGET_QUERY),
+        )
+
+        assert memory_service.delete(OWNER_A, episodic_id) is True
+        after_delete = _owner_snapshot(store, OWNER_A)
+        assert after_delete["episodic"] == ()
+        assert {row[0] for row in after_delete["semantic"]} == {target_id, control_id}
+        assert store.is_source_deleted(OWNER_A, str(thread), str(run)) is True
+    finally:
+        store.close()
+
+    store, memory_service = _open_memory(db_path)
+    try:
+        reopened = _owner_snapshot(store, OWNER_A)
+        assert reopened["episodic"] == ()
+        assert {row[0] for row in reopened["semantic"]} == {target_id, control_id}
+        assert _resume_context_state(memory_service, OWNER_A, TARGET_QUERY) == {
+            "semantic": (target_id, target_source, TARGET_CONTENT),
+        }
+
+        service = _session_service(memory_service, row_a)
+        resumed = service.resume(OWNER_A, "analyst", thread, run)
+        assert resumed.report is not None
+        after_first = _owner_snapshot(store, OWNER_A)
+        service.resume(OWNER_A, "analyst", thread, run)
+        after_replay = _owner_snapshot(store, OWNER_A)
+        assert after_first == after_replay == reopened
+        assert _resume_context_state(memory_service, OWNER_A, TARGET_QUERY) == {
+            "semantic": (target_id, target_source, TARGET_CONTENT),
+        }
+        assert _resume_context_state(memory_service, OWNER_A, "Alice") == {
+            "semantic": (control_id, control_source, CONTROL_CONTENT),
+        }
+        assert (
+            _owner_snapshot(store, OWNER_B),
+            _resume_context_state(memory_service, OWNER_B, TARGET_QUERY),
+        ) == other_owner_before
+        assert store._conn.execute(
+            "SELECT COUNT(*) FROM deleted_memory_sources"
+        ).fetchone()[0] == 1
     finally:
         store.close()

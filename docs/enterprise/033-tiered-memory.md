@@ -57,6 +57,8 @@
 
 `SQLiteMemoryStore` 使用单个本地 SQLite 文件，开启 WAL（文件库）、外键检查和唯一部分索引 `semantic_one_active_per_key`。默认路径为 `runs/enterprise-memory/<app_id>.sqlite3`（已被 `.gitignore` 忽略），也可通过 `ENTERPRISE_MEMORY_DB_PATH` 或 `create_enterprise_app(memory_db_path=...)` 配置。数据库文件不会入库。
 
+显式删除单条记忆时，同一事务还会在 `deleted_memory_sources` 表写入一条 `(owner_id, thread_id, run_id)` 的稳定摘要标记（不保存原文、事实值、摘要文本或令牌）。标记按三元组唯一，用于阻止同一 owner/thread/run 的旧会话重放重建已删内容；它不扫描历史库、不跨 owner/run 生效，也不代表全局遗忘。详见 [EA-017 删除后旧会话重放保护](memory-delete-replay.md)。
+
 ## API
 
 所有接口沿用 EnterpriseAgent 的 Bearer 令牌认证，并以 `operator.owner_id` 做用户隔离；不同角色/令牌不可查看或删除对方记忆。
@@ -70,6 +72,8 @@
 | `DELETE` | `/agent/memories/{memory_id}` | 删除单条自己的记忆，成功返回 204 |
 
 `GET /agent/memories?include_inactive=true` 可查看被新事实覆盖或已过期的历史行，用于审计和解释。接口测试见 `tests/unit/test_tiered_memory.py`。
+
+若该 `(owner, thread_id, run_id)` 已被显式删除过，`POST /agent/memories/sessions` 返回脱敏的 `409`（`error.code=memory_source_deleted`），提示使用新的 `run_id` 重新提交；不会先重建再报错，也不会连带删除同一来源的保留行。自动 resume / 任务记录路径只对该删除冲突跳过记忆写入，仍正常返回任务报告。
 
 ## 评测
 
@@ -105,4 +109,4 @@ uv run python -m enterprise_rag.apps.enterprise_agent.memory.evaluate \
 - 检索是词法匹配，不是向量召回；同义改写且无共享词项的查询可能漏召回。
 - 本地 SQLite 文件未加密，依赖本机文件权限和磁盘保护；不要在其中写入密钥或敏感业务数据。
 - 过期清理是惰性执行，不是后台定时任务。
-- 用户显式删除语义事实后，后续事实的 `supersedes` 历史指针可能指向已删除 id；这是显式删除后的预期结果，旧内容已不可恢复。
+- 用户显式删除语义事实后，后续事实的 `supersedes` 历史指针可能指向已删除 id；这是显式删除后的预期结果。来源删除标记只阻止同一 `(owner_id, thread_id, run_id)` 的后续会话写入重建，不承诺全局抹除：未删除的摘要或对照事实仍可能被检索到，旧版本代码不会读取该标记，显式新 `run_id` 可以重新供述，跨 run 的相同有效事实仍可能被既有去重逻辑复用。标记仅保存在本地 SQLite，随删除来源数量线性增长，当前不做过期清理。
