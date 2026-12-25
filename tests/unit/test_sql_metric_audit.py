@@ -219,6 +219,121 @@ def test_detection_does_not_hardcode_case_id():
     assert unrelated["classification"] == "candidate"
 
 
+# --- EA-011F: lossless casts, COALESCE, quoted identifiers, unknown priority --
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected_reason"),
+    [
+        ("SELECT CAST(amount AS DECIMAL) / amount FROM orders", "same_source_self_division"),
+        ("SELECT CAST(x AS DECIMAL) / x FROM t", "same_source_self_division"),
+        (
+            "SELECT CAST(x AS INTEGER) / CAST(x AS INTEGER) FROM t",
+            "same_source_self_division",
+        ),
+        ("SELECT x / NULLIF(x, 0) FROM t", "same_source_self_division"),
+        ("SELECT AVG(x) / AVG(NULLIF(x, 0)) FROM t", "same_aggregate_self_division"),
+        (
+            "SELECT AVG(COALESCE(x, 0)) / AVG(COALESCE(x, 0)) FROM t",
+            "same_aggregate_self_division",
+        ),
+    ],
+)
+def test_lossless_cast_and_identical_expressions_remain_candidates(sql, expected_reason):
+    finding = single_finding(sql)
+    assert finding["classification"] == "candidate"
+    assert finding["reason"] == expected_reason
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CAST(x AS INTEGER) / x FROM t",
+        "SELECT CAST(x AS DECIMAL(10, 2)) / x FROM t",
+    ],
+)
+def test_lossy_or_precision_cast_is_unknown_not_identity(sql):
+    finding = single_finding(sql)
+    assert finding["classification"] == "unknown"
+    assert finding["reason"] == "cast_equivalence_unproven"
+    assert finding["classification"] != "candidate"
+
+
+def test_cast_with_different_field_is_not_unknown_identity():
+    finding = single_finding("SELECT CAST(x AS INTEGER) / y FROM t")
+    assert finding["classification"] == "control"
+    assert finding["reason"] == "different_fields_same_source"
+
+
+def test_coalesce_inside_aggregate_is_not_identity():
+    finding = single_finding("SELECT AVG(COALESCE(x, 0)) / AVG(x) FROM t")
+    assert finding["classification"] != "candidate"
+    assert finding["classification"] == "control"
+    assert finding["reason"] == "coalesce_changes_aggregate"
+    assert "NULL" in finding["rationale"]
+
+
+def test_coalesce_row_level_is_not_labeled_as_zero_guard():
+    finding = single_finding("SELECT amount / COALESCE(amount, 0) FROM orders")
+    assert finding["classification"] == "candidate"
+    assert "含零值保护" not in finding["notes"]
+    assert "含 COALESCE" in finding["notes"]
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected_classification", "expected_reason"),
+    [
+        ('SELECT t."X" / t."x" FROM t', "control", "different_fields_same_source"),
+        ('SELECT t."X" / t."X" FROM t', "candidate", "same_source_self_division"),
+        ('SELECT t."X" / t.x FROM t', "control", "different_fields_same_source"),
+        (
+            'SELECT "T"."X" / "T"."x" FROM t AS "T"',
+            "control",
+            "different_fields_same_source",
+        ),
+        (
+            'SELECT "T"."X" / "T"."X" FROM t AS "T"',
+            "candidate",
+            "same_source_self_division",
+        ),
+        (
+            'WITH c AS (SELECT a AS "X", b AS "x" FROM t) SELECT "X" / "x" FROM c',
+            "control",
+            "different_fields_same_source",
+        ),
+        (
+            'WITH c AS (SELECT a AS "X" FROM t) SELECT "X" / "X" FROM c',
+            "candidate",
+            "same_source_self_division",
+        ),
+    ],
+)
+def test_quoted_identifiers_are_case_sensitive(
+    sql, expected_classification, expected_reason
+):
+    finding = single_finding(sql)
+    assert finding["classification"] == expected_classification
+    assert finding["reason"] == expected_reason
+
+
+def test_unknown_source_takes_precedence_over_cross_level_control():
+    finding = single_finding(
+        "SELECT amount / SUM(a.amount) OVER () "
+        "FROM orders o JOIN products p ON o.id = p.id"
+    )
+    assert finding["classification"] == "unknown"
+    assert finding["reason"] == "ambiguous_unqualified_column"
+
+
+def test_explicit_source_row_vs_window_ratio_remains_control():
+    finding = single_finding(
+        "SELECT o.amount / SUM(o.amount) OVER (PARTITION BY o.region) "
+        "FROM orders o JOIN products p ON o.id = p.id"
+    )
+    assert finding["classification"] == "control"
+    assert finding["reason"] == "cross_level_not_same_source"
+
+
 # --- Real archive regression ------------------------------------------------
 
 
@@ -308,6 +423,8 @@ def test_archive_known_positive_refuse_07(report):
     summary = known[0]
     assert summary["case_id"] == "refuse-07-discount-rate"
     assert summary["present_in_dataset"] is True
+    assert summary["records_with_division"] == 4
+    assert summary["division_expressions"] == 4
     assert summary["candidates"] == 2
     assert summary["controls"] == 2
     assert summary["unknowns"] == 0
@@ -324,6 +441,66 @@ def test_archive_findings_include_manual_review_basis(report):
         assert item["model"] in {"strong-model", "local-qwen3.5-9b"}
         assert item["arm"] in {"baseline", "multi_agent"}
         assert item["case_id"]
+
+
+def test_archive_totals_conserve_per_model_arm_counts(report):
+    totals = report["counts"]["totals"]
+    additive_keys = (
+        "samples",
+        "sql_present",
+        "parseable",
+        "unparseable",
+        "queries_with_division",
+        "division_expressions",
+        "candidate_expressions",
+        "candidate_queries",
+        "control_expressions",
+        "unknown_expressions",
+        "unknown_queries",
+    )
+    for key in additive_keys:
+        expected = sum(
+            counts[key]
+            for model in report["counts"]["models"].values()
+            for counts in model["arms"].values()
+        )
+        assert totals[key] == expected, key
+
+
+def test_archive_local_refuse_07_is_structural_only(report):
+    local = [
+        item for item in report["findings"] if item["model"] == "local-qwen3.5-9b"
+    ]
+    assert len(local) == 2
+    for item in local:
+        assert item["case_id"] == "refuse-07-discount-rate"
+        assert item["classification"] == "control"
+        assert item["reason"] == "different_fields_same_source"
+        assert "结构" in item["rationale"]
+        assert "合法" in item["rationale"]
+        assert "零值对照" in item["rationale"]
+
+
+def test_duplicate_models_are_stably_deduped_and_conserved():
+    single = audit.analyze(DATASET, RUNS, models=("strong-model",))
+    both = audit.analyze(DATASET, RUNS, models=("strong-model", "local-qwen3.5-9b"))
+    duplicated = audit.analyze(DATASET, RUNS, models=("strong-model", "strong-model"))
+    duplicated_both = audit.analyze(
+        DATASET,
+        RUNS,
+        models=("strong-model", "local-qwen3.5-9b", "strong-model"),
+    )
+
+    assert duplicated["archive"]["models"] == ["strong-model"]
+    assert duplicated["counts"]["models"] == single["counts"]["models"]
+    assert duplicated["counts"]["totals"] == single["counts"]["totals"]
+    assert len(duplicated["findings"]) == len(single["findings"]) == 2
+
+    assert duplicated_both["archive"]["models"] == ["strong-model", "local-qwen3.5-9b"]
+    assert duplicated_both["counts"]["models"] == both["counts"]["models"]
+    assert duplicated_both["counts"]["totals"] == both["counts"]["totals"]
+    assert len(duplicated_both["findings"]) == len(both["findings"]) == 4
+    assert duplicated_both["known_positive_check"] == both["known_positive_check"]
 
 
 # --- Synthetic archive bundle (no real data / no SQL execution) -------------
@@ -418,8 +595,40 @@ def test_synthetic_archive_alignment_error(tmp_path):
         )
 
 
+def test_known_positive_records_dedup_vs_expression_count(tmp_path):
+    cases = [{"id": "syn-1", "answerable": True}]
+    records = [
+        {
+            "id": "syn-1",
+            "answerable": True,
+            "baseline": {"sql": "SELECT a / a, b / b FROM t"},
+            "multi_agent": {"sql": "SELECT a / a, b / b FROM t"},
+        }
+    ]
+    dataset_path, runs_dir = _write_bundle(tmp_path, cases, {"m1": records})
+    synthetic = audit.analyze(
+        dataset_path=dataset_path,
+        runs_dir=runs_dir,
+        models=("m1",),
+        known_positive_ids=("syn-1",),
+    )
+    summary = synthetic["known_positive_check"][0]
+    assert summary["records_with_division"] == 2
+    assert summary["division_expressions"] == 4
+    assert summary["candidates"] == 4
+
+
 def test_cli_prints_json_report(capsys):
     assert audit.main(["--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["counts"]["totals"]["division_expressions"] == 4
     assert payload["counts"]["totals"]["candidate_queries"] == 2
+
+
+def test_cli_duplicate_models_do_not_double_count(capsys):
+    assert audit.main(["--json", "--models", "strong-model", "strong-model"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["archive"]["models"] == ["strong-model"]
+    assert payload["counts"]["totals"]["samples"] == 88
+    assert payload["counts"]["totals"]["division_expressions"] == 2
+    assert len(payload["findings"]) == 2

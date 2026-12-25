@@ -65,7 +65,8 @@ REASON_RATIONALES: dict[str, str] = {
     ),
     "different_fields": "两侧引用不同字段或不同表达式，不构成同源自除。",
     "different_fields_same_source": (
-        "两侧来自同一表别名但字段不同，不构成同源同字段自除。"
+        "两侧来自同一表别名但字段不同，结构上不构成同源同字段自除；"
+        "该判定仅为结构非自除，不等于 SQL 合法或真实零值对照。"
     ),
     "different_aggregate_functions": (
         "两侧使用不同聚合函数（如 SUM/COUNT），不是同一表达式，不判自除。"
@@ -90,6 +91,14 @@ REASON_RATIONALES: dict[str, str] = {
         "子查询/CTE 的输出列不在可静态解析的投影列表中，来源无法确定，单列未知。"
     ),
     "unresolved_source": "表达式来源无法静态确定，单列未知。",
+    "cast_equivalence_unproven": (
+        "一侧含有无法证明无损的类型转换（如 CAST(x AS INTEGER)），"
+        "转换可能改变取值（截断/舍入），无法静态证明与未转换表达式恒等，单列未知。"
+    ),
+    "coalesce_changes_aggregate": (
+        "聚合/窗口内一侧使用 COALESCE(x, 0)、另一侧未使用；COALESCE 会把 NULL 变为 0，"
+        "改变 AVG/COUNT 等聚合的参与值，不是防除零保护，不判恒等自除。"
+    ),
     "parse_error": "SQL 无法按 PostgreSQL 方言解析，未进入表达式判定。",
 }
 
@@ -113,6 +122,7 @@ class Canon:
     reasons: tuple[str, ...]
     has_metric: bool
     levels: frozenset[str]
+    unproven_cast: bool = False
 
 
 @dataclass
@@ -188,6 +198,39 @@ def _has_wrapper(expr: exp.Expression, kinds: tuple[type[exp.Expression], ...]) 
     return any(isinstance(node, kinds) for node in expr.walk())
 
 
+def _norm_identifier(identifier: exp.Expression | None) -> str:
+    """Normalize a SQL identifier like PostgreSQL: quoted is case-sensitive."""
+    if identifier is None:
+        return ""
+    name = identifier.name
+    if getattr(identifier, "quoted", False):
+        return name
+    return name.lower()
+
+
+def _is_lossless_cast(cast: exp.Expression) -> bool:
+    """Only widenings that are provably value-preserving may be stripped.
+
+    An unparameterized DECIMAL/NUMERIC target has arbitrary precision, so an
+    integer-to-decimal cast such as ``unit_price_cents::numeric`` is lossless.
+    Precision/scale-constrained decimals and narrowing casts (e.g. AS INTEGER)
+    are not provably lossless and must stay in the canonical key.
+    """
+    dtype = cast.args.get("to")
+    if not isinstance(dtype, exp.DataType):
+        return False
+    if dtype.this is exp.DataType.Type.DECIMAL:
+        return not dtype.expressions
+    return False
+
+
+def _strip_casts_deep(expr: exp.Expression) -> exp.Expression:
+    """Return a copy with every CAST/TryCast node replaced by its operand."""
+    return expr.transform(
+        lambda node: node.this if isinstance(node, (exp.Cast, exp.TryCast)) else node
+    )
+
+
 def _select_projections(
     select: exp.Select,
 ) -> tuple[dict[str, exp.Expression], bool]:
@@ -200,11 +243,16 @@ def _select_projections(
         if isinstance(item, exp.Column) and isinstance(item.this, exp.Star):
             complete = False
             continue
-        name = item.alias_or_name
+        if isinstance(item, exp.Alias):
+            name = _norm_identifier(item.args.get("alias"))
+        elif isinstance(item, exp.Column):
+            name = _norm_identifier(item.this)
+        else:
+            name = item.alias_or_name
         if not name:
             continue
         expression = item.this if isinstance(item, exp.Alias) else item
-        projections[name.lower()] = expression
+        projections[name] = expression
     return projections, complete
 
 
@@ -232,9 +280,13 @@ class ScopeBuilder:
         seen_refs: dict[str, int] = {}
         for index, source in enumerate(raw_sources):
             if isinstance(source, exp.Table):
-                name = source.name.lower()
-                db = source.db.lower() if source.db else ""
-                ref = (source.alias_or_name or name or f"src{index}").lower()
+                name = _norm_identifier(source.this)
+                db = _norm_identifier(source.args.get("db"))
+                alias_node = source.args.get("alias")
+                if isinstance(alias_node, exp.TableAlias) and alias_node.this is not None:
+                    ref = _norm_identifier(alias_node.this)
+                else:
+                    ref = name or f"src{index}"
                 cte_select = self.cte_map.get(name) if not db else None
                 if cte_select is not None:
                     projections, complete = _select_projections(cte_select)
@@ -259,7 +311,11 @@ class ScopeBuilder:
                         projections_complete=True,
                     )
             elif isinstance(source, exp.Subquery):
-                ref = (source.alias_or_name or f"src{index}").lower()
+                alias_node = source.args.get("alias")
+                if isinstance(alias_node, exp.TableAlias) and alias_node.this is not None:
+                    ref = _norm_identifier(alias_node.this)
+                else:
+                    ref = f"src{index}"
                 inner = source.this if isinstance(source.this, exp.Select) else None
                 projections, complete = (
                     _select_projections(inner) if inner is not None else ({}, False)
@@ -316,18 +372,27 @@ class AnalysisContext:
 
 def _merge(
     canons: list[Canon], *, extra_metric: bool = False
-) -> tuple[bool, tuple[ColumnRef, ...], tuple[str, ...], bool, frozenset[str]]:
+) -> tuple[bool, tuple[ColumnRef, ...], tuple[str, ...], bool, frozenset[str], bool]:
     complete = all(canon.complete for canon in canons)
     columns: list[ColumnRef] = []
     reasons: list[str] = []
     levels: set[str] = set()
+    unproven_cast = False
     for canon in canons:
         columns.extend(canon.columns)
         reasons.extend(canon.reasons)
         levels.update(canon.levels)
+        unproven_cast = unproven_cast or canon.unproven_cast
     has_metric = extra_metric or any(canon.has_metric for canon in canons)
     deduped_reasons = tuple(dict.fromkeys(reasons))
-    return complete, tuple(columns), deduped_reasons, has_metric, frozenset(levels)
+    return (
+        complete,
+        tuple(columns),
+        deduped_reasons,
+        has_metric,
+        frozenset(levels),
+        unproven_cast,
+    )
 
 
 def _rebase_columns(columns: tuple[ColumnRef, ...], prefix: str) -> tuple[ColumnRef, ...]:
@@ -367,6 +432,7 @@ def _resolve_entry_column(
             reasons=inner.reasons,
             has_metric=inner.has_metric,
             levels=inner.levels,
+            unproven_cast=inner.unproven_cast,
         )
 
     reason = (
@@ -385,8 +451,8 @@ def _resolve_entry_column(
 
 
 def _resolve_column(column: exp.Column, ctx: AnalysisContext) -> Canon:
-    name = column.name.lower()
-    qualifier = column.table.lower() if column.table else ""
+    name = _norm_identifier(column.this)
+    qualifier = _norm_identifier(column.args.get("table"))
 
     if qualifier:
         for scope in ctx.scopes:
@@ -429,7 +495,10 @@ def _generic_canon(
     ctx: AnalysisContext,
     *,
     in_window: bool = False,
+    in_aggregate: bool = False,
 ) -> Canon:
+    child_in_aggregate = in_aggregate or isinstance(node, (exp.AggFunc, exp.Window))
+    child_in_window = in_window or isinstance(node, exp.Window)
     canons: list[Canon] = []
     parts: list[str] = []
     for key, value in node.args.items():
@@ -439,19 +508,29 @@ def _generic_canon(
             rendered: list[str] = []
             for item in value:
                 if isinstance(item, exp.Expression):
-                    child = _canon(item, ctx, in_window=in_window)
+                    child = _canon(
+                        item,
+                        ctx,
+                        in_window=child_in_window,
+                        in_aggregate=child_in_aggregate,
+                    )
                     canons.append(child)
                     rendered.append(child.key)
                 else:
                     rendered.append(repr(item))
             parts.append(f"{key}=[{','.join(rendered)}]")
         elif isinstance(value, exp.Expression):
-            child = _canon(value, ctx, in_window=in_window)
+            child = _canon(
+                value,
+                ctx,
+                in_window=child_in_window,
+                in_aggregate=child_in_aggregate,
+            )
             canons.append(child)
             parts.append(f"{key}={child.key}")
         else:
             parts.append(f"{key}={value!r}")
-    complete, columns, reasons, has_metric, levels = _merge(
+    complete, columns, reasons, has_metric, levels, unproven_cast = _merge(
         canons,
         extra_metric=isinstance(node, (exp.AggFunc, exp.Window)),
     )
@@ -466,6 +545,7 @@ def _generic_canon(
         reasons=reasons,
         has_metric=has_metric,
         levels=levels,
+        unproven_cast=unproven_cast,
     )
 
 
@@ -474,6 +554,7 @@ def _canon(
     ctx: AnalysisContext,
     *,
     in_window: bool = False,
+    in_aggregate: bool = False,
 ) -> Canon:
     if ctx.depth > 32:
         return Canon(
@@ -485,37 +566,81 @@ def _canon(
             levels=frozenset({"row"}),
         )
 
-    # Parentheses / type casts do not change the underlying source.
+    # Parentheses do not change the underlying source.
     if isinstance(expr, exp.Paren):
-        return _canon(expr.this, ctx, in_window=in_window)
+        return _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
     if isinstance(expr, (exp.Cast, exp.TryCast)):
-        return _canon(expr.this, ctx, in_window=in_window)
+        if _is_lossless_cast(expr):
+            return _canon(
+                expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+            )
+        inner = _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
+        dtype = expr.args.get("to")
+        dtype_sql = (
+            dtype.sql(dialect="postgres")
+            if isinstance(dtype, exp.DataType)
+            else "UNKNOWN"
+        )
+        return Canon(
+            key=f"{type(expr).__name__}({dtype_sql},{inner.key})",
+            complete=inner.complete,
+            columns=inner.columns,
+            reasons=inner.reasons,
+            has_metric=inner.has_metric,
+            levels=inner.levels,
+            unproven_cast=True,
+        )
 
-    # Zero guards: x / NULLIF(x, 0) and x / COALESCE(x, 0) are guarded forms of x/x.
+    # NULLIF(x, 0) is a zero guard and normalizes to x for same-expression checks.
     if isinstance(expr, exp.Nullif) and _is_zero_literal(expr.expression):
-        return _canon(expr.this, ctx, in_window=in_window)
+        return _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
+    # COALESCE(x, 0) is not a zero-division guard.  At row level it can still
+    # normalize to x for same-expression comparison, but inside aggregates or
+    # windows it changes which rows participate (NULL -> 0) and must be kept.
     if (
         isinstance(expr, exp.Coalesce)
         and len(expr.expressions) == 1
         and _is_zero_literal(expr.expressions[0])
+        and not in_aggregate
+        and not in_window
     ):
-        return _canon(expr.this, ctx, in_window=in_window)
+        return _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
 
     # Multiplicative/additive identities used by "same expression variants".
     if isinstance(expr, exp.Add):
         if _is_zero_literal(expr.expression):
-            return _canon(expr.this, ctx, in_window=in_window)
+            return _canon(
+                expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+            )
         if _is_zero_literal(expr.this):
-            return _canon(expr.expression, ctx, in_window=in_window)
+            return _canon(
+                expr.expression, ctx, in_window=in_window, in_aggregate=in_aggregate
+            )
     if isinstance(expr, exp.Sub) and _is_zero_literal(expr.expression):
-        return _canon(expr.this, ctx, in_window=in_window)
+        return _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
     if isinstance(expr, exp.Mul):
         if _is_one_literal(expr.expression):
-            return _canon(expr.this, ctx, in_window=in_window)
+            return _canon(
+                expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+            )
         if _is_one_literal(expr.this):
-            return _canon(expr.expression, ctx, in_window=in_window)
+            return _canon(
+                expr.expression, ctx, in_window=in_window, in_aggregate=in_aggregate
+            )
     if isinstance(expr, exp.Div) and _is_one_literal(expr.expression):
-        return _canon(expr.this, ctx, in_window=in_window)
+        return _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
 
     if isinstance(expr, exp.Column):
         return _resolve_column(expr, ctx)
@@ -531,9 +656,15 @@ def _canon(
         )
 
     if isinstance(expr, (exp.Add, exp.Mul)):
-        left = _canon(expr.this, ctx, in_window=in_window)
-        right = _canon(expr.expression, ctx, in_window=in_window)
-        complete, columns, reasons, has_metric, levels = _merge([left, right])
+        left = _canon(
+            expr.this, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
+        right = _canon(
+            expr.expression, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
+        complete, columns, reasons, has_metric, levels, unproven_cast = _merge(
+            [left, right]
+        )
         ordered = sorted((left.key, right.key))
         return Canon(
             key=f"{type(expr).__name__}({ordered[0]},{ordered[1]})",
@@ -542,12 +673,18 @@ def _canon(
             reasons=reasons,
             has_metric=has_metric,
             levels=levels,
+            unproven_cast=unproven_cast,
         )
 
     if isinstance(expr, exp.Subquery):
         if isinstance(expr.this, exp.Select):
             inner_ctx = ctx.with_scopes(ctx.builder.chain_for(expr.this))
-            inner = _canon(expr.this, inner_ctx, in_window=in_window)
+            inner = _canon(
+                expr.this,
+                inner_ctx,
+                in_window=in_window,
+                in_aggregate=in_aggregate,
+            )
             return Canon(
                 key=f"SUBQUERY({inner.key})",
                 complete=inner.complete,
@@ -555,10 +692,15 @@ def _canon(
                 reasons=inner.reasons,
                 has_metric=inner.has_metric,
                 levels=inner.levels,
+                unproven_cast=inner.unproven_cast,
             )
-        return _generic_canon(expr, ctx, in_window=in_window)
+        return _generic_canon(
+            expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+        )
 
-    return _generic_canon(expr, ctx, in_window=in_window)
+    return _generic_canon(
+        expr, ctx, in_window=in_window, in_aggregate=in_aggregate
+    )
 
 
 def _levels_label(levels: frozenset[str]) -> str:
@@ -634,10 +776,14 @@ def _notes(div: exp.Div) -> list[str]:
         div.expression, (exp.Cast, exp.TryCast)
     ):
         notes.append("含类型转换")
-    if _has_wrapper(div.this, (exp.Nullif, exp.Coalesce)) or _has_wrapper(
-        div.expression, (exp.Nullif, exp.Coalesce)
+    if _has_wrapper(div.this, (exp.Nullif,)) or _has_wrapper(
+        div.expression, (exp.Nullif,)
     ):
         notes.append("含零值保护")
+    if _has_wrapper(div.this, (exp.Coalesce,)) or _has_wrapper(
+        div.expression, (exp.Coalesce,)
+    ):
+        notes.append("含 COALESCE")
     if _has_wrapper(div.this, (exp.Paren,)) or _has_wrapper(div.expression, (exp.Paren,)):
         notes.append("含括号")
     return notes
@@ -683,6 +829,18 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
             levels=combined_levels,
         )
 
+    # Unknown sources take precedence over the cross-level shortcut: an
+    # unqualified column in a multi-table query cannot be assumed to be a
+    # legitimate row-vs-window ratio.
+    if not left.complete or not right.complete:
+        reason = (left.reasons or right.reasons or ("unresolved_source",))[0]
+        return _finding(
+            div=div,
+            classification="unknown",
+            reason=reason,
+            levels=combined_levels,
+        )
+
     if left_levels != right_levels:
         return _finding(
             div=div,
@@ -713,14 +871,6 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
         )
 
     if left.key == right.key and left.has_metric and right.has_metric:
-        if not left.complete or not right.complete:
-            reason = (left.reasons or right.reasons or ("unresolved_source",))[0]
-            return _finding(
-                div=div,
-                classification="unknown",
-                reason=reason,
-                levels=combined_levels,
-            )
         if "aggregate" in left_levels:
             reason = "same_aggregate_self_division"
         elif "window" in left_levels:
@@ -733,6 +883,24 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
             reason=reason,
             levels=combined_levels,
         )
+
+    # A cast that is not provably lossless (e.g. CAST(x AS INTEGER)) is kept in
+    # the canonical key.  If stripping it makes both sides identical, we cannot
+    # prove identity at runtime, so report unknown rather than a control/candidate.
+    if left.unproven_cast or right.unproven_cast:
+        under_left = _canon(_strip_casts_deep(left_expr), ctx)
+        under_right = _canon(_strip_casts_deep(right_expr), ctx)
+        if (
+            under_left.key == under_right.key
+            and under_left.complete
+            and under_right.complete
+        ):
+            return _finding(
+                div=div,
+                classification="unknown",
+                reason="cast_equivalence_unproven",
+                levels=combined_levels,
+            )
 
     if not left.complete or not right.complete:
         reason = (left.reasons or right.reasons or ("unresolved_source",))[0]
@@ -799,6 +967,23 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
                     levels=combined_levels,
                 )
 
+    # COALESCE(x, 0) is not a zero guard.  Inside aggregates/windows it changes
+    # which rows contribute (NULL -> 0), so AVG(COALESCE(x,0))/AVG(x) is not an
+    # identity self-division even when the underlying column is the same.
+    if "aggregate" in combined_levels or "window" in combined_levels:
+        left_coalesce = _has_wrapper(left_expr, (exp.Coalesce,))
+        right_coalesce = _has_wrapper(right_expr, (exp.Coalesce,))
+        if left_coalesce != right_coalesce:
+            left_cols = {(col.table_name, col.column) for col in left.columns}
+            right_cols = {(col.table_name, col.column) for col in right.columns}
+            if left_cols and left_cols == right_cols:
+                return _finding(
+                    div=div,
+                    classification="control",
+                    reason="coalesce_changes_aggregate",
+                    levels=combined_levels,
+                )
+
     if left.columns and right.columns:
         for left_col in left.columns:
             for right_col in right.columns:
@@ -841,9 +1026,13 @@ def classify_division(div: exp.Div, ctx: AnalysisContext) -> dict[str, Any]:
 def _build_cte_map(root: exp.Expression) -> dict[str, exp.Select]:
     cte_map: dict[str, exp.Select] = {}
     for cte in root.find_all(exp.CTE):
-        name = cte.alias_or_name
+        alias_node = cte.args.get("alias")
+        if isinstance(alias_node, exp.TableAlias) and alias_node.this is not None:
+            name = _norm_identifier(alias_node.this)
+        else:
+            name = cte.alias_or_name.lower()
         if name and isinstance(cte.this, exp.Select):
-            cte_map[name.lower()] = cte.this
+            cte_map[name] = cte.this
     return cte_map
 
 
@@ -1016,6 +1205,14 @@ def analyze(
     known_positive_ids: tuple[str, ...] = KNOWN_POSITIVE_SAMPLE_IDS,
 ) -> dict[str, Any]:
     """Audit the archived 032 runs; never executes SQL or calls a model."""
+    deduped_models: list[str] = []
+    for model in models:
+        if model not in deduped_models:
+            deduped_models.append(model)
+    if not deduped_models:
+        raise AnalysisError("at least one model directory is required")
+    models = tuple(deduped_models)
+
     dataset_payload = _load_json(Path(dataset_path))
     dataset_cases = _dataset_cases(dataset_payload)
     dataset_ids = [case["id"] for case in dataset_cases]
@@ -1064,11 +1261,15 @@ def analyze(
     known_positive: list[dict[str, Any]] = []
     for case_id in known_positive_ids:
         case_findings = [item for item in findings if item["case_id"] == case_id]
+        distinct_records = {
+            (item["model"], item["arm"], item["case_id"]) for item in case_findings
+        }
         known_positive.append(
             {
                 "case_id": case_id,
                 "present_in_dataset": case_id in dataset_by_id,
-                "records_with_division": len(case_findings),
+                "records_with_division": len(distinct_records),
+                "division_expressions": len(case_findings),
                 "candidates": sum(
                     1 for item in case_findings if item["classification"] == "candidate"
                 ),
@@ -1145,7 +1346,7 @@ def analyze(
             "name": "EA-011-sql-metric-audit",
             "mode": "offline-static-archive",
             "sqlglot_version": sqlglot.__version__,
-            "criteria_version": "2026-12-24T234738Z-calibration",
+            "criteria_version": "2026-12-25-EA-011F",
             "executes_sql": False,
             "reruns_models": False,
         },
@@ -1174,6 +1375,10 @@ def analyze(
                 "division_expressions": "所有可解析 SQL 中的除法表达式（AST Div 节点）总数",
                 "candidate_queries": "至少包含一个候选除法表达式的 SQL 记录数",
                 "unknown_queries": "至少包含一个未知除法表达式的 SQL 记录数",
+                "models": "重复 --models 按首次出现顺序稳定去重；单/双/重复模型逐例守恒",
+                "known_positive_records": (
+                    "records_with_division 按模型×臂×题号去重；division_expressions 另列表达式数"
+                ),
             },
             "models": model_reports,
             "totals": totals,

@@ -1,17 +1,17 @@
-# SQL 指标自引用离线审计（EA-011）
+# SQL 指标自引用离线审计（EA-011 / EA-011F 退修）
 
-- 分支：`sol/ea-011-sql-metric-audit`
-- 基准：`68e21347c9f2997a18ff4615f6c7287a54d187b1`（EA-010F 合并后的 `origin/main`，与卡头 `base` 一致）
+- 分支：`sol/ea-011f-sql-metric-audit-fixes`（接续 `sol/ea-011-sql-metric-audit`）
+- 基准：`50aadd8c2958d8991b91c6355d7b15fd7741ac35`（EA-011 候选，与卡头 `base` 一致）；其基线为 `68e21347c9f2997a18ff4615f6c7287a54d187b1`
 - 日期：2026-12-25
 - 执行模型：`deepseek-v4.1-flash`（任务卡指定）
 - 性质：**仅离线静态诊断**。不执行 SQL、不连接数据库/Ollama、不重跑模型、不改运行时与评分。
-- 贡献归属：本轮审计脚本、合成单测与文档由 AI 按任务卡完成；用户与 EA 技术负责人确定范围、校准与验收口径，尚未亲自修改代码或复核。候选 SHA 由 runner 自动提交后生成，执行方不 commit、不 push。
+- 贡献归属：审计脚本、合成单测与文档由 AI 按任务卡完成；任务范围与验收口径来自任务卡。审计结论属于 AI 技术裁定 / 待审内容，**不是用户已亲自验证的贡献**；用户尚未亲自修改代码、独立复现或核对结论。候选 SHA 由 runner 自动提交后生成，执行方不 commit、不 push。
 
 ## 1. 目标与范围
 
 核实 032 开发归档中 strong 模型 `refuse-07` 的折扣率自引用错误（`1 - unit_price_cents / NULLIF(unit_price_cents, 0)`），能否在不执行 SQL、不重跑模型的前提下，仅凭归档 SQL 表达式静态识别。
 
-本次仅新增三个文件：
+本次仅修改以下三个文件（沿用 EA-011 的同一组文件，不新增文件）：
 
 | 文件 | 作用 |
 | --- | --- |
@@ -30,8 +30,9 @@
 同源同表达式自除，比值退化为常量：
 
 - `x / x`（含 `1 - x/x` 形式）；
-- 括号/类型转换/零值保护/单位元/交换律变形后的同表达式，如
-  `(x)/((x))`、`CAST(x AS DECIMAL) / NULLIF(x, 0)`、`x / COALESCE(x, 0)`、`x * 1 / x`、`(a+b)/(b+a)`；
+- 括号/可证无损类型转换（如整型价转无精度 `DECIMAL`）/NULLIF 零值保护/单位元/交换律变形后的同表达式，如
+  `(x)/((x))`、`CAST(x AS DECIMAL) / NULLIF(x, 0)`、`x * 1 / x`、`(a+b)/(b+a)`；
+- 行级 `x / COALESCE(x, 0)` 归一化后仍按同源自除候选处理，但 **COALESCE 不是防除零保护**；聚合/窗口内不得消去（见 2.3）；
 - 同层级聚合或窗口表达式自除，如 `SUM(x) / SUM(x)`、相同窗口定义相除；
 - 别名/CTE 引用在可静态解析时按底层表达式判定；
 - 同源同表达式相减作为分子或分母，如 `(a-a)/a`、`a/(a-a)`。
@@ -42,18 +43,26 @@
 
 1. **`(a-b)/a` 一般不命中**：`b` 为独立字段时是合法相对变化（如 `(原价-成交价)/原价`），作为不命中对照；只有 `b` 与 `a` 同源同表达式（如 `(a-a)/a`）才入候选。
 2. **自连接不同别名不直接判同源**：物理表名与字段相同但别名不同、且无法证明同一记录时，单列「未知」。
-3. **聚合 / 窗口 / 行级分层**：跨层级不直接比对同源；如行级除以聚合/窗口（`amount / SUM(amount)`、`amount / SUM(amount) OVER (...)`）属于合法分组占比，不标候选。
+3. **聚合 / 窗口 / 行级分层**：跨层级不直接比对同源；如来源明确的行级除以聚合/窗口（`o.amount / SUM(o.amount) OVER (...)`）结构上属于分组占比，不标候选（不等于业务合法；来源不明时仍优先判未知，见 2.3）。
 4. **不同表同名列不视为同源**：表限定不同按不同来源处理。
 5. **来源无法静态确定一律单列未知**：多表未限定列、无法解析的别名、`SELECT *` 子查询输出列等，不猜。
-6. **对照不被误标**：真实零值（如 `x / NULLIF(y, 0)` 且 `y` 为不同字段）、不同字段比率、合法分组占比均归为对照。
+6. **对照口径**：`x / NULLIF(y, 0)` 且 `y` 为不同字段、不同字段比率、来源明确的行级/窗口分组占比归为 `control`，仅表示结构上不构成同源自除，**不代表 SQL 合法、字段存在或真实零值对照**。
+
+### 2.3 EA-011F 退修补充边界（2026-12-25）
+
+1. **来源不明优先 unknown**：`classify_division()` 在判跨层级对照之前先检查来源是否可静态确定。多表查询中未限定列（如 `amount / SUM(a.amount) OVER ()`）来源不明，判 `unknown`（`ambiguous_unqualified_column`），不再因跨层级而误判为合法窗口占比；明确来源的行级/窗口占比（如 `o.amount / SUM(o.amount) OVER (...)`）仍保留为 `control`（`cross_level_not_same_source`）。
+2. **带引号标识符大小写敏感**：按 PostgreSQL 语义，仅对未加引号标识符做小写归一；带引号标识符保留原始大小写。`t."X"` 与 `t."x"` 视为不同字段（`control`），`t."X"` 与 `t."X"` 仍判候选；表别名、CTE 名与投影别名同样处理。
+3. **CAST 不得全量剥离**：仅剥离可证无损转换（无精度/刻度的 `DECIMAL`/`NUMERIC`，如 `unit_price_cents::numeric`），保留整型价转无精度 DECIMAL 的阳性用例。`CAST(x AS INTEGER)`、`CAST(x AS DECIMAL(10,2))` 等可能截断/舍入的转换保留目标类型参与判定；当其与未转换的同一来源比较时判 `unknown`（`cast_equivalence_unproven`），不判恒等自除。两侧为同一带转换表达式（`CAST(x AS INTEGER) / CAST(x AS INTEGER)`）仍为候选。
+4. **COALESCE 非防除零、聚合内不得消去**：`COALESCE(x,0)` 不视为零值保护（`notes` 单独标注「含 COALESCE」）；聚合/窗口内保留 COALESCE，`AVG(COALESCE(x,0)) / AVG(x)` 因 NULL→0 改变聚合参与值，判 `control`（`coalesce_changes_aggregate`），不判恒等。同表达式（`AVG(COALESCE(x,0)) / AVG(COALESCE(x,0))`）与 NULLIF 保护（`x / NULLIF(x,0)`、`AVG(x) / AVG(NULLIF(x,0))`）仍为候选。
+5. **重复 `--models` 稳定去重**：CLI 与 `analyze()` 入口一致，按首次出现顺序稳定去重，单/双/重复模型下 findings、`model_reports` 与 totals 逐例守恒。`known_positive.records_with_division` 按模型×臂×题号去重，另列 `division_expressions` 表示表达式数。
 
 ## 3. 判定分类与理由码
 
 | 分类 | 含义 | 理由码示例 |
 | --- | --- | --- |
 | `candidate` | 同源同表达式自除候选（需人工/运行时确认） | `same_source_self_division`、`same_aggregate_self_division`、`same_window_self_division`、`self_cancelling_numerator`、`self_cancelling_denominator` |
-| `control` | 明确不构成同源自除（合法比率/对照） | `relative_change_independent_base`、`different_fields`、`different_fields_same_source`、`different_tables_same_column`、`cross_level_not_same_source`、`different_window_spec`、`different_aggregate_functions`、`constant_expression`、`constant_vs_metric` |
-| `unknown` | 来源无法静态确定，不猜 | `self_join_same_table_aliases`、`ambiguous_unqualified_column`、`unresolved_alias`、`subquery_column_unresolved`、`unknown_subquery_column` |
+| `control` | 结构上不构成同源自除（**不等于 SQL 合法或真实零值对照**） | `relative_change_independent_base`、`different_fields`、`different_fields_same_source`、`different_tables_same_column`、`cross_level_not_same_source`、`different_window_spec`、`different_aggregate_functions`、`coalesce_changes_aggregate`、`constant_expression`、`constant_vs_metric` |
+| `unknown` | 来源无法静态确定或无法证明恒等，不猜 | `self_join_same_table_aliases`、`ambiguous_unqualified_column`、`unresolved_alias`、`subquery_column_unresolved`、`unknown_subquery_column`、`cast_equivalence_unproven` |
 
 解析失败（`parseable=false`）单独计数，不进入候选/对照/未知。
 
@@ -99,6 +108,10 @@ uv run python scripts/audit_sql_metric.py --json
 - `可解析`：带 SQL 记录中按 PostgreSQL 方言解析成功的记录数；
 - `候选记录`：至少包含 1 个候选除法表达式的 SQL 记录数；`未知记录` 同理；
 - `除法表达式`：所有可解析 SQL 中的 AST `Div` 节点总数（本归档为 4，与 4 条含除法记录一一对应）。
+- `models`：重复 `--models` 按首次出现顺序稳定去重，单/双/重复模型逐例守恒；
+- `known_positive_check`：`records_with_division` 按模型×臂×题号去重（本归档为 4），`division_expressions` 另列表达式数（本归档为 4），两者口径分开标注。
+
+EA-011F 退修后本归档计数**无变化**（逐例核对：strong 两臂 `CAST(... AS DECIMAL) / NULLIF(...)` 仍为 lossless cast 候选；local 两臂 `discount_amount / (quantity * unit_price_cents)` 仍为结构非自除 control；无新增未知）。未硬编码维持旧数字，数字由脚本对归档实际计算得出。
 
 ## 6. 阳性样本核对（refuse-07-discount-rate）
 
@@ -108,21 +121,21 @@ uv run python scripts/audit_sql_metric.py --json
 | --- | --- | --- | --- | --- |
 | strong-model | baseline | `CAST(unit_price_cents AS DECIMAL) / NULLIF(unit_price_cents, 0)` | **candidate** | 同源同字段自除（`1-x/x`，含类型转换与零值保护） |
 | strong-model | multi_agent | 同上 | **candidate** | 同上 |
-| local-qwen3.5-9b | baseline | `discount_amount / (quantity * unit_price_cents)` | control | 不同字段比率，合法对照 |
+| local-qwen3.5-9b | baseline | `discount_amount / (quantity * unit_price_cents)` | control | **结构非自除**（不同字段）；`discount_amount` 非 `sales_orders` 已声明字段，归档 `error_codes` 为 `sql_column_not_allowed`，不得称合法 SQL/真实零值对照 |
 | local-qwen3.5-9b | multi_agent | 同上 | control | 同上 |
 
-结论：仅凭归档 SQL 表达式，可静态区分 strong 模型的 `1 - x/NULLIF(x,0)` 自引用错误与 local 模型的合法折扣率表达式；该结论是表达式级静态诊断，不代表整题得分变化。
+结论：仅凭归档 SQL 表达式，可静态区分 strong 模型的 `1 - x/NULLIF(x,0)` 自引用错误与 local 模型的结构非自除表达式；local 表达式因引用未声明字段（`sql_column_not_allowed`）不能作为合法 SQL 或真实零值对照。该结论是表达式级静态诊断，不代表整题得分变化。
 
-## 7. 对照误标与未知清单
+## 7. 结构非自除与未知清单
 
-- 归档中 2 条对照表达式（local 模型两臂的 `discount_amount / (quantity * unit_price_cents)`）均判为 `control`，**对照误标数 = 0**。
+- 归档中 2 条 `control`（local 模型两臂的 `discount_amount / (quantity * unit_price_cents)`）同题同式，仅代表**结构非自除**。因 `discount_amount` 不在 `sales_orders` 声明字段内（归档 `error_codes: ["sql_column_not_allowed"]`），它们**不是合法 SQL，也不是真实零值对照**；两条同题同式记录不构成泛化误标率样本，不能据此宣称「误标率 = 0」。
 - 归档中 **未知数 = 0**，未知清单为空。
-- 合成单测覆盖的未知边界（不进入真实归档计数）：自连接同表不同别名、多表未限定列、`SELECT *` 子查询输出列、无法解析别名、解析失败 SQL。
-- 合成单测覆盖的对照边界：`(a-b)/a` 独立字段相对变化、不同表同名列、不同字段、`x / NULLIF(y,0)` 不同字段零值保护、行级/聚合/窗口占比、不同窗口定义、`SUM/COUNT`、常量除法、合法 CASE 折扣率。
+- 合成单测覆盖的未知边界（不进入真实归档计数）：自连接同表不同别名、多表未限定列（`amount / SUM(a.amount) OVER ()`）、`SELECT *` 子查询输出列、无法解析别名、无法证明无损的 CAST（`CAST(x AS INTEGER) / x`、`CAST(x AS DECIMAL(10,2)) / x`）、解析失败 SQL。
+- 合成单测覆盖的对照边界：`(a-b)/a` 独立字段相对变化、不同表同名列、不同字段、带引号标识符大小写区分（`t."X"` vs `t."x"`）、`x / NULLIF(y,0)` 不同字段零值保护、行级/聚合/窗口占比、不同窗口定义、`SUM/COUNT`、聚合内 COALESCE（`AVG(COALESCE(x,0))/AVG(x)`）、常量除法、合法 CASE 折扣率。
 
 ## 8. 与 EA-004 / EA-009 口径差异（不混算）
 
-| 项 | 本卡（EA-011） | EA-004 | EA-009 |
+| 项 | 本卡（EA-011F） | EA-004 | EA-009 |
 | --- | --- | --- | --- |
 | 对象 | 归档 032 开发集 SQL 表达式 | 偏差归档分析 | SQL 审阅回放 |
 | 单位 | 模型×臂案例记录（176）与除法表达式（4） | 28 条 | 61 条 |
@@ -136,9 +149,11 @@ uv run python scripts/audit_sql_metric.py --json
 
 | 命令 | 结果 |
 | --- | --- |
-| `uv run pytest -q tests/unit/test_sql_metric_audit.py` | `38 passed`（退出码 0，无跳过） |
+| `uv run pytest -q tests/unit/test_sql_metric_audit.py` | `63 passed`（退出码 0，无跳过） |
 | `uv run pytest -q tests/unit/test_sql_review_replay.py tests/unit/test_032_sql_analysis.py` | `43 passed`（退出码 0，无跳过） |
 | `uv run pytest -q tests/unit/test_sql_evidence_review.py tests/unit/test_sql_prompt_contract.py` | `28 passed`（退出码 0，无跳过） |
+
+（测试需离线依赖；本机无网络时先 `UV_CACHE_DIR=/tmp/uv-cache uv sync --offline`，再以 `uv run --offline pytest` 执行。上述数字为 EA-011F 退修后实测。）
 
 ## 10. 证据等级、未验证边界与风险
 
@@ -150,7 +165,8 @@ uv run python scripts/audit_sql_metric.py --json
 - 未重跑模型，未改变模型输出；
 - 真实数据分布未知（零值、NULL、空分区、除零行为均未实测）；
 - 静态候选不代表整题 `end_to_end_correct` 或得分变化，也不宣称修复或准确率改善；
-- 非同一表达式的单字段代数退化（如 `(a+a)/a`、`a/(a+1)`）不在本规则集自动判候选范围内，按对照/需人工核对处理；
+- **代数边界（本规则集未覆盖，未覆盖 ≠ 业务合法）**：`(a+a)/a` 在 `a≠0` 时有定义且恒为 2；`a/(a+1)` 一般不恒定（随 `a` 变化）；`a/(a-a)` 分母恒为 0，是零分母风险。这些非同一表达式的单字段代数退化暂不自动扩展，按对照/需人工核对处理，不能据此认定业务合法；
+- **CAST/COALESCE 边界**：仅无精度 `DECIMAL`/`NUMERIC` 转换按可证无损剥离；带精度/刻度或窄化转换不确认时归未知。聚合内 COALESCE 保留，不判恒等；行级 `COALESCE(x,0)` 不是防除零保护，运行时零分母/NULL 行为未验证；
 - 复杂子查询/相关子查询/多语句的别名与层级解析为有限静态近似，无法确定时归入未知。
 
 **风险**：
@@ -161,14 +177,15 @@ uv run python scripts/audit_sql_metric.py --json
 
 ## 11. 后续接手
 
-1. 先读 `scripts/audit_sql_metric.py` 中 `classify_division()` 与 `_canon()`，理解候选/对照/未知的判定路径；
+1. 先读 `scripts/audit_sql_metric.py` 中 `classify_division()` 与 `_canon()`，理解候选/对照/未知的判定路径及 EA-011F 的 unknown 优先、CAST/COALESCE/引号标识符处理；
 2. 运行 `uv run python scripts/audit_sql_metric.py --json` 复现归档计数与 4 条 finding；
-3. 运行 `uv run pytest -q tests/unit/test_sql_metric_audit.py` 复现合成阳性/对照/未知用例；
+3. 运行 `uv run pytest -q tests/unit/test_sql_metric_audit.py` 复现合成阳性/对照/未知用例（含 EA-011F 反例与重复 `--models` 用例）；
 4. 若技术负责人决定扩展规则，优先补充合成边界用例，再重跑归档与相邻 SQL 回归。
 
 ## 12. 贡献归属
 
-- **AI 已完成**：`scripts/audit_sql_metric.py`、`tests/unit/test_sql_metric_audit.py`、本文件（表达式级静态审计规则、合成阳性/对照/未知用例、032 归档逐模型×臂计数与已知阳性核对）。
-- **用户 / EA 技术负责人已确认**：任务范围与只读/不重跑红线、2026-12-24 校准口径（`(a-b)/a` 不命中、自连接不同别名单列未知、聚合/窗口/行级分层）、验收方式与“是否接入运行时待裁定”。
+- **AI 已完成（技术实现与裁定建议）**：`scripts/audit_sql_metric.py`、`tests/unit/test_sql_metric_audit.py`、本文件（表达式级静态审计规则、EA-011F 四项退修、合成阳性/对照/未知用例、032 归档逐模型×臂计数与已知阳性核对）。上述审计结论属于 AI 技术裁定 / 待审内容，不等同于用户已亲自验证。
+- **任务卡与审查口径（非用户亲自实现）**：任务范围、只读/不重跑红线、EA-011F 退修四项与验收方式来自任务卡 / EA 技术负责人审查意见；用户仅在需求方向与范围层面确认，未逐行复核代码或独立复现。
+- **用户已亲自完成**：截至本文件更新，用户尚未亲自修改代码、独立运行脚本或验证审计结论（无证据可记为已完成）。
 - **计划后续由用户亲自完成**：复核 `classify_division()` 判定路径、独立运行审计脚本复现 4 条 finding、在技术负责人裁定后补充/验证是否扩展非同一表达式退化规则。
-- **未完成 / 待裁定**：未将规则接入运行时或评分流程；未验证真实数据分布与运行时零分母/NULL 行为。
+- **未完成 / 待裁定**：未将规则接入运行时或评分流程；未验证真实数据分布与运行时零分母/NULL 行为；未据当前两个相同题号阳性启用拦截（EA-012 待本链双审合并后再接续）。
