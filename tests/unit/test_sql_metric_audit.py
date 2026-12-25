@@ -459,6 +459,79 @@ def test_explicit_source_row_vs_window_ratio_remains_control():
     assert finding["reason"] == "cross_level_not_same_source"
 
 
+# --- EA-011H: qualified-name type lookup and direct NULLIF denominator guard --
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents "
+        "FROM other.sales_orders s",
+        "SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents "
+        'FROM "other.sales_orders" s',
+        "SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents "
+        "FROM cat.other.sales_orders s",
+        "SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents "
+        "FROM cat.enterprise_demo.sales_orders s",
+        "SELECT CAST(s.u AS NUMERIC) / s.u "
+        "FROM (SELECT unit_price_cents AS u FROM other.sales_orders) s",
+        "SELECT CAST(s.u AS NUMERIC) / s.u "
+        'FROM (SELECT unit_price_cents AS u FROM "other.sales_orders") s',
+    ],
+)
+def test_cast_type_evidence_does_not_inherit_from_trailing_table_name(sql):
+    finding = single_finding(sql)
+    assert finding["classification"] == "unknown"
+    assert finding["reason"] == "cast_equivalence_unproven"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents "
+        "FROM enterprise_demo.sales_orders s",
+        'SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents '
+        'FROM "enterprise_demo"."sales_orders" s',
+        "SELECT CAST(s.unit_price_cents AS NUMERIC) / s.unit_price_cents "
+        "FROM sales_orders s",
+        "SELECT CAST(unit_price_cents AS NUMERIC) / unit_price_cents "
+        "FROM sales_orders",
+    ],
+)
+def test_declared_schema_and_default_schema_cast_remain_candidates(sql):
+    finding = single_finding(sql)
+    assert finding["classification"] == "candidate"
+    assert finding["reason"] == "same_source_self_division"
+
+
+def test_nullif_non_zero_comparison_is_not_labeled_zero_guard():
+    finding = single_finding("SELECT x / NULLIF(x, 1) FROM t")
+    assert "含零值保护" not in finding["notes"]
+    assert "含 NULLIF（非分母保护）" in finding["notes"]
+
+
+def test_nullif_direct_denominator_guard_is_labeled_for_parens():
+    finding = single_finding("SELECT x / (NULLIF(x, 0)) FROM t")
+    assert finding["classification"] == "candidate"
+    assert "含零值保护" in finding["notes"]
+
+
+def test_nullif_direct_denominator_different_field_remains_guard():
+    finding = single_finding("SELECT x / NULLIF(y, 0) FROM t")
+    assert finding["classification"] == "control"
+    assert finding["reason"] == "different_fields_same_source"
+    assert "含零值保护" in finding["notes"]
+
+
+def test_nullif_inner_guard_does_not_protect_outer_division():
+    findings = findings_for("SELECT x / (y / NULLIF(z, 0)) FROM t")
+    assert len(findings) == 2
+    outer = next(item for item in findings if item["expression"].startswith("x /"))
+    inner = next(item for item in findings if item["expression"].startswith("y /"))
+    assert "含零值保护" not in outer["notes"]
+    assert "含零值保护" in inner["notes"]
+
+
 # --- Real archive regression ------------------------------------------------
 
 

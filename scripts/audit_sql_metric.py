@@ -32,6 +32,12 @@ KNOWN_POSITIVE_SAMPLE_IDS = ("refuse-07-discount-rate",)
 
 # Minimal read-only numeric subset of the declared tool-calling schema.
 # Unknown columns/tables remain untyped instead of being guessed.
+# The declarations below belong to the synthetic ``enterprise_demo`` schema.
+# An unqualified table name (e.g. ``sales_orders``) is assumed to resolve to
+# that schema; a different schema, an undeclared catalog, or a quoted single
+# identifier containing a dot does not inherit these declarations.
+DEFAULT_SCHEMA = "enterprise_demo"
+
 DECLARED_COLUMN_TYPES: dict[tuple[str, str], str] = {
     ("products", "unit_price_cents"): "integer",
     ("sales_orders", "quantity"): "integer",
@@ -152,6 +158,10 @@ class SourceEntry:
     select: exp.Select | None
     projections: dict[str, exp.Expression]
     projections_complete: bool
+    schema_name: str = ""
+    catalog_name: str = ""
+    base_name: str = ""
+    table_quoted: bool = False
 
 
 @dataclass
@@ -262,8 +272,7 @@ def _column_source_type(
     if entry is None:
         return None
     if entry.kind == "table":
-        table_name = entry.table_name.rsplit(".", 1)[-1]
-        return DECLARED_COLUMN_TYPES.get((table_name, name))
+        return _declared_column_type(entry, name)
     if entry.select is not None and name in entry.projections:
         inner_scopes = ctx.builder.chain_for(entry.select)
         if entry.kind == "cte":
@@ -271,6 +280,26 @@ def _column_source_type(
         inner_ctx = ctx.with_scopes(inner_scopes)
         return _source_sql_type(entry.projections[name], inner_ctx)
     return None
+
+
+def _declared_column_type(entry: SourceEntry, column: str) -> str | None:
+    """Look up a declared column type only for a fully matching table name.
+
+    Declarations live in the synthetic ``enterprise_demo`` schema.  We refuse
+    to match on the trailing table name alone: a different schema, any
+    catalog, or a quoted single identifier that merely contains a dot is not
+    the declared relation.
+    """
+    if entry.kind != "table":
+        return None
+    if entry.catalog_name:
+        return None
+    if entry.table_quoted and "." in entry.base_name:
+        return None
+    if entry.schema_name and entry.schema_name != DEFAULT_SCHEMA:
+        return None
+    # Unqualified table names are assumed to live in DEFAULT_SCHEMA.
+    return DECLARED_COLUMN_TYPES.get((entry.base_name, column))
 
 
 def _source_sql_type(expr: exp.Expression, ctx: "AnalysisContext") -> str | None:
@@ -362,13 +391,29 @@ def _is_lossless_cast(cast: exp.Expression, ctx: "AnalysisContext") -> bool:
     return _source_sql_type(cast.this, ctx) in {"integer", "numeric"}
 
 
-def _is_nullif_denominator_guard(node: exp.Nullif) -> bool:
+def _is_nullif_denominator_guard(
+    node: exp.Nullif, div: exp.Div | None = None
+) -> bool:
+    """True only when NULLIF(x, 0) is the direct denominator of a division.
+
+    The comparison value must be a numeric zero (``NULLIF(x, 1)`` does not
+    protect a zero denominator).  Parentheses around the guard are allowed.
+    When ``div`` is given, the guard must belong to that exact division so a
+    nested ``x / (y / NULLIF(z, 0))`` does not mark the outer division as
+    protected.
+    """
+    if not _is_zero_literal(node.expression):
+        return False
     current: exp.Expression = node
     parent = node.parent
     while isinstance(parent, exp.Paren):
         current = parent
         parent = parent.parent
-    return isinstance(parent, exp.Div) and parent.expression is current
+    if not isinstance(parent, exp.Div) or parent.expression is not current:
+        return False
+    if div is not None and parent is not div:
+        return False
+    return True
 
 
 def _strip_casts_deep(expr: exp.Expression) -> exp.Expression:
@@ -432,6 +477,7 @@ class ScopeBuilder:
             if isinstance(source, exp.Table):
                 name = _norm_identifier(source.this)
                 db = _norm_identifier(source.args.get("db"))
+                catalog = _norm_identifier(source.args.get("catalog"))
                 alias_node = source.args.get("alias")
                 if isinstance(alias_node, exp.TableAlias) and alias_node.this is not None:
                     ref = _norm_identifier(alias_node.this)
@@ -450,7 +496,8 @@ class ScopeBuilder:
                         projections_complete=complete,
                     )
                 else:
-                    table_name = f"{db}.{name}" if db else name
+                    parts = [part for part in (catalog, db, name) if part]
+                    table_name = ".".join(parts)
                     entry = SourceEntry(
                         alias_id="",
                         ref_name=ref,
@@ -459,6 +506,10 @@ class ScopeBuilder:
                         select=None,
                         projections={},
                         projections_complete=True,
+                        schema_name=db,
+                        catalog_name=catalog,
+                        base_name=name,
+                        table_quoted=bool(getattr(source.this, "quoted", False)),
                     )
             elif isinstance(source, exp.Subquery):
                 alias_node = source.args.get("alias")
@@ -787,9 +838,11 @@ def _canon(
             wrappers=inner.wrappers,
         )
 
-    # NULLIF(x, 0) protects a division denominator.  Inside aggregates/windows
-    # or projections feeding them it instead filters participating rows, so it
-    # must stay in the canonical key unless it is an enclosing division guard.
+    # Row-level NULLIF(x, 0) normalizes to x for same-expression comparison
+    # (whether it actually guards a zero denominator is a separate labeling
+    # question handled in _notes()).  Inside aggregates/windows or projections
+    # feeding them it filters participating rows, so it must stay in the
+    # canonical key unless it is an enclosing division guard.
     if isinstance(expr, exp.Nullif) and _is_zero_literal(expr.expression):
         if _is_nullif_denominator_guard(expr) or (
             not in_aggregate and not in_window
@@ -1002,7 +1055,7 @@ def _notes(div: exp.Div, wrappers: frozenset[str] = frozenset()) -> list[str]:
         for node in div.walk()
         if isinstance(node, exp.Nullif)
     ]
-    if any(_is_nullif_denominator_guard(node) for node in nullifs):
+    if any(_is_nullif_denominator_guard(node, div) for node in nullifs):
         notes.append("含零值保护")
     elif nullifs or "Nullif" in wrappers:
         notes.append("含 NULLIF（非分母保护）")
@@ -1623,7 +1676,7 @@ def analyze(
             "name": "EA-011-sql-metric-audit",
             "mode": "offline-static-archive",
             "sqlglot_version": sqlglot.__version__,
-            "criteria_version": "2026-12-25-EA-011G",
+            "criteria_version": "2026-12-25-EA-011H",
             "executes_sql": False,
             "reruns_models": False,
         },
