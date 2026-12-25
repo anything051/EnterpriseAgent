@@ -20,11 +20,13 @@
 | `retry=True`，attempt 1 已 reserve 未落，首次进入 | `1: audit=None, evidence=None` | 1 | `finish(1, interrupted)` → `reserve(2)` → `finish(2, ok)` | `1: failed/interrupted/evidence=None`；`2: ok/ok/evidence=job-sale-a` | 返回 `job-sale-a` 证据 |
 | 同一 run 再次进入，已存在成功证据 | `1: interrupted`；`2: ok + evidence` | 0（累计仍为 1） | 无新增 reserve/finish | `1: failed/interrupted/evidence=None, reused=False`；`2: ok/ok/evidence=job-sale-a, reused=True` | 复用已校验证据，工具不再执行 |
 | `retry=False`，attempt 1 已 reserve 未落 | `1: audit=None, evidence=None` | 0 | 仅 `finish(1, interrupted)` | `1: failed/interrupted/evidence=None` | 返回 `None`，不新增 attempt 2 |
-| 两次均已 reserve 未落，额度已尽 | `1`、`2` 均为 `audit=None, evidence=None` | 0 | `finish(1, interrupted)` → `finish(2, interrupted)` | `1`、`2` 均为 `failed/interrupted/evidence=None` | 不新增 attempt 3，返回 `None` |
+| 防御性上限：人工预置两条均已 reserve 未落，额度已尽 | `1`、`2` 均为 `audit=None, evidence=None`（测试人工预置，非正常串行路径可达） | 0 | `finish(1, interrupted)` → `finish(2, interrupted)` | `1`、`2` 均为 `failed/interrupted/evidence=None` | 不新增 attempt 3，返回 `None` |
 | `retry=True`，attempt 1 未落，attempt 2 执行报 `sql_timeout` | `1: audit=None, evidence=None` | 1 | `finish(1, interrupted)` → `reserve(2)` → `finish(2, sql_timeout)` | `1: failed/interrupted/evidence=None`；`2: failed/sql_timeout/evidence=None` | 不新增 attempt 3，返回 `None` |
 | 相同 execution key 更换 `call_id` | `1: audit=None, evidence=None, call_id=job-call-a` | 0 | 无 reserve/finish | 原行保持 `audit=None, evidence=None` | 抛出 `ToolFailure("already_attempted")`，不发生写入 |
 
 关键约束：只有带已落证据的行会进入复用分支；所有 `interrupted` 与 `sql_timeout` 行均为 `status="failed"`、`evidence=None`，对应返回值也为 `None`。成功证据再次进入时只标记 `reused=True`，不增加工具调用或 journal 写入。
+
+上表中“两条均已 reserve 未落”是人工同时预置两条未完成行的防御性上限测试，用于覆盖额度耗尽分支；正常串行路径总是先 `finish(1)` 再 `reserve(2)`，不能据此推断正常路径可达两条同时未完成的状态。其余中断恢复用例均为单条已预留未完成行。
 
 ## 3. 只读重试边界与未验证项
 
