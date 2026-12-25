@@ -10,17 +10,18 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import sqlite3
-from uuid import uuid4
+import sys
+from types import ModuleType
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
 
 from enterprise_rag.apps.enterprise_agent.api import create_enterprise_app
-from enterprise_rag.apps.enterprise_agent.contracts import AgentReport, TaskInput
+from enterprise_rag.apps.enterprise_agent.contracts import AgentReport, ReportSection, TaskInput
 from enterprise_rag.apps.enterprise_agent.memory import (
     FactCandidate, MemoryService, SQLiteMemoryStore,
 )
-from enterprise_rag.apps.enterprise_agent.memory.store import MemorySourceDeletedError
 from enterprise_rag.config import Settings
 
 
@@ -45,6 +46,16 @@ TARGET_CONTENT = "以后回答风格是简洁"
 CONTROL_CONTENT = "Alice"
 SUMMARY_CONTENT = "1条消息；用户：我叫 Alice。请记住：以后回答风格是简洁。"
 TARGET_QUERY = "回答风格是什么？"
+
+# Fixed synthetic task_id is constructed at runtime so no UUID or long-hex literal enters source.
+TASK_ID = UUID(int=int("17" * 16, 16))
+TASK_THREAD = f"task:{TASK_ID}"
+TASK_RUN = str(TASK_ID)
+TASK_SECTION_TEXT = "已生成合成销售报告。"
+TASK_SECTION = ReportSection(
+    title="合成报告", text=TASK_SECTION_TEXT, evidence_id="synthetic-job-evidence-0001",
+)
+TASK_SUMMARY = f"2条消息；用户：{QUESTION_A}；助手：{TASK_SECTION_TEXT}"
 
 
 class _FixedClockMeta(type):
@@ -600,7 +611,176 @@ def test_delete_marker_failure_rolls_back_deletion_and_marker(
         store.close()
 
 
+def _task_report(status: str) -> AgentReport:
+    return AgentReport(
+        task_id=TASK_ID, status=status, stop_reason="done", sections=[TASK_SECTION],
+        evidence=[], missing_tools=[], audit=[], model_calls=0, dropped_calls=0,
+        elapsed_ms=0.0, input_tokens=None, output_tokens=None,
+    )
+
+
+def _install_task_workflow_double(monkeypatch, status: str):
+    calls = []
+
+    class _WorkflowDouble:
+        def __init__(self, planner, tools, *, include_policy: bool = True):
+            self.planner, self.tools, self.include_policy = planner, tools, include_policy
+
+        def run(self, data: TaskInput, role: str, *, memory_context=None):
+            calls.append({
+                "task": data.model_dump(mode="json"),
+                "role": role,
+                "memory_context": list(memory_context or []),
+            })
+            return _task_report(status)
+
+    module = ModuleType("enterprise_rag.apps.enterprise_agent.agents.workflow")
+    module.AgentWorkflow = _WorkflowDouble
+    monkeypatch.setitem(sys.modules, "enterprise_rag.apps.enterprise_agent.agents.workflow", module)
+    return calls
+
+
+def _post_task(client: TestClient, token: str, *, question: str = QUESTION_A):
+    return client.post(
+        "/agent/tasks", headers=_headers(token),
+        json={"kind": "sales", "question": question},
+    )
+
+
+@pytest.mark.parametrize("status", ["completed", "partial"])
+@pytest.mark.parametrize(
+    "delete_summary", [False, True], ids=["delete-fact-only", "delete-summary-and-fact"],
+)
+def test_task_entry_replay_after_delete_returns_report_without_rebuild(
+    tmp_path, fixed_memory_clock, monkeypatch, status, delete_summary,
+):
+    """Controlled branch: the workflow double pins task_id; real workflows do not reuse IDs."""
+    db_path = tmp_path / f"job-entry-{status}-{delete_summary}.sqlite3"
+    workflow_calls = _install_task_workflow_double(monkeypatch, status)
+
+    with TestClient(_memory_app(db_path)) as client:
+        first = _post_task(client, ANALYST_TOKEN)
+        assert first.status_code == 200, first.text
+        report = first.json()
+        assert report["task_id"] == str(TASK_ID)
+        assert report["status"] == status
+        assert report["sections"] == [TASK_SECTION.model_dump(mode="json")]
+        assert workflow_calls == [{
+            "task": {"kind": "sales", "question": QUESTION_A, "day": "2026-06-01",
+                     "region": "华东", "sku": "A100"},
+            "role": "analyst",
+            "memory_context": [],
+        }]
+
+        before = _layer_state(client, ANALYST_TOKEN)
+        episodic_id = before["episodic"][0][0]
+        target_id = _semantic_row(before, TARGET_KEY)[0]
+        control_id = _semantic_row(before, CONTROL_KEY)[0]
+        episodic_source = f"thread:{TASK_THREAD}/run:{TASK_RUN}/episodic:{episodic_id}"
+        target_source = f"thread:{TASK_THREAD}/run:{TASK_RUN}/semantic:{target_id}"
+        control_source = f"thread:{TASK_THREAD}/run:{TASK_RUN}/semantic:{control_id}"
+        expected_episodic = (
+            episodic_id, TASK_SUMMARY, episodic_source, CLOCK_NOW, CLOCK_NOW,
+        )
+        expected_target = (
+            target_id, TARGET_KEY, TARGET_CONTENT, target_source, CLOCK_NOW, CLOCK_NOW, True,
+        )
+        expected_control = (
+            control_id, CONTROL_KEY, CONTROL_CONTENT, control_source, CLOCK_NOW, CLOCK_NOW, True,
+        )
+        assert before == {
+            "episodic": (expected_episodic,),
+            "semantic": (expected_control, expected_target),
+        }
+        assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == {
+            "semantic": (target_id, target_source, TARGET_CONTENT),
+            "episodic": (episodic_id, episodic_source, TASK_SUMMARY),
+        }
+
+        _delete(client, ANALYST_TOKEN, target_id)
+        if delete_summary:
+            _delete(client, ANALYST_TOKEN, episodic_id)
+
+        after_delete = _layer_state(client, ANALYST_TOKEN)
+        if delete_summary:
+            assert after_delete == {"episodic": (), "semantic": (expected_control,)}
+            expected_context = {}
+        else:
+            assert after_delete == {
+                "episodic": (expected_episodic,),
+                "semantic": (expected_control,),
+            }
+            expected_context = {"episodic": (episodic_id, episodic_source, TASK_SUMMARY)}
+        assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == expected_context
+
+        conflicts = []
+        real_record_session = MemoryService.record_session
+
+        def record_session_spy(self, *args, **kwargs):
+            try:
+                return real_record_session(self, *args, **kwargs)
+            except Exception as error:
+                if type(error).__name__ == "MemorySourceDeletedError":
+                    conflicts.append((args, kwargs))
+                raise
+
+        monkeypatch.setattr(MemoryService, "record_session", record_session_spy)
+
+        for _ in range(2):
+            replayed = _post_task(client, ANALYST_TOKEN)
+            assert replayed.status_code == 200, replayed.text
+            assert replayed.json() == report
+            assert _layer_state(client, ANALYST_TOKEN) == after_delete
+            assert _api_context_state(client, ANALYST_TOKEN, TARGET_QUERY) == expected_context
+
+        assert len(conflicts) == 2
+        for args, _kwargs in conflicts:
+            assert args[0] == _api_owner("analyst", ANALYST_TOKEN)
+            assert args[1] == TASK_THREAD
+            assert args[2] == TASK_RUN
+
+    assert [row["source_digest"] for row in _marker_rows(db_path)] == [
+        SQLiteMemoryStore._source_digest(
+            _api_owner("analyst", ANALYST_TOKEN), TASK_THREAD, TASK_RUN,
+        )
+    ]
+
+
+def test_task_entry_non_delete_failure_propagates_instead_of_pseudo_success(
+    tmp_path, fixed_memory_clock, monkeypatch,
+):
+    db_path = tmp_path / "job-entry-non-delete-failure.sqlite3"
+    _install_task_workflow_double(monkeypatch, "completed")
+    fail = {"enabled": True}
+    real_store_record_session = SQLiteMemoryStore.record_session
+
+    def record_session_with_injected_failure(self, *args, **kwargs):
+        if fail["enabled"]:
+            raise RuntimeError("injected non-delete failure")
+        return real_store_record_session(self, *args, **kwargs)
+
+    monkeypatch.setattr(SQLiteMemoryStore, "record_session", record_session_with_injected_failure)
+
+    with TestClient(_memory_app(db_path)) as client:
+        failed = _post_task(client, ANALYST_TOKEN)
+        assert failed.status_code == 500, failed.text
+        payload = failed.json()
+        assert payload["error"]["code"] == "internal_error"
+        assert "injected non-delete failure" not in failed.text
+        assert "task_id" not in payload
+        assert _layer_state(client, ANALYST_TOKEN) == {"episodic": (), "semantic": ()}
+        assert _marker_rows(db_path) == []
+
+        fail["enabled"] = False
+        retried = _post_task(client, ANALYST_TOKEN)
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["task_id"] == str(TASK_ID)
+        assert len(_layer_state(client, ANALYST_TOKEN)["episodic"]) == 1
+
+
 def test_deleted_source_blocks_direct_writes_without_partial_rows(tmp_path, fixed_memory_clock):
+    from enterprise_rag.apps.enterprise_agent.memory.store import MemorySourceDeletedError
+
     db_path = tmp_path / "direct-write-guard.sqlite3"
     store, memory_service = _open_memory(db_path)
     try:
