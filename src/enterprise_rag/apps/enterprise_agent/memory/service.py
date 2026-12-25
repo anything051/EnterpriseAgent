@@ -155,18 +155,12 @@ class MemoryService:
         event_time = utc(occurred_at) if occurred_at is not None else now
         parsed = [item if isinstance(item, MemoryMessage) else MemoryMessage.model_validate(item) for item in messages]
         extraction = self.extractor.extract(parsed, explicit_facts=explicit_facts)
-        episodic = self.store.save_session(
-            owner_id, thread_id, run_id, extraction.summary, event_time, now, extraction.turn_count,
+        episodic, written = self.store.record_session(
+            owner_id, thread_id, run_id, extraction.summary, event_time, now,
+            extraction.turn_count, extraction.facts,
         )
-        semantic = []
-        superseded = []
-        for candidate in extraction.facts:
-            item, previous = self.store.add_fact(
-                owner_id, candidate, thread_id, run_id, event_time, now,
-            )
-            semantic.append(item)
-            if previous is not None:
-                superseded.append(previous)
+        semantic = [item for item, _ in written]
+        superseded = [previous for _, previous in written if previous is not None]
         return SessionEndResponse(episodic=episodic, semantic=semantic, superseded=superseded)
 
     def _working_items(

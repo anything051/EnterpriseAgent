@@ -132,6 +132,32 @@ class SQLiteMemoryStore:
             valid_until=_dt(row["valid_until"]),
         )
 
+    def _save_session_locked(
+        self,
+        owner_id: str,
+        thread_id: str,
+        run_id: str,
+        summary: str,
+        occurred_at: datetime,
+        created_at: datetime,
+        turn_count: int,
+    ) -> MemoryItem:
+        existing = self._conn.execute(
+            "SELECT * FROM episodic_memories WHERE owner_id=? AND thread_id=? AND run_id=?",
+            (owner_id, thread_id, run_id),
+        ).fetchone()
+        if existing is not None:
+            return self._episodic_item(existing)
+        memory_id = f"ep-{uuid4().hex}"
+        self._conn.execute(
+            "INSERT INTO episodic_memories "
+            "(memory_id,owner_id,thread_id,run_id,summary,occurred_at,created_at,turn_count) "
+            "VALUES (?,?,?,?,?,?,?,?)",
+            (memory_id, owner_id, thread_id, run_id, summary, _iso(occurred_at), _iso(created_at), turn_count),
+        )
+        row = self._conn.execute("SELECT * FROM episodic_memories WHERE memory_id=?", (memory_id,)).fetchone()
+        return self._episodic_item(row)
+
     def save_session(
         self,
         owner_id: str,
@@ -144,21 +170,9 @@ class SQLiteMemoryStore:
     ) -> MemoryItem:
         occurred_at, created_at = utc(occurred_at), utc(created_at)
         with self._lock, self._conn:
-            existing = self._conn.execute(
-                "SELECT * FROM episodic_memories WHERE owner_id=? AND thread_id=? AND run_id=?",
-                (owner_id, thread_id, run_id),
-            ).fetchone()
-            if existing is not None:
-                return self._episodic_item(existing)
-            memory_id = f"ep-{uuid4().hex}"
-            self._conn.execute(
-                "INSERT INTO episodic_memories "
-                "(memory_id,owner_id,thread_id,run_id,summary,occurred_at,created_at,turn_count) "
-                "VALUES (?,?,?,?,?,?,?,?)",
-                (memory_id, owner_id, thread_id, run_id, summary, _iso(occurred_at), _iso(created_at), turn_count),
+            return self._save_session_locked(
+                owner_id, thread_id, run_id, summary, occurred_at, created_at, turn_count,
             )
-            row = self._conn.execute("SELECT * FROM episodic_memories WHERE memory_id=?", (memory_id,)).fetchone()
-            return self._episodic_item(row)
 
     def has_episodic(self, owner_id: str, thread_id: str, run_id: str) -> bool:
         with self._lock:
@@ -167,6 +181,87 @@ class SQLiteMemoryStore:
                 (owner_id, thread_id, run_id),
             ).fetchone()
             return row is not None
+
+    def _add_fact_locked(
+        self,
+        owner_id: str,
+        candidate: FactCandidate,
+        source_thread_id: str,
+        source_run_id: str,
+        occurred_at: datetime,
+        created_at: datetime,
+    ) -> tuple[MemoryItem, MemoryItem | None]:
+        key = candidate.fact_key or sha256(candidate.content.encode("utf-8")).hexdigest()[:12]
+        self._expire_stale(owner_id, occurred_at)
+        duplicate = self._conn.execute(
+            "SELECT * FROM semantic_memories WHERE owner_id=? AND source_thread_id=? AND source_run_id=? "
+            "AND fact_key=? AND content=? ORDER BY created_at LIMIT 1",
+            (owner_id, source_thread_id, source_run_id, key, candidate.content),
+        ).fetchone()
+        if duplicate is not None:
+            return self._semantic_item(duplicate), None
+
+        active_row = self._conn.execute(
+            "SELECT * FROM semantic_memories WHERE owner_id=? AND fact_key=? AND active=1",
+            (owner_id, key),
+        ).fetchone()
+        if active_row is not None and active_row["content"] == candidate.content and (
+            active_row["valid_until"] == (_iso(candidate.valid_until) if candidate.valid_until else None)
+        ):
+            return self._semantic_item(active_row), None
+
+        memory_id = f"sem-{uuid4().hex}"
+        valid_until = _iso(candidate.valid_until) if candidate.valid_until else None
+        expired = candidate.valid_until is not None and utc(candidate.valid_until) <= occurred_at
+
+        if expired:
+            self._conn.execute(
+                "INSERT INTO semantic_memories "
+                "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,source_run_id,"
+                "source_message_index,source_excerpt,occurred_at,created_at,active,invalidation_reason,"
+                "invalidated_at,valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,'expired',?,?)",
+                (memory_id, owner_id, key, candidate.kind, candidate.content, candidate.confidence,
+                 source_thread_id, source_run_id, candidate.source_message_index, candidate.source_excerpt,
+                 _iso(occurred_at), _iso(created_at), _iso(occurred_at), valid_until),
+            )
+            row = self._conn.execute("SELECT * FROM semantic_memories WHERE memory_id=?", (memory_id,)).fetchone()
+            return self._semantic_item(row), None
+
+        superseded_item = None
+        if active_row is not None and occurred_at < _dt(active_row["occurred_at"]):
+            self._conn.execute(
+                "INSERT INTO semantic_memories "
+                "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,source_run_id,"
+                "source_message_index,source_excerpt,occurred_at,created_at,active,superseded_by,"
+                "invalidation_reason,invalidated_at,valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)",
+                (memory_id, owner_id, key, candidate.kind, candidate.content, candidate.confidence,
+                 source_thread_id, source_run_id, candidate.source_message_index, candidate.source_excerpt,
+                 _iso(occurred_at), _iso(created_at), active_row["memory_id"], "superseded_by_newer",
+                 _iso(created_at), valid_until),
+            )
+        else:
+            supersedes = None
+            if active_row is not None:
+                supersedes = active_row["memory_id"]
+                self._conn.execute(
+                    "UPDATE semantic_memories SET active=0, superseded_by=?, invalidation_reason='superseded', "
+                    "invalidated_at=? WHERE memory_id=?",
+                    (memory_id, _iso(created_at), supersedes),
+                )
+                superseded_item = self._semantic_item(
+                    self._conn.execute("SELECT * FROM semantic_memories WHERE memory_id=?", (supersedes,)).fetchone()
+                )
+            self._conn.execute(
+                "INSERT INTO semantic_memories "
+                "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,source_run_id,"
+                "source_message_index,source_excerpt,occurred_at,created_at,active,supersedes,valid_until) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
+                (memory_id, owner_id, key, candidate.kind, candidate.content, candidate.confidence,
+                 source_thread_id, source_run_id, candidate.source_message_index, candidate.source_excerpt,
+                 _iso(occurred_at), _iso(created_at), supersedes, valid_until),
+            )
+        row = self._conn.execute("SELECT * FROM semantic_memories WHERE memory_id=?", (memory_id,)).fetchone()
+        return self._semantic_item(row), superseded_item
 
     def add_fact(
         self,
@@ -178,78 +273,34 @@ class SQLiteMemoryStore:
         created_at: datetime,
     ) -> tuple[MemoryItem, MemoryItem | None]:
         occurred_at, created_at = utc(occurred_at), utc(created_at)
-        key = candidate.fact_key or sha256(candidate.content.encode("utf-8")).hexdigest()[:12]
         with self._lock, self._conn:
-            self._expire_stale(owner_id, occurred_at)
-            duplicate = self._conn.execute(
-                "SELECT * FROM semantic_memories WHERE owner_id=? AND source_thread_id=? AND source_run_id=? "
-                "AND fact_key=? AND content=? ORDER BY created_at LIMIT 1",
-                (owner_id, source_thread_id, source_run_id, key, candidate.content),
-            ).fetchone()
-            if duplicate is not None:
-                return self._semantic_item(duplicate), None
+            return self._add_fact_locked(
+                owner_id, candidate, source_thread_id, source_run_id, occurred_at, created_at,
+            )
 
-            active_row = self._conn.execute(
-                "SELECT * FROM semantic_memories WHERE owner_id=? AND fact_key=? AND active=1",
-                (owner_id, key),
-            ).fetchone()
-            if active_row is not None and active_row["content"] == candidate.content and (
-                active_row["valid_until"] == (_iso(candidate.valid_until) if candidate.valid_until else None)
-            ):
-                return self._semantic_item(active_row), None
-
-            memory_id = f"sem-{uuid4().hex}"
-            valid_until = _iso(candidate.valid_until) if candidate.valid_until else None
-            expired = candidate.valid_until is not None and utc(candidate.valid_until) <= occurred_at
-
-            if expired:
-                self._conn.execute(
-                    "INSERT INTO semantic_memories "
-                    "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,source_run_id,"
-                    "source_message_index,source_excerpt,occurred_at,created_at,active,invalidation_reason,"
-                    "invalidated_at,valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,'expired',?,?)",
-                    (memory_id, owner_id, key, candidate.kind, candidate.content, candidate.confidence,
-                     source_thread_id, source_run_id, candidate.source_message_index, candidate.source_excerpt,
-                     _iso(occurred_at), _iso(created_at), _iso(occurred_at), valid_until),
+    def record_session(
+        self,
+        owner_id: str,
+        thread_id: str,
+        run_id: str,
+        summary: str,
+        occurred_at: datetime,
+        created_at: datetime,
+        turn_count: int,
+        facts: list[FactCandidate],
+    ) -> tuple[MemoryItem, list[tuple[MemoryItem, MemoryItem | None]]]:
+        occurred_at, created_at = utc(occurred_at), utc(created_at)
+        with self._lock, self._conn:
+            episodic = self._save_session_locked(
+                owner_id, thread_id, run_id, summary, occurred_at, created_at, turn_count,
+            )
+            semantic = [
+                self._add_fact_locked(
+                    owner_id, candidate, thread_id, run_id, occurred_at, created_at,
                 )
-                row = self._conn.execute("SELECT * FROM semantic_memories WHERE memory_id=?", (memory_id,)).fetchone()
-                return self._semantic_item(row), None
-
-            superseded_item = None
-            if active_row is not None and occurred_at < _dt(active_row["occurred_at"]):
-                self._conn.execute(
-                    "INSERT INTO semantic_memories "
-                    "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,source_run_id,"
-                    "source_message_index,source_excerpt,occurred_at,created_at,active,superseded_by,"
-                    "invalidation_reason,invalidated_at,valid_until) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)",
-                    (memory_id, owner_id, key, candidate.kind, candidate.content, candidate.confidence,
-                     source_thread_id, source_run_id, candidate.source_message_index, candidate.source_excerpt,
-                     _iso(occurred_at), _iso(created_at), active_row["memory_id"], "superseded_by_newer",
-                     _iso(created_at), valid_until),
-                )
-            else:
-                supersedes = None
-                if active_row is not None:
-                    supersedes = active_row["memory_id"]
-                    self._conn.execute(
-                        "UPDATE semantic_memories SET active=0, superseded_by=?, invalidation_reason='superseded', "
-                        "invalidated_at=? WHERE memory_id=?",
-                        (memory_id, _iso(created_at), supersedes),
-                    )
-                    superseded_item = self._semantic_item(
-                        self._conn.execute("SELECT * FROM semantic_memories WHERE memory_id=?", (supersedes,)).fetchone()
-                    )
-                self._conn.execute(
-                    "INSERT INTO semantic_memories "
-                    "(memory_id,owner_id,fact_key,kind,content,confidence,source_thread_id,source_run_id,"
-                    "source_message_index,source_excerpt,occurred_at,created_at,active,supersedes,valid_until) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?)",
-                    (memory_id, owner_id, key, candidate.kind, candidate.content, candidate.confidence,
-                     source_thread_id, source_run_id, candidate.source_message_index, candidate.source_excerpt,
-                     _iso(occurred_at), _iso(created_at), supersedes, valid_until),
-                )
-            row = self._conn.execute("SELECT * FROM semantic_memories WHERE memory_id=?", (memory_id,)).fetchone()
-            return self._semantic_item(row), superseded_item
+                for candidate in facts
+            ]
+        return episodic, semantic
 
     def list_episodic(self, owner_id: str) -> list[MemoryItem]:
         with self._lock:

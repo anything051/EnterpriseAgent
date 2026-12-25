@@ -1,159 +1,140 @@
-# EA-014 记忆写入中断恢复核查（合成临时库、故障注入）
+# EA-015 记忆单次写入原子化修复（合成临时库、故障注入）
 
-> 分支：`sol/ea-014-memory-write-recovery`
-> 基准：`c1f4529388e427832e1499b351ec55b7ec3b0694`
+> 分支：`sol/ea-015-memory-atomic-write`
+> 基准：`a7eea31a8334c3ce579aa6503a73bc1c9fb66d43`（EA-014 交付；认领时核对 `origin/main` 与该 SHA 一致）
 > 日期：2026-12-25
-> 范围：仅新增 `tests/unit/test_memory_write_recovery.py` 与本文件；未修改产品代码、依赖、真实库或部署配置。
-> 贡献归属：本轮测试与文档由 AI 按任务卡完成；用户仅确认任务范围与约束，尚未亲自执行或复核。
+> 范围：仅修改
+> `src/enterprise_rag/apps/enterprise_agent/memory/store.py`、
+> `src/enterprise_rag/apps/enterprise_agent/memory/service.py`、
+> `tests/unit/test_memory_write_recovery.py`、本文件。
+> 未修改外部接口、表结构、会话授权、依赖、`uv.lock`、真实库或部署配置。
+> 贡献归属：本轮实现、测试与文档由 AI 按任务卡完成；用户仅确认任务范围与约束，尚未亲自执行或复核。
 
-## 1. 核查目标与方法
+## 1. 背景与修复口径
 
-本任务核查 EnterpriseAgent 记忆写入在**中途抛错后**的残留状态与重试语义，重点是
-`agents/sessions.py` 的 `SessionService._record_memory` 中 `has_episodic` 提前返回与直接
-`MemoryService.record_session` 重试两条路径的差异。
+EA-014 在基准 `a7eea31` 上实测确认：`MemoryService.record_session` 先独立提交
+episodic 摘要，再逐条独立提交语义事实；中途受控异常会留下「episodic 已写、事实部分缺失」
+的半写入。`SessionService._record_memory` 以 `has_episodic` 作为完成判据，重入时静默跳过，
+无法补齐旧残留。
 
-- 数据库：pytest `tmp_path` 下的真实 SQLite 文件，合成 owner（`synthetic-recovery-owner-*`）、合成会话文本与固定 UTC 时间 `T0=2026-06-01T09:00:00Z`；不接触真实用户库、holdout、敏感数据或外部服务。
-- 故障注入：测试替身包装 `SQLiteMemoryStore.add_fact`，在第 1 次或第 2 次事实写入**委派前**抛 `InjectedFault`（`RuntimeError` 子类）。两个注入点分别成测。
-- 每次注入后 `store.close()`，再用全新 `SQLiteMemoryStore`/`MemoryService` 重开同一文件，逐项断言 episodic/semantic 实际残留。
-- 重试：同一 owner/thread/run、同一 `occurred_at=T0` 连续调用两次，核对条数、有效值、来源、`supersedes`/`superseded_by`/`invalidation_reason`。
-- 写入顺序（静态）：`record_session` 先 `save_session`（episodic，独立事务提交），再逐个 `add_fact`（每个事实一个独立事务提交）。二者之间无跨表事务，故中途异常必然留下已提交的 episodic 及部分事实。
+EA-015 的修复口径是**优先防止新增半写入**：
 
-## 2. 实测结果（合成临时库、受控故障）
+1. 单次 `record_session` 的摘要、全部事实以及过期/覆盖状态变更放在同一 SQLite 事务和同一连接锁内。
+2. 失败时整体回滚并原样传播异常；独立 `save_session` / `add_fact` 的既有提交语义保持不变。
+3. 不删除 `has_episodic` 守卫、不用事实条数判断完成，避免重放已删除或过期记忆。
+4. 旧版历史残留无法与用户主动删除可靠区分，**不自动回填、不迁移**；本卡只修新写入。
 
-### 2.1 两个注入点的异常传播与重开残留
+## 2. 修前 / 修后（实现层）
 
-| 注入点 | 异常是否传播 | 重开后 episodic | 重开后 semantic（含 inactive） | 具体残留 |
-| --- | --- | --- | --- | --- |
-| 第 1 条事实写入前 | 是（`InjectedFault` 未被吞） | 1 条 | 0 条 | 仅 episodic 摘要（含 "Alice"），无任何事实 |
-| 第 2 条事实写入前 | 是（`InjectedFault` 未被吞） | 1 条 | 1 条 | 第 1 条事实 `identity:name`=`Alice` 已提交且 `active=True`，`source_session="thread-recovery/run-recovery"`，`source` 前缀正确；第 2 条 `preference:response_style` 缺失 |
+### 2.1 修前（EA-014 基准 `a7eea31`，静态）
 
-对应用例：`test_fault_before_first_fact_propagates_and_leaves_episodic_only`、
-`test_fault_before_second_fact_propagates_and_leaves_first_fact_only`。
+- `MemoryService.record_session` 调用 `store.save_session`（内部 `with self._lock, self._conn`，独立提交），
+  随后循环调用 `store.add_fact`（每个事实各自 `with self._lock, self._conn`，独立提交）。
+- 摘要与事实之间、事实与事实之间没有跨语句事务；任一事实写入抛错时，之前已提交的行不会回滚。
+- `SessionService._record_memory` 在 `has_episodic` 为真时直接返回。
 
-### 2.2 直接 `record_session` 重试两次
+### 2.2 修后（本卡，静态）
 
-在 1 条或 0 条事实残留后重开，用相同 `(owner, thread, run, occurred_at)` 连续调用
-`record_session` 两次：
+- `store.py` 拆出事务内辅助方法：
+  - `_save_session_locked`：只做查询/插入，不加锁、不进入 `with self._conn`。
+  - `_add_fact_locked`：只做过期更新、查重、覆盖与插入，不加锁、不进入 `with self._conn`。
+- 公开方法 `save_session` / `add_fact` 仍各自执行 `with self._lock, self._conn`，独立调用时保持原有提交语义。
+- 新增 `SQLiteMemoryStore.record_session(owner, thread, run, summary, occurred_at, created_at, turn_count, facts)`：
+  在**一次** `with self._lock, self._conn` 内先调用 `_save_session_locked`，再依次调用 `_add_fact_locked`。
+  SQLite 连接上下文在异常时回滚整笔事务，异常原样向上传播；成功时一次性提交。
+- `MemoryService.record_session` 只负责提取并委托给 `store.record_session`，再组装 `SessionEndResponse`。
+- `SessionService._record_memory` 的 `has_episodic` 守卫**未改**（且 `sessions.py` 不在本卡文件范围）。
+  因为新写入失败会整体回滚、不留下 episodic，所以异常后重入会重新进入写入；成功完成后的重放仍被守卫跳过。
 
-- episodic：仍 1 条，两次返回相同 `memory_id`（`save_session` 命中已有行）。
-- semantic：2 条且均 `active=True`，`fact_key` 为 `identity:name`（`Alice`）与
-  `preference:response_style`（`以后回答风格是简洁`）。
-- 无重复、无覆盖、无冲突历史：`list_semantic(include_inactive=True)` 仅 2 条，
-  `supersedes`/`superseded_by`/`invalidation_reason` 均为 `None`，`superseded=[]`。
-- 来源正确：两条事实 `source_session="thread-recovery/run-recovery"`，`source` 以
-  `thread:thread-recovery/run:run-recovery/semantic:` 开头，`occurred_at==T0`。
+### 2.3 历史限制（有意不处理）
 
-结论：`record_session` 重试具备幂等补齐能力——`add_fact` 先按
-`(owner, source_thread, source_run, fact_key, content)` 查重，命中即返回原行；因此缺失的事实会被补齐，已存在的事实不会重复插入或触发冲突历史。
+- 修前代码留下的历史半写入（episodic 存在但事实缺失）与用户主动删除事实在现有表结构下不可区分；
+  因此 `has_episodic` 提前返回保留，**不自动回填、不迁移**。需要人工判断时应另立卡设计显式标记/迁移方案。
+- 直接调用 `MemoryService.record_session` 仍是幂等写入接口，会按内容查重补齐缺失事实；
+  「重放已完成 run 不复活已删除事实」针对的是 `_record_memory` / `resume` 的已完成 run 重入路径。
+- 本次只覆盖单连接 SQLite 事务语义；不改变多进程竞争、断电/WAL 恢复或真实 Postgres 会话存储行为。
 
-对应用例：`test_direct_record_session_retry_twice_repairs_and_dedups`、
-`test_direct_record_session_retry_after_first_fact_fault_repairs_all`。
+## 3. 测试设计（静态说明）
 
-### 2.3 另一 owner 隔离（同 thread/run）
+- 数据库：pytest `tmp_path` 下的真实 SQLite 文件；合成 owner（`synthetic-recovery-owner-*`）、
+  合成会话文本；直接路径使用固定 UTC 时间 `T0=2026-06-01T09:00:00Z`，钩子路径不传时间、
+  按实际事件时间（调用前后墙钟区间）核对。不接触真实用户库、holdout、敏感数据或外部服务。
+- 故障注入：测试包装事实写入缝。修复后优先包装事务内 `_add_fact_locked`；同一套测试在修前代码上
+  自动回退包装 `add_fact`。分别在**第 1 条**和**第 2 条**事实写入委派前抛 `InjectedFault`。
+- 每次注入后先在**同一连接**断言无残留，再 `store.close()` 并用全新 `SQLiteMemoryStore` 重开同一文件复核。
+- 冲突链种子：先写入 `identity:name=OldAlice`，再写入 `identity:name=MidAlice`（带 `valid_until`，
+  形成 `supersedes` / `superseded_by` / `invalidation_reason` / `invalidated_at` 历史），
+  然后让新会话的第一条事实覆盖 `MidAlice`、第二条事实注入失败，比较失败前后原始 semantic 行完全一致。
+- `resume → _run` 已有报告分支：使用合成 `SessionStore` 替身（`lock_run` / `prepare` 返回已完成报告行，
+  `save_report` 与 `checkpointer` 被调用即失败），配合真实 `MemoryService` 与临时 SQLite 库；
+  **不连接真实 Postgres**，也不构成端到端会话编排验证。
 
-owner A 在第 2 条事实注入失败后残留 1 条 episodic + 1 条 semantic（`Alice`）；owner B 使用**相同** `thread-recovery`/`run-recovery` 写入（`Bob` + `详细`）：
+## 4. 实测结果
 
-- `has_episodic(OWNER_A, thread, run)=True`，`has_episodic(OWNER_B, thread, run)=False`（按 owner 隔离）。
-- B 写入成功：A 保持 1 episodic + 1 semantic（`identity:name`=`Alice`）；B 为 1 episodic + 2 semantic（`identity:name`=`Bob`、`preference:response_style`=`以后回答风格是详细`）。
-- 两侧 `memory_id` 集合互不相交；`context()` 读取互不串入对方内容；两侧无 inactive 行，同 `fact_key` 跨 owner 不触发覆盖。
+### 4.1 红绿对照（同一套新测试）
 
-对应用例：`test_owner_isolation_after_partial_write_same_thread_and_run`。
+- 红（把 `store.py` / `service.py` 临时还原为基准 `a7eea31`，保留新测试；环境：项目 `.venv`，
+  缓存 `langgraph==1.3.4`）：
+  - 命令：`UV_CACHE_DIR=/tmp/uv-cache uv run --offline pytest -q tests/unit/test_memory_write_recovery.py`
+  - 结果：**9 failed, 6 passed**（退出码 1，0.17s）。
+  - 失败项覆盖：第 1/2 条事实故障后同连接/重开残留、覆盖旧事实后失败未回滚、钩子两注入点残留、
+    钩子冲突链被提前覆盖、跨 owner 失败残留、`resume` 已有报告分支失败残留。
+- 绿（修复后，同一缓存 `langgraph==1.3.4`）：
+  - 卡面测试：**15 passed**（退出码 0，0.76s）。
+  - 回归：`tests/unit/test_memory_reopen.py tests/unit/test_tiered_memory.py` → **24 passed**（退出码 0，0.31s）。
 
-## 3. `has_episodic` 路径结论（静态 / 受控实测 / 未验证分列）
+### 4.2 无 `agent` extra 时的跳过情况（同一修复后代码）
 
-### 静态路径分析
+- 卡面测试：**8 passed, 7 skipped**（退出码 0）。
+  - 跳过 7 条：`_record_memory` / `resume` 相关用例因 `pytest.importorskip("langgraph.graph")` 跳过
+    （2 条钩子重试参数化、1 条钩子冲突链、1 条零事实钩子路径、1 条历史残留、1 条删除重放、1 条 resume）。
+- 回归：**22 passed, 2 skipped**（`test_tiered_memory.py` 中 2 条 langgraph 用例跳过）。
+- 无 extra 的跳过**不计入关键路径实跑**；上述钩子/resume 关键路径以 4.1 的临时 `langgraph==1.3.4` 实跑为准。
 
-- `has_episodic` 全仓唯一调用方：`src/enterprise_rag/apps/enterprise_agent/agents/sessions.py:334`，位于 `SessionService._record_memory`。
-- `_record_memory` 逻辑：若 `memory_service.store.has_episodic(owner, thread, run)` 为真则**直接返回**，不再调用 `record_session`。即只要 episodic 已落库，后续任何语义事实的补齐都会被跳过。
-- `_record_memory` 的调用点：`SessionService._run` 中两处——(a) `resume` 时 `row["report"] is not None` 的分支（`sessions.py:292`）；(b) `graph.invoke` 完成后（`sessions.py:318`）。由于 `save_report` 在 `_record_memory` 之前，若 `_record_memory` 中途抛错，下一次 `start`/`resume` 会走到分支 (a)，此时 episodic 已存在，`_record_memory` 提前返回，run 表现为完成但事实永久缺失。
+### 4.3 环境与锁定 extra 说明
 
-### 受控实测（已实际执行）
+- 环境：CPython 3.11.15，项目 `.venv`，断网（`UV_CACHE_DIR=/tmp/uv-cache`，`--offline`），
+  未联网、未调用模型或外部服务。
+- `uv.lock` 锁定 `langgraph==1.2.23`、`langgraph-checkpoint-postgres==3.2.1`；本机离线缓存只有
+  `langgraph==1.3.4`、`langgraph-checkpoint-postgres==3.3.0`，缺少锁定版本 wheel。
+  因此**锁定 `agent` extra 未在本地实跑（未核实）**；本地钩子/resume 实跑使用的是缓存中的
+  `langgraph==1.3.4`、`langgraph-checkpoint==4.4.1`、`langgraph-prebuilt==1.1.3`、
+  `langgraph-sdk==0.3.14`、`ormsgpack==1.13.1`，版本差异如实记录，未改 `uv.lock`。
+- 同版 CI：本轮未在本地运行，**未核实**；需 runner 推送后由 CI 在锁定 `agent` extra 下复核。
 
-在 `_record_memory` 直接入口上注入故障并重开，实测确认缺陷：
+## 5. 实测覆盖点（合成临时库）
 
-| 场景 | 注入 | 首次 `_record_memory` 后（重开） | 再调 `_record_memory` 两次后 | 改走 `record_session` 重试后 |
-| --- | --- | --- | --- | --- |
-| 第 2 条事实前失败 | `InjectedFault` 传播 | episodic 1 + semantic 1（`identity:name`） | episodic 1 + semantic **仍为 1**，无异常、无补齐 | episodic 1 + semantic 2，无 inactive |
-| 第 1 条事实前失败 | `InjectedFault` 传播 | episodic 1 + semantic 0 | episodic 1 + semantic **仍为 0** | 未在用例内再测（同 2.2 路径可补齐） |
-
-无残留时（基线）：`_record_memory` 调用两次仍为 episodic 1 + semantic 2，第二次因 `has_episodic` 提前返回。
-
-对应用例：`test_record_memory_skips_fact_repair_when_episodic_residue_exists`、
-`test_record_memory_skips_all_facts_when_fault_hit_first_fact`、
-`test_record_memory_writes_once_and_skips_repeat_without_residue`。
-
-**结论（已实测）**：中断残留 episodic 记录时，`_record_memory` 的 `has_episodic` 提前返回会**跳过事实修复**，且不抛异常、不返回错误；直接 `record_session` 重试则能幂等补齐。两条路径语义不一致。
-
-### 未验证入口
-
-以下调用链**未实际执行**，仅由静态路径分析推断，不作为实测结论外推：
-
-- `SessionService._run` → `start`/`resume` → `_record_memory` 的完整编排（含 `SessionStore` checkpoint、`save_report` 顺序、LangGraph 持久化与重入）。本轮只直接调用 `_record_memory`，未跑 `_run` 编排；该入口需 `agent` extra（`langgraph`）及 Postgres/SQLite checkpoint 装配。
-- API 层 `create_enterprise_app` 的 `record_session` 封装（`api.py:202/295`）在中断场景下的行为。
-- 并发写、多进程竞争、真实进程崩溃（SIGKILL/断电）后 WAL 恢复。
-
-## 4. 下一项修复候选（仅登记，本卡不改产品代码）
-
-**候选缺陷**：`_record_memory` 的 `has_episodic` 守卫只判断 episodic 是否存在，无法区分「整次写入完整成功」与「episodic 已写、事实部分缺失」的中断残留；重入时静默跳过事实修复，导致记忆永久不完整且无告警。
-
-**最小复现**（合成临时库，约 12 行）：
-
-```python
-from pathlib import Path
-from datetime import datetime, timezone
-from enterprise_rag.apps.enterprise_agent.agents.sessions import SessionService
-from enterprise_rag.apps.enterprise_agent.contracts import AgentReport, TaskInput
-from enterprise_rag.apps.enterprise_agent.memory import MemoryService, SQLiteMemoryStore
-
-store = SQLiteMemoryStore(Path("/tmp/ea014-repro.sqlite3"))
-service = object.__new__(SessionService); service.memory_service = MemoryService(store)
-task = TaskInput(kind="sales", question="我叫 Alice。请记住：以后回答风格是简洁。")
-report = AgentReport(task_id=__import__("uuid").uuid4(), status="completed", stop_reason="done",
-    sections=[], evidence=[], missing_tools=[], audit=[], model_calls=0, dropped_calls=0,
-    elapsed_ms=0.0, input_tokens=None, output_tokens=None)
-original = store.add_fact; n = [0]
-def flaky(*a, **k):
-    n[0] += 1
-    if n[0] == 2: raise RuntimeError("injected")
-    return original(*a, **k)
-store.add_fact = flaky
-try: service._record_memory("owner", "t", "r", task, report)
-except RuntimeError: pass
-store.add_fact = original
-service._record_memory("owner", "t", "r", task, report)   # 提前返回，不补齐
-print(len(store.list_semantic("owner")))                 # 实测输出 1，期望 2
-```
-
-**修复方向（待另派卡确认范围）**：让 `_record_memory` 重试不再以 `has_episodic` 作为唯一完成判据（例如统一走幂等 `record_session`，或在 episodic 存在时仍补齐语义事实），并为 `_run` 编排层补一条故障注入集成测试。具体方案与改动范围待证据确定后另派，不在本卡实施。
-
-## 5. 运行与测试记录
-
-环境：Python 3.11.15，项目 `.venv`，断网（`UV_CACHE_DIR=/tmp/uv-cache`）。
-
-- 卡面测试：`uv run pytest -q tests/unit/test_memory_write_recovery.py`
-  - 结果：**8 passed**（退出码 0）。
-  - 说明：`SessionService` 相关 3 条用例依赖可选 `agent` extra（`langgraph`）。本机离线环境下用缓存中的 `langgraph==1.3.4`、`langgraph-checkpoint==4.4.1`、`langgraph-prebuilt==1.1.3`、`langgraph-sdk==0.3.14`、`ormsgpack==1.13.1` 临时安装后实测（`uv.lock` 固定的是 `langgraph==1.2.23`，本轮未改依赖；`_record_memory` 不触碰 langgraph API，但版本差异如实记录）。
-  - 在**无** `agent` extra 的环境中重跑同一文件：**5 passed, 3 skipped**（3 条 `_record_memory` 用例因 `pytest.importorskip("langgraph.graph")` 跳过，与仓库既有 `test_tiered_memory.py` 约定一致）。CI 使用 `uv run --locked --extra course --extra agent pytest -m 'not live'`，会执行全部 8 条。
-- 回归：
-  - `uv run pytest -q tests/unit/test_memory_reopen.py tests/unit/test_tiered_memory.py` → **24 passed**（退出码 0）。
-  - 未运行全量测试；未联网、未调用模型或外部服务。
+1. 第 1/2 条事实写入前注入异常：异常传播；同连接与重开后 episodic、semantic 均为空，`has_episodic` 为 False。
+2. 预置旧事实被第一条覆盖后第二条失败：同连接与重开后原始 semantic 行（内容、`active`、`valid_until`、
+   `supersedes`、`superseded_by`、`invalidation_reason`、`invalidated_at`）与失败前逐字段一致，无新增摘要。
+3. 直接 `record_session` 两注入点各重试两次：1 条 episodic + 2 条 semantic，两次返回 memory_id 稳定，
+   来源、`occurred_at=T0` 正确，无 inactive/冲突；另覆盖已有冲突链时只保留一条链（共 4 行、2 条 active）。
+4. `_record_memory` 钩子两注入点各重试两次：1/2 结果、稳定 ID、来源正确，`occurred_at` 落在实际调用墙钟区间
+   且语义事实与摘要时间一致；冲突链场景只保留一条链。
+5. 跨 owner 同 thread/run 隔离：失败后 owner A 无残留，owner B 正常写入，两侧 ID 与 `context()` 不串入。
+6. 零事实会话：直接路径与钩子路径均正常完成（仅 episodic，无 semantic），重放不重复。
+7. 历史残留：人工构造 episodic + 1 条事实的旧式残留，重入 `_record_memory` 不自动补齐（有意保留限制）。
+8. 删除单条事实后重放已完成 run：事实保持删除状态，不复活。
+9. `resume → _run` 已有报告分支：合成 `SessionStore` 替身 + 真实记忆服务/临时库；故障后同连接无残留，
+   重入补齐 1/2，报告对象保持不变，`save_report` 与 `checkpointer` 均未被调用（不重新生成报告）。
 
 ## 6. 证据等级与边界
 
-### 已实测（合成临时库受控故障）
+- **已实测**：上述合成临时 SQLite + 受控应用层异常场景；不含任何真实业务数据。
+- **静态确认**：事务边界、独立 `save_session` / `add_fact` 提交语义、`_record_memory` 守卫未变。
+- **未验证 / 不外推**：
+  - 锁定 `agent` extra 与同版 CI 未在本地实跑；
+  - `SessionStore` 为合成替身，未连接真实 Postgres，不构成端到端会话编排验证；
+  - 未验证 SIGKILL、断电、磁盘 I/O 失败、WAL 损坏、多线程/多进程并发写同一 `(owner, thread, run)`；
+  - 未验证真实用户库或生产部署。
 
-- 上述 8 条用例覆盖：两注入点异常传播、重开残留逐项断言、直接 `record_session` 重试两次的幂等/去重/来源、跨 owner 同 thread/run 隔离、`_record_memory` 提前返回跳过事实修复及其与 `record_session` 的对照。
+## 7. 入口、调用链与后续接手
 
-### 未验证 / 不外推
-
-- **不宣称断电恢复**：本轮仅验证应用层受控异常 + `store.close()` 正常关闭后重开；未验证 SIGKILL、断电、磁盘 I/O 失败、WAL 未 checkpoint/损坏等场景。
-- **不外推真实库**：全部使用 `tmp_path` 合成 owner 与合成文本；未接触生产/真实用户库。
-- **不外推并发**：未验证多线程/多进程并发写同一 `(owner, thread, run)` 或并发重试。
-- **不外推整机重启**：未验证操作系统重启后 SQLite 文件与锁状态。
-- **未验证 `_run` 编排入口**：见第 3 节「未验证入口」。
-
-## 7. 待审清单
-
-- 新增：`tests/unit/test_memory_write_recovery.py`（8 条用例）
-- 新增：`docs/enterprise/memory-write-recovery.md`（本文件）
-- 未修改：产品代码、依赖、`uv.lock`、真实数据、其他文档。
+- 写入入口：`MemoryService.record_session`（`memory/service.py`）→
+  `SQLiteMemoryStore.record_session`（`memory/store.py`）→ `_save_session_locked` + 循环 `_add_fact_locked`。
+- 会话重入入口：`SessionService.resume` / `_run`（`agents/sessions.py`，本卡未改）→
+  `_record_memory`（`has_episodic` 守卫）→ `MemoryService.record_session`。
+- 考试后建议按以下顺序阅读与复现：
+  1. 读 `store.py` 的 `_save_session_locked` / `_add_fact_locked` / `record_session` 与 `service.py` 的委托关系；
+  2. 跑卡面测试并分别用「无 extra」与「锁定 agent extra」观察跳过/执行差异；
+  3. 亲自做的小改动候选：为 `record_session` 增加多线程并发写测试；或设计显式的历史残留标记/迁移方案并评估风险。
