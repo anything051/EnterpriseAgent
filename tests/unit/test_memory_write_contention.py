@@ -1,5 +1,6 @@
 """Two-connection SQLite transaction visibility and write-contention checks."""
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import sqlite3
@@ -85,6 +86,53 @@ class Worker:
         self._thread.join(timeout)
         if self._thread.is_alive():
             raise AssertionError("worker did not finish before the join deadline")
+
+
+class BeginImmediateProbe:
+    """Emit one event when the connection submits BEGIN IMMEDIATE to SQLite."""
+
+    def __init__(self, events: EventLog, event_name: str) -> None:
+        self._events = events
+        self._event_name = event_name
+        self.reached = threading.Event()
+
+    def on_sql(self, statement: str) -> None:
+        if self.reached.is_set():
+            return
+        if statement.strip().upper() == "BEGIN IMMEDIATE":
+            self._events.add(self._event_name)
+            self.reached.set()
+
+
+@contextmanager
+def _trace_begin_immediate(connection, events: EventLog, event_name: str):
+    probe = BeginImmediateProbe(events, event_name)
+    connection.set_trace_callback(probe.on_sql)
+    try:
+        yield probe
+    finally:
+        connection.set_trace_callback(None)
+
+
+def _assert_second_begin_reached_while_first_holds(
+    first_store: SQLiteMemoryStore,
+    second_store: SQLiteMemoryStore,
+    reached: threading.Event,
+    second_worker: Worker,
+    label: str,
+) -> None:
+    assert reached.wait(WAIT_SECONDS), (
+        f"{label}: second connection did not submit BEGIN IMMEDIATE to SQLite"
+    )
+    assert first_store._conn.in_transaction is True, (
+        f"{label}: first connection no longer holds a write transaction"
+    )
+    assert second_store._conn.in_transaction is False, (
+        f"{label}: second connection already entered a transaction"
+    )
+    assert not second_worker.finished.is_set(), (
+        f"{label}: second worker finished before the first transaction was released"
+    )
 
 
 def _fact(key: str, content: str, *, kind: str = "fact") -> FactCandidate:
@@ -381,7 +429,6 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
         events = EventLog()
         if first == "delete":
             delete_ready = threading.Event()
-            replay_attempted = threading.Event()
             marker_calls = {"count": 0}
             original_mark = delete_store._mark_deleted_digest_locked
 
@@ -399,8 +446,6 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
             original_begin = replay_store._begin_immediate
 
             def replay_begin() -> None:
-                events.add("replay_attempted")
-                replay_attempted.set()
                 original_begin()
                 events.add("replay_entered")
 
@@ -410,14 +455,18 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
             ).start()
             workers.append(delete_worker)
             assert delete_ready.wait(WAIT_SECONDS), "delete did not reach the pause point"
-            replay_worker = Worker(lambda: replay_store.record_session(
-                OWNER_ALPHA, THREAD, RUN_B, "summary B", T0, T0, 1, [_target_fact()],
-            )).start()
-            workers.append(replay_worker)
-            assert replay_attempted.wait(WAIT_SECONDS), "replay did not attempt a transaction"
-            assert not replay_worker.finished.is_set()
-            release.set()
-            _join_workers(workers)
+            with _trace_begin_immediate(
+                replay_store._conn, events, "replay_begin_reached_sqlite",
+            ) as probe:
+                replay_worker = Worker(lambda: replay_store.record_session(
+                    OWNER_ALPHA, THREAD, RUN_B, "summary B", T0, T0, 1, [_target_fact()],
+                )).start()
+                workers.append(replay_worker)
+                _assert_second_begin_reached_while_first_holds(
+                    delete_store, replay_store, probe.reached, replay_worker, "delete-first",
+                )
+                release.set()
+                _join_workers(workers)
 
             assert delete_worker.error is None, delete_worker.error_traceback
             assert delete_worker.result is True
@@ -426,12 +475,13 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
             )
             assert replay_worker.result is None
             names = events.snapshot()
-            assert names.index("delete_markers_written") < names.index("replay_attempted")
-            assert names.index("replay_attempted") < names.index("delete_released")
+            assert names.index("delete_markers_written") < names.index(
+                "replay_begin_reached_sqlite"
+            )
+            assert names.index("replay_begin_reached_sqlite") < names.index("delete_released")
             assert names.index("delete_released") < names.index("replay_entered")
         else:
             replay_ready = threading.Event()
-            delete_attempted = threading.Event()
             original_add_fact = replay_store._add_fact_locked
 
             def pausing_add_fact(*args, **kwargs):
@@ -446,8 +496,6 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
             original_begin = delete_store._begin_immediate
 
             def delete_begin() -> None:
-                events.add("delete_attempted")
-                delete_attempted.set()
                 original_begin()
                 events.add("delete_entered")
 
@@ -457,14 +505,18 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
             )).start()
             workers.append(replay_worker)
             assert replay_ready.wait(WAIT_SECONDS), "replay did not reach the pause point"
-            delete_worker = Worker(
-                lambda: delete_store.delete(OWNER_ALPHA, seed["target_id"])
-            ).start()
-            workers.append(delete_worker)
-            assert delete_attempted.wait(WAIT_SECONDS), "delete did not attempt a transaction"
-            assert not delete_worker.finished.is_set()
-            release.set()
-            _join_workers(workers)
+            with _trace_begin_immediate(
+                delete_store._conn, events, "delete_begin_reached_sqlite",
+            ) as probe:
+                delete_worker = Worker(
+                    lambda: delete_store.delete(OWNER_ALPHA, seed["target_id"])
+                ).start()
+                workers.append(delete_worker)
+                _assert_second_begin_reached_while_first_holds(
+                    replay_store, delete_store, probe.reached, delete_worker, "replay-first",
+                )
+                release.set()
+                _join_workers(workers)
 
             assert replay_worker.error is None, replay_worker.error_traceback
             _, replay_semantic = replay_worker.result
@@ -472,8 +524,10 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
             assert delete_worker.error is None, delete_worker.error_traceback
             assert delete_worker.result is True
             names = events.snapshot()
-            assert names.index("replay_fact_done") < names.index("delete_attempted")
-            assert names.index("delete_attempted") < names.index("replay_released")
+            assert names.index("replay_fact_done") < names.index(
+                "delete_begin_reached_sqlite"
+            )
+            assert names.index("delete_begin_reached_sqlite") < names.index("replay_released")
             assert names.index("replay_released") < names.index("delete_entered")
 
         _assert_deleted_state(delete_store._conn, seed)
@@ -497,12 +551,16 @@ def test_delete_and_old_source_replay_serialize_across_connections(tmp_path, fir
 def test_delete_rollback_releases_waiting_old_source_replay(tmp_path):
     db_path = tmp_path / "rollback-waiting.sqlite3"
     seed = _seed_shared_source(db_path)
-    with sqlite3.connect(db_path) as connection:
-        connection.execute(
-            "CREATE TRIGGER fail_second_marker BEFORE INSERT ON deleted_memory_sources "
-            "WHEN (SELECT COUNT(*) FROM deleted_memory_sources) >= 1 "
-            "BEGIN SELECT RAISE(ABORT, 'second marker blocked'); END"
-        )
+    trigger_connection = sqlite3.connect(db_path)
+    try:
+        with trigger_connection:
+            trigger_connection.execute(
+                "CREATE TRIGGER fail_second_marker BEFORE INSERT ON deleted_memory_sources "
+                "WHEN (SELECT COUNT(*) FROM deleted_memory_sources) >= 1 "
+                "BEGIN SELECT RAISE(ABORT, 'second marker blocked'); END"
+            )
+    finally:
+        trigger_connection.close()
 
     delete_store = SQLiteMemoryStore(db_path)
     replay_store = SQLiteMemoryStore(db_path)
@@ -511,7 +569,6 @@ def test_delete_rollback_releases_waiting_old_source_replay(tmp_path):
     try:
         events = EventLog()
         delete_ready = threading.Event()
-        replay_attempted = threading.Event()
         marker_calls = {"count": 0}
         original_mark = delete_store._mark_deleted_digest_locked
 
@@ -528,8 +585,6 @@ def test_delete_rollback_releases_waiting_old_source_replay(tmp_path):
         original_begin = replay_store._begin_immediate
 
         def replay_begin() -> None:
-            events.add("replay_attempted")
-            replay_attempted.set()
             original_begin()
             events.add("replay_entered")
 
@@ -539,14 +594,18 @@ def test_delete_rollback_releases_waiting_old_source_replay(tmp_path):
         ).start()
         workers.append(delete_worker)
         assert delete_ready.wait(WAIT_SECONDS), "delete did not reach the pause point"
-        replay_worker = Worker(lambda: replay_store.record_session(
-            OWNER_ALPHA, THREAD, RUN_B, "summary B", T0, T0, 1, [_target_fact()],
-        )).start()
-        workers.append(replay_worker)
-        assert replay_attempted.wait(WAIT_SECONDS), "replay did not attempt a transaction"
-        assert not replay_worker.finished.is_set()
-        release.set()
-        _join_workers(workers)
+        with _trace_begin_immediate(
+            replay_store._conn, events, "replay_begin_reached_sqlite",
+        ) as probe:
+            replay_worker = Worker(lambda: replay_store.record_session(
+                OWNER_ALPHA, THREAD, RUN_B, "summary B", T0, T0, 1, [_target_fact()],
+            )).start()
+            workers.append(replay_worker)
+            _assert_second_begin_reached_while_first_holds(
+                delete_store, replay_store, probe.reached, replay_worker, "delete-rollback",
+            )
+            release.set()
+            _join_workers(workers)
 
         assert isinstance(delete_worker.error, sqlite3.IntegrityError), (
             delete_worker.error_traceback
@@ -556,8 +615,10 @@ def test_delete_rollback_releases_waiting_old_source_replay(tmp_path):
         _, replay_semantic = replay_worker.result
         assert replay_semantic[0][0].memory_id == seed["target_id"]
         names = events.snapshot()
-        assert names.index("delete_ready_to_fail") < names.index("replay_attempted")
-        assert names.index("replay_attempted") < names.index("delete_released")
+        assert names.index("delete_ready_to_fail") < names.index(
+            "replay_begin_reached_sqlite"
+        )
+        assert names.index("replay_begin_reached_sqlite") < names.index("delete_released")
         assert names.index("delete_released") < names.index("replay_entered")
 
         _assert_rollback_state(delete_store._conn, seed)

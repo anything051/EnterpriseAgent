@@ -1,9 +1,9 @@
 # EA-020 记忆写入双连接事务可见性与写竞争核查
 
-> 分支：`sol/ea-020-memory-write-contention`
-> 基线：`e9961145`（EA-019 交付）
-> 基线核对：认领时 `HEAD` 与 `origin/main` 均为 `e9961145`；本地 `main` 引用停在旧提交 `16680d42`，未作为本任务基线。
-> 日期：2026-12-25
+> 分支：`sol/ea-020f-memory-write-contention-fixes`（EA-020F 退修，叠加于 EA-020 候选 `b9654702`）
+> 原基线：`e9961145`（EA-019 交付）
+> 基线核对：EA-020 认领时 `HEAD` 与 `origin/main` 均为 `e9961145`；EA-020F 认领时 `HEAD` 为 EA-020 候选 `b9654702`，保留完整提交链未改写。
+> 日期：2026-12-25（EA-020 初版）/ 2026-12-26（EA-020F 退修）
 > 范围：仅新增 `tests/unit/test_memory_write_contention.py` 与本文件；未修改产品代码、依赖、锁文件、真实库、超时配置或模型配置。
 > 贡献归属：本轮测试与文档由 AI 按任务卡完成；用户仅确认任务范围与约束，尚未亲自复核或复现。
 
@@ -20,6 +20,8 @@
 
 所有等待均有上限：事件等待 5 秒、线程回收 10 秒。异常在线程内捕获并回传，清理阶段总是释放事件并等待线程退出。业务冲突只认 `MemorySourceDeletedError` 或 API 的 `409 memory_source_deleted`；`sqlite3.OperationalError` 中的 busy/timeout 不会被当作业务拒绝。
 
+三格写竞争用例（删除先手、重放先手、删除回滚）在第二连接的 `_conn` 上安装仅匹配 `BEGIN IMMEDIATE` 的 `set_trace_callback`：回调由 SQLite 在语句到达时触发并写入事件，主线程等到该事件后核对“首连接事务仍在、第二连接尚未进入事务”，再释放首连接。回调通过上下文管理器在退出时可靠移除（`set_trace_callback(None)`）。该回调只证明第二连接已把 `BEGIN IMMEDIATE` 语句提交到 SQLite，不代表已观测到 busy、等待时长或具体锁状态。
+
 ## 2. 实测结果
 
 ### 2.1 事务可见性（提交 / 回滚）
@@ -33,18 +35,20 @@
 
 ### 2.2 删除与旧 B 重放的双序写竞争
 
-预置后，目标语义行同时关联来源 A 与实际复用来源 B；目标行 ID 在 A/B 间复用，B 的复用来源已写入关联表。两种顺序都由第二个连接先记录“已尝试进入事务”，再由主线程释放第一个连接，事件顺序由测试断言固定。
+预置后，目标语义行同时关联来源 A 与实际复用来源 B；目标行 ID 在 A/B 间复用，B 的复用来源已写入关联表。两种顺序均由第二连接的 trace 回调确认 `BEGIN IMMEDIATE` 已到达 SQLite，主线程核对首连接事务仍在且第二连接尚未进入事务后再释放首连接，事件顺序由测试断言固定。
 
-| 先获得写事务的一方 | 实测事件顺序 | 竞争结果 | 最终状态 |
+| 先获得写事务的一方 | 实测事件顺序（回调事件序） | 竞争结果 | 最终状态 |
 | --- | --- | --- | --- |
-| 删除 | `delete_markers_written` → `replay_attempted` → `delete_released` → `replay_entered` | 删除返回 `True`；旧 B 重放抛出 `MemorySourceDeletedError`，无新增行 | A/B 来源均被标记；目标键所有语义行（含非活动行）为空；目标复用关联计数为 0；A/B 摘要、对照事实及其他 owner 快照不变；重开后一致 |
-| 旧 B 重放 | `replay_fact_done` → `delete_attempted` → `replay_released` → `delete_entered` | 重放先提交并复用原目标行 ID；删除随后返回 `True` | 与删除先手相同的最终边界：A/B 被标记、目标无重建、关联清空、对照及其他 owner 不变；重开后一致 |
+| 删除 | `delete_markers_written` → `replay_begin_reached_sqlite` → `delete_released` → `replay_entered` | 删除返回 `True`；旧 B 重放抛出 `MemorySourceDeletedError`，无新增行 | A/B 来源均被标记；目标键所有语义行（含非活动行）为空；目标复用关联计数为 0；A/B 摘要、对照事实及其他 owner 快照不变；重开后一致 |
+| 旧 B 重放 | `replay_fact_done` → `delete_begin_reached_sqlite` → `replay_released` → `delete_entered` | 重放先提交并复用原目标行 ID；删除随后返回 `True` | 与删除先手相同的最终边界：A/B 被标记、目标无重建、关联清空、对照及其他 owner 不变；重开后一致 |
+
+其中 `*_begin_reached_sqlite` 由 SQLite trace 回调在 `BEGIN IMMEDIATE` 到达时发出；`*_entered` 在 `_begin_immediate` 返回后发出。断言固定为：首连接暂停点事件 → 第二连接 `BEGIN IMMEDIATE` 到达 SQLite 的回调事件（此时首事务仍在且第二连接尚未入事务）→ 首连接释放事件 → 第二连接进入事务事件。
 
 两种顺序在最终状态上均额外通过 API 回放旧 B 会话，响应为 HTTP `409`，错误码为 `memory_source_deleted`。这表明连接级竞争结束后，来源级删除语义与 API 冲突映射保持一致。
 
 ### 2.3 删除回滚后等待方复用
 
-在临时库安装“第二条删除标记写入即中止”的 SQLite 触发器。删除事务先删除目标行并写入第一条来源标记，在第二条标记写入前暂停；此时旧 B 重放连接已尝试 `BEGIN IMMEDIATE` 并阻塞。释放删除连接后：
+在临时库安装“第二条删除标记写入即中止”的 SQLite 触发器；创建触发器使用的独立连接在 `finally` 中显式关闭，不依赖 `sqlite3` 上下文管理器回收。删除事务先删除目标行并写入第一条来源标记，在第二条标记写入前暂停；此时旧 B 重放连接已向 SQLite 提交 `BEGIN IMMEDIATE`（trace 回调事件 `replay_begin_reached_sqlite`），主线程核对首连接事务仍在且重放连接尚未进入事务后放行删除连接。释放删除连接后：
 
 - 第二条标记触发 `sqlite3.IntegrityError`，删除事务整体回滚并返回异常；
 - 等待中的旧 B 重放随后进入事务，正常返回原目标行 ID，未产生新语义行；
@@ -55,14 +59,14 @@
 
 ### 2.4 busy / timeout 记录
 
-5 个专项用例全部通过，未出现 `sqlite3.OperationalError`、busy 或 timeout；没有使用 `sleep` 或固定延时。第二连接在释放前均已到达 `BEGIN IMMEDIATE` 尝试点，并由事件顺序证明其进入事务发生在第一连接释放之后。若出现 busy/timeout，线程异常会被测试按非业务冲突暴露，不会误记为 `MemorySourceDeletedError`。
+5 个专项用例全部通过，未出现 `sqlite3.OperationalError`、busy 或 timeout；没有使用 `sleep` 或固定延时。三格写竞争用例中，第二连接的 `BEGIN IMMEDIATE` 由 trace 回调确认已到达 SQLite，且主线程在释放首连接前核对首连接事务仍在、第二连接尚未进入事务；释放后第二连接才进入事务。若出现 busy/timeout，线程异常会被测试按非业务冲突暴露，不会误记为 `MemorySourceDeletedError`。回调证据不包含 busy 观测、等待时长或具体阻塞状态。
 
 ## 3. 证据分列
 
 ### 3.1 实测证据
 
 - 提交与回滚两格的暂停快照、结束快照、重开快照均满足预期；
-- 删除先手与重放先手两格均完成真实双连接写锁竞争，事件顺序断言通过；
+- 删除先手、重放先手与删除回滚三格均通过 trace 回调确认第二连接已向 SQLite 提交 `BEGIN IMMEDIATE`，并在首连接持写事务期间核对第二连接尚未入事务；释放后第二连接才进入事务并完成后续断言；
 - 两格最终均核验 A/B 删除标记、目标键无行、复用关联清空、摘要/对照/其他 owner 不变及重开持久性；
 - 两格均通过 API 核验旧 B 回放返回 `409 memory_source_deleted`；
 - 删除回滚格由真实 SQLite 触发器制造回滚，等待方旧 B 成功复用且无假标记；
