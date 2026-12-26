@@ -31,12 +31,55 @@ TOOL_NAMES = {
     "authorize_task": "权限校验", "unknown": "未知工具",
 }
 TOOL_STATUS_NAMES = {"ok": "成功", "rejected": "已拒绝", "failed": "失败"}
-TOOL_OK_SUMMARIES = {
-    "authorize_task": "权限校验通过",
-    "sales_summary": "销售汇总结果已写入报告",
-    "inventory_status": "库存快照结果已写入报告",
-    "warehouse_policy": "仓库制度依据已写入报告",
-    "unknown": "工具调用已完成",
+TOOL_EVIDENCE_SOURCE = {
+    "sales_summary": "sql",
+    "inventory_status": "api",
+    "warehouse_policy": "document",
+}
+TOOL_CODE_NAMES = {
+    "ok": "正常",
+    "permission_denied": "权限不足",
+    "invalid_arguments": "参数无效",
+    "invalid_call_id": "调用标识无效",
+    "already_obtained": "依据已取得",
+    "already_attempted": "调用已尝试",
+    "tool_unavailable": "工具不可用",
+    "tool_not_enabled": "工具未启用",
+    "outside_task": "超出任务范围",
+    "time_budget": "等待预算用尽",
+    "workers_busy": "执行线程繁忙",
+    "interrupted": "执行中断",
+    "inventory_timeout": "库存查询超时",
+    "inventory_unavailable": "库存服务不可用",
+    "inventory_invalid": "库存结果无效",
+    "sql_timeout": "销售查询超时",
+    "sql_unavailable": "销售服务不可用",
+    "sql_invalid": "销售结果无效",
+    "sql_role_invalid": "销售查询角色无效",
+    "sql_execution_failed": "销售查询执行失败",
+    "policy_unavailable": "制度检索不可用",
+    "policy_no_evidence": "未检索到制度依据",
+    "knowledge_unavailable": "知识检索不可用",
+    "model_timeout": "模型响应超时",
+    "model_unavailable": "模型服务不可用",
+    "model_invalid": "模型输出无效",
+    "capability_missing": "缺少工具能力",
+    "no_tool_calls": "无工具调用",
+    "call_budget": "工具调用预算用尽",
+    "model_budget": "模型调用预算用尽",
+    "missing_evidence": "依据不完整",
+    "done": "已完成",
+}
+TOOL_MATCH_REASONS = {
+    "not_ok": "该次调用未成功，不参与报告采纳",
+    "no_evidence_tool": "该工具不产生报告依据",
+    "unknown_tool": "未知工具，无法确认报告依据",
+    "missing_id": "调用记录缺少证据标识",
+    "dangling": "报告依据中找不到对应记录",
+    "duplicate_evidence": "报告依据标识重复，无法唯一匹配",
+    "source_mismatch": "依据来源类型与工具不匹配",
+    "no_section": "报告章节未引用该依据",
+    "ambiguous": "多次成功调用关联同一依据，无法唯一匹配",
 }
 TOOL_REJECTED_SUMMARIES = {
     "permission_denied": "当前角色无权执行，未运行该工具",
@@ -84,13 +127,113 @@ def request(token: str, method: str, path: str, **kwargs) -> dict:
     return reply.json()
 
 
-def _tool_summary(step: dict) -> str:
+def _as_list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
+def _format_elapsed(value) -> str:
+    if value is None or isinstance(value, bool):
+        return "耗时未知"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "耗时未知"
+    return f"{number:.2f} ms"
+
+
+def _format_seconds(value) -> str:
+    if value is None or isinstance(value, bool):
+        return "耗时未知"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "耗时未知"
+    return f"{number / 1000:.2f} 秒"
+
+
+def _safe_attempt(value) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _code_label(value) -> str:
+    code = str(value) if value is not None else ""
+    return TOOL_CODE_NAMES.get(code, "其他状态码")
+
+
+def _index_evidence(evidence) -> dict[str, list[dict]]:
+    index: dict[str, list[dict]] = {}
+    for item in _as_list(evidence):
+        if not isinstance(item, dict):
+            continue
+        evidence_id = item.get("evidence_id")
+        if not isinstance(evidence_id, str) or not evidence_id.strip():
+            continue
+        index.setdefault(evidence_id, []).append(item)
+    return index
+
+
+def _section_ids(sections) -> set[str]:
+    ids = set()
+    for section in _as_list(sections):
+        if not isinstance(section, dict):
+            continue
+        evidence_id = section.get("evidence_id")
+        if isinstance(evidence_id, str) and evidence_id.strip():
+            ids.add(evidence_id)
+    return ids
+
+
+def _match_evidence(step: dict, evidence_index: dict[str, list[dict]],
+                    section_ids: set[str], ok_counts: dict[str, int]) -> tuple[dict | None, str]:
+    status = str(step.get("status") or "")
+    tool = str(step.get("tool") or "")
+    if status != "ok":
+        return None, "not_ok"
+    if tool == "authorize_task":
+        return None, "no_evidence_tool"
+    expected = TOOL_EVIDENCE_SOURCE.get(tool)
+    if expected is None:
+        return None, "unknown_tool"
+    evidence_id = step.get("evidence_id")
+    if not isinstance(evidence_id, str) or not evidence_id.strip():
+        return None, "missing_id"
+    items = evidence_index.get(evidence_id) or []
+    if not items:
+        return None, "dangling"
+    if len(items) > 1:
+        return None, "duplicate_evidence"
+    item = items[0]
+    if item.get("source_type") != expected:
+        return None, "source_mismatch"
+    if evidence_id not in section_ids:
+        return None, "no_section"
+    if ok_counts.get(evidence_id, 0) > 1:
+        return None, "ambiguous"
+    return item, "matched"
+
+
+def _tool_summary(step: dict, match_reason: str) -> str:
     status = step.get("status")
     code = str(step.get("code") or "")
+    tool = str(step.get("tool") or "")
     if status == "ok":
+        if tool == "authorize_task":
+            return "权限校验通过"
+        if tool not in TOOL_EVIDENCE_SOURCE:
+            return "工具调用成功，无法确认报告采纳"
+        if match_reason == "matched":
+            if step.get("reused"):
+                return "已复用保存结果并纳入报告"
+            return f"{TOOL_NAMES.get(tool, TOOL_NAMES['unknown'])}结果已纳入报告"
         if step.get("reused"):
-            return "已复用本次任务保存的结果"
-        return TOOL_OK_SUMMARIES.get(step.get("tool"), "工具调用已完成")
+            return "已复用本次任务保存的结果，未纳入报告"
+        return "调用成功，未纳入报告"
     if status == "rejected":
         return TOOL_REJECTED_SUMMARIES.get(code, "已拒绝执行，未运行该工具")
     if status == "failed":
@@ -98,85 +241,244 @@ def _tool_summary(step: dict) -> str:
     return "状态未知"
 
 
-def tool_trace_rows(audit: list[dict]) -> list[dict]:
+def _adoption_text(match_reason: str) -> str:
+    if match_reason == "matched":
+        return "已纳入报告"
+    if match_reason == "no_evidence_tool":
+        return "不适用（该工具不产生报告依据）"
+    return f"未纳入（{TOOL_MATCH_REASONS.get(match_reason, '无法确认')}）"
+
+
+def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
+                    sections: list[dict] | None = None) -> list[dict]:
+    steps = _as_list(audit)
+    evidence_index = _index_evidence(evidence)
+    section_ids = _section_ids(sections)
+    ok_counts: dict[str, int] = {}
+    for step in steps:
+        if not isinstance(step, dict) or step.get("status") != "ok":
+            continue
+        if step.get("tool") not in TOOL_EVIDENCE_SOURCE:
+            continue
+        evidence_id = step.get("evidence_id")
+        if isinstance(evidence_id, str) and evidence_id.strip():
+            ok_counts[evidence_id] = ok_counts.get(evidence_id, 0) + 1
+
     rows = []
-    for order, step in enumerate(audit, start=1):
+    for order, raw_step in enumerate(steps, start=1):
+        step = raw_step if isinstance(raw_step, dict) else {}
         status = str(step.get("status") or "")
+        tool = str(step.get("tool") or "")
+        match_item, match_reason = _match_evidence(step, evidence_index, section_ids, ok_counts)
+        safe_evidence = None
+        if match_item is not None:
+            safe_evidence = {
+                key: value for key, value in match_item.items()
+                if key not in {"evidence_id", "execution_key", "call_id"}
+            }
         rows.append({
             "order": order,
-            "tool": TOOL_NAMES.get(step.get("tool"), TOOL_NAMES["unknown"]),
+            "tool": TOOL_NAMES.get(tool, TOOL_NAMES["unknown"]),
             "status": TOOL_STATUS_NAMES.get(status, "未知状态"),
-            "elapsed": f"{float(step.get('elapsed_ms') or 0.0):.2f} ms",
-            "summary": _tool_summary(step),
-            "attempt": int(step.get("attempt") or 1),
-            "code": str(step.get("code") or ""),
+            "elapsed": _format_elapsed(step.get("elapsed_ms")),
+            "summary": _tool_summary(step, match_reason),
+            "attempt": _safe_attempt(step.get("attempt")),
+            "code_label": _code_label(step.get("code")),
             "reused": bool(step.get("reused")),
+            "match_reason": TOOL_MATCH_REASONS.get(match_reason, "无法确认报告依据"),
+            "adoption": _adoption_text(match_reason),
+            "evidence": safe_evidence,
         })
     return rows
 
 
-def show_tool_trace(audit: list[dict]) -> None:
-    rows = tool_trace_rows(audit)
+def _show_evidence(token: str, item: dict, key_prefix: str) -> None:
+    if not isinstance(item, dict):
+        st.caption("依据内容未知。")
+        return
+    kind = item.get("source_type")
+    if kind == "document":
+        document = item.get("document")
+        document = document if isinstance(document, dict) else {}
+        locator = document.get("locator")
+        locator = locator if isinstance(locator, dict) else {}
+        start = locator.get("start_line")
+        end = locator.get("end_line")
+        version = locator.get("version_id") or "未知"
+        st.caption(
+            f"原文第 {start if start is not None else '未知'}–{end if end is not None else '未知'} 行"
+            f" · 文档版本 {version}"
+        )
+        source_id = document.get("source_id")
+        version_id = locator.get("version_id")
+        unit_id = locator.get("unit_id")
+        if source_id and version_id and unit_id:
+            if st.button("读取完整原文单元", key=f"source-{key_prefix}"):
+                path = f"/agent/sources/{source_id}/{version_id}/{unit_id}"
+                reply = request(token, "GET", path)
+                st.text(str(reply.get("source_text") or "未返回原文内容。"))
+        else:
+            st.caption("原文定位信息不完整，无法读取完整单元。")
+        return
+    if kind in {"sql", "api"}:
+        snapshot = item.get("snapshot")
+        st.caption(f"数据快照 {snapshot if snapshot else '未知'}")
+    else:
+        st.caption("来源类型未知。")
+    safe = {
+        key: value for key, value in item.items()
+        if key not in {"source_type", "evidence_id", "execution_key", "call_id"}
+    }
+    st.json(safe, expanded=False)
+
+
+def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
+                    sections: list[dict] | None = None, scope: str | None = None,
+                    report_id: str | None = None) -> None:
     st.subheader("工具调用链")
+    if not isinstance(audit, list):
+        st.caption("未提供工具调用记录。")
+        return
+    rows = tool_trace_rows(audit, evidence, sections)
     if not rows:
         st.caption("本次任务没有工具调用记录。")
         return
     counts = {label: sum(1 for row in rows if row["status"] == label) for label in TOOL_STATUS_NAMES.values()}
-    st.caption(
-        f"共 {len(rows)} 次调用 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
-    )
+    unknown = sum(1 for row in rows if row["status"] not in TOOL_STATUS_NAMES.values())
+    summary = f"共 {len(rows)} 次调用 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
+    if unknown:
+        summary += f" · 未知 {unknown}"
+    st.caption(summary)
+    key_hash = sha256(f"{scope or ''}|{report_id or ''}".encode()).hexdigest()[:16]
     for row in rows:
         with st.container(border=True):
             st.markdown(f"**{row['order']}. {row['tool']}** · {row['status']} · {row['elapsed']}")
             st.caption(f"结果摘要：{row['summary']}")
             with st.expander("调用细节"):
-                detail = f"第 {row['attempt']} 次尝试 · 状态码 {row['code']}"
+                attempt = f"第 {row['attempt']} 次尝试" if row["attempt"] else "尝试次数未知"
+                detail = f"{attempt} · 状态码 {row['code_label']}"
                 if row["reused"]:
                     detail += " · 已复用保存结果"
                 st.caption(detail)
+                st.caption(f"报告采纳：{row['adoption']}")
+
+    choice = st.selectbox(
+        "查看单次调用依据",
+        list(range(len(rows))),
+        format_func=lambda index: f"第 {rows[index]['order']} 条 · {rows[index]['tool']} · {rows[index]['status']}",
+        key=f"trace-call-{key_hash}",
+    )
+    selected = rows[choice if isinstance(choice, int) and 0 <= choice < len(rows) else 0]
+    with st.container(border=True):
+        st.markdown(f"**第 {selected['order']} 条调用依据** · {selected['tool']} · {selected['status']}")
+        if selected["evidence"] is not None:
+            kind = selected["evidence"].get("source_type")
+            st.caption(f"对应依据：{SOURCE_NAME.get(kind, '未知来源')}")
+            _show_evidence(token, selected["evidence"], f"{key_hash}-call-{selected['order']}")
+        else:
+            st.caption(f"未匹配到报告依据：{selected['match_reason']}")
 
 
-def show_report(token: str, result: dict) -> None:
-    st.subheader("业务报告")
-    status = result["status"]
-    if status == "completed":
-        st.success(STATUSES[status])
-    else:
-        st.warning(f"{STATUSES[status]}。{STOP_MESSAGES.get(result['stop_reason'], '')}")
-    if missing := result["missing_tools"]:
-        st.caption("缺少依据：" + "、".join(TOOL_NAMES[tool] for tool in missing))
-    show_tool_trace(result["audit"])
-
-    evidence = {item["evidence_id"]: item for item in result["evidence"]}
-    for section in result["sections"]:
-        item = evidence[section["evidence_id"]]
-        kind = item["source_type"]
+def _show_sections(token: str, sections, evidence, key_hash: str) -> None:
+    if not isinstance(sections, list):
+        st.caption("报告章节未知。")
+        return
+    if not sections:
+        st.caption("本次报告没有业务章节。")
+        return
+    evidence_index = _index_evidence(evidence)
+    for index, raw_section in enumerate(sections):
+        if not isinstance(raw_section, dict):
+            st.caption("章节内容未知。")
+            continue
+        title = raw_section.get("title")
+        text = raw_section.get("text")
         with st.container(border=True):
-            st.subheader(section["title"])
-            st.text(section["text"])
-            with st.expander(SOURCE_NAME[kind]):
-                if kind == "document":
-                    document = item["document"]
-                    loc = document["locator"]
-                    st.caption(f"原文第 {loc['start_line']}–{loc['end_line']} 行 · 文档版本 {loc['version_id']}")
-                    if st.button("读取完整原文单元", key=f"source-{result['task_id']}"):
-                        path = f"/agent/sources/{document['source_id']}/{loc['version_id']}/{loc['unit_id']}"
-                        st.text(request(token, "GET", path)["source_text"])
-                else:
-                    st.caption(f"数据快照 {item['snapshot']}")
-                    st.json({key: value for key, value in item.items() if key != "source_type"}, expanded=False)
+            st.subheader(str(title) if title else "未命名章节")
+            st.text(str(text) if text not in (None, "") else "内容未知")
+            evidence_id = raw_section.get("evidence_id")
+            if not isinstance(evidence_id, str) or not evidence_id.strip():
+                st.caption("未关联依据")
+                continue
+            items = evidence_index.get(evidence_id)
+            if not items:
+                st.caption("未找到对应依据")
+                continue
+            if len(items) > 1:
+                st.warning("报告包含重复证据标识，未自动覆盖。")
+                for dup_index, item in enumerate(items, start=1):
+                    kind = item.get("source_type") if isinstance(item, dict) else None
+                    with st.expander(f"{SOURCE_NAME.get(kind, '未知来源')} · 重复记录 {dup_index}"):
+                        _show_evidence(token, item, f"{key_hash}-{index}-{dup_index}")
+                continue
+            item = items[0]
+            kind = item.get("source_type") if isinstance(item, dict) else None
+            with st.expander(SOURCE_NAME.get(kind, "未知来源")):
+                _show_evidence(token, item, f"{key_hash}-{index}")
 
+
+def _show_execution_record(report: dict) -> None:
     with st.expander("任务执行记录"):
-        st.caption(f"任务 ID {result['task_id']} · {result['elapsed_ms'] / 1000:.2f} 秒")
-        input_tokens, output_tokens = result["input_tokens"], result["output_tokens"]
-        if input_tokens is not None and output_tokens is not None:
-            st.caption(f"模型调用 {result['model_calls']} 次 · 输入 {input_tokens} Token · 输出 {output_tokens} Token")
-        if result["dropped_calls"]:
-            st.caption(f"超出预算的提议 {result['dropped_calls']} 条")
-        if result.get("agent_steps"):
-            names = {"supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告"}
-            st.caption(" → ".join(names[step["name"]] for step in result["agent_steps"]))
-            st.caption(f"重试 {result['retries']} 次 · 恢复时复用结果 {result['reused_results']} 条")
+        task_id = report.get("task_id")
+        st.caption(f"任务 ID {task_id if task_id else '未知任务'} · {_format_seconds(report.get('elapsed_ms'))}")
+        model_calls = report.get("model_calls")
+        input_tokens = report.get("input_tokens")
+        output_tokens = report.get("output_tokens")
+        st.caption(
+            f"模型调用 {model_calls if model_calls is not None else '未知'} 次 · "
+            f"输入 {input_tokens if input_tokens is not None else '未知'} Token · "
+            f"输出 {output_tokens if output_tokens is not None else '未知'} Token"
+        )
+        dropped_calls = report.get("dropped_calls")
+        if dropped_calls is None:
+            st.caption("超出预算的提议：未知")
+        elif dropped_calls:
+            st.caption(f"超出预算的提议 {dropped_calls} 条")
+        agent_steps = report.get("agent_steps")
+        if agent_steps is not None:
+            if not isinstance(agent_steps, list):
+                st.caption("Agent 步骤：未知")
+            elif agent_steps:
+                names = {"supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告"}
+                labels = []
+                for step in agent_steps:
+                    name = step.get("name") if isinstance(step, dict) else None
+                    labels.append(names.get(name, "未知角色"))
+                st.caption(" → ".join(labels))
+        retries = report.get("retries")
+        reused_results = report.get("reused_results")
+        if retries is not None or reused_results is not None:
+            retry_text = retries if retries is not None else "未知"
+            reused_text = reused_results if reused_results is not None else "未知"
+            st.caption(f"重试 {retry_text} 次 · 恢复时复用结果 {reused_text} 条")
+
+
+def show_report(token: str, result: dict, scope: str | None = None) -> None:
+    st.subheader("业务报告")
+    report = result if isinstance(result, dict) else {}
+    status = str(report.get("status") or "")
+    if status == "completed":
+        st.success(STATUSES.get(status, "已完成"))
+    else:
+        label = STATUSES.get(status, "状态未知")
+        message = STOP_MESSAGES.get(report.get("stop_reason"), "")
+        st.warning(f"{label}。{message}" if message else label)
+    missing_tools = report.get("missing_tools")
+    if missing_tools is None or not isinstance(missing_tools, list):
+        st.caption("缺少依据：未知")
+    elif missing_tools:
+        names = "、".join(TOOL_NAMES.get(tool, TOOL_NAMES["unknown"]) for tool in missing_tools)
+        st.caption("缺少依据：" + names)
+
+    task_id = report.get("task_id")
+    report_id = str(task_id) if task_id else ""
+    key_hash = sha256(f"{scope or ''}|{report_id}".encode()).hexdigest()[:16]
+    _show_sections(token, report.get("sections"), report.get("evidence"), key_hash)
+    show_tool_trace(
+        token, report.get("audit"), report.get("evidence"), report.get("sections"),
+        scope=scope, report_id=report_id,
+    )
+    _show_execution_record(report)
 
 
 def select_thread(token: str) -> str | None:
@@ -208,7 +510,7 @@ def show_thread_runs(token: str, thread_id: str, runs: list[dict]) -> None:
         format_func=lambda identifier: f"{MODES[by_id[identifier]['task']['kind']]} · {identifier[:8]}",
     )
     if report := by_id[chosen]["report"]:
-        show_report(token, report)
+        show_report(token, report, scope=f"{thread_id}:{chosen}")
     else:
         st.info("这次任务尚未生成报告。继续时会复用已保存的工具结果。")
         if st.button("继续任务", key=f"resume-{chosen}"):
@@ -289,7 +591,7 @@ def main() -> None:
             if threaded and thread:
                 show_thread_runs(token, thread, runs)
             elif result := st.session_state.get("enterprise_report"):
-                show_report(token, result)
+                show_report(token, result, scope="single")
             else:
                 st.info("提交任务后查看报告、引用与工具调用记录。")
         except UIError as error:

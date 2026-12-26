@@ -1,97 +1,86 @@
-# EA-037 工作台工具调用链展示
+# EA-037F 工作台工具调用链退修交接
 
-> 分支：`sol/ea-037-workbench-trace`
-> 基准：`4d30e5f`（EA-035 交付；父链 `e8dfa74 → 112d4bd → 6e2e739`）
+> 分支：`sol/ea-037f-workbench-trace`
+> 基准：`8b7b238`（EA-037 候选；父链 `4d30e5f → e8dfa74 → 112d4bd → 6e2e739`）
 > 日期：2026-12-26
-> 范围：仅修改 `src/enterprise_rag/apps/enterprise_agent/ui.py`，新增 `tests/unit/test_workbench_trace.py` 与本文件；不改接口、鉴权、评分、原文检查、恢复语义，不新增依赖，不访问真实数据或外部服务。
-> 贡献归属：AI 按任务卡完成实现、合成替身测试与本地验证；用户确认任务范围与安全红线，尚未亲自复核或复现。
+> 范围：仅修改 `src/enterprise_rag/apps/enterprise_agent/ui.py`、`tests/unit/test_workbench_trace.py` 与本文件；不改产品接口、鉴权、评分、原文检查、恢复语义，不新增依赖，不访问真实数据或外部服务。
+> 贡献归属：AI 按任务卡完成退修实现、合成 AppTest 与本地验证；用户确认范围与安全红线，尚未亲自复核或复现。
 
-## 1. 结论
+## 1. 本轮实际实现
 
-1. 综合任务报告主视图现在直接展示**工具调用链**：调用顺序、中文工具名、状态、耗时和脱敏结果摘要；每次调用的尝试次数、状态码与复用标记放在“调用细节”折叠区按需展开。
-2. 展示层只读取 `audit` 中的 `tool`、`status`、`code`、`elapsed_ms`、`attempt`、`reused` 并映射为固定中文文案；不输出 `call_id`、`execution_key`、令牌、令牌身份摘要或业务原始数据。
-3. 原有“工具调用记录”折叠区保留任务 ID、总耗时、模型调用次数、Token 统计、预算丢弃数与 Agent 步骤，改名为“任务执行记录”；原先逐条打印 `call_id` 的文本已移除。
+1. **区分调用成功与报告采纳**：`tool_trace_rows` 现在接收 `audit`、`evidence`、`sections`，逐条判定报告采纳。仅当 `status=ok`、工具与来源类型匹配（销售→sql、库存→api、制度→document）、`evidence_id` 非空、依据存在且唯一、成功关联唯一、章节实际引用该依据时，才标记“已纳入报告”；其余明确显示“未纳入（原因）”。
+2. **点选单次调用定位**：`show_tool_trace` 改为接收 token 与报告上下文，新增“查看单次调用依据”选择框。选中后展示对应依据（来源名称、数据快照/JSON 或原文定位），无匹配时显示明确原因；失败尝试与后续成功尝试按各自记录匹配，不串用。
+3. **遗留报告健壮性**：`show_report`、章节与执行记录全部改为安全取值。缺字段显示“未知/耗时未知/尝试次数未知”，缺耗时不写 0；未知工具显示“未知工具”；悬空引用显示“未找到对应依据”；缺失证据标识显示“未关联依据”；重复证据 ID 显示警告并逐条展开，不静默覆盖；状态码按白名单映射，未知码统一显示“其他状态码”；业务章节排在工具调用链之前，异常/状态提示置顶；不生成任何时间戳。
+4. **脱敏**：调用链与依据展示不渲染 `call_id`、`execution_key`、`evidence_id`、令牌、令牌摘要或未知原始状态码。
+5. **测试夹具修正与覆盖**：合成夹具中的 `ok` 审计记录补齐与 evidence/sections 一致的 `evidence_id`；AppTest 覆盖点选、rerun 不重复请求、缺 ID/错工具/冲突/悬空/无章节/歧义、超时后成功、永久失败部分结果、拒绝/复用/未知码/旧报告、切换会话/线程不串选中。
 
-## 2. 实现与入口
+## 2. 入口和调用链
 
-### 2.1 关键函数与数据流
-
-- 入口：`src/enterprise_rag/apps/enterprise_agent/ui.py` 的 `show_report(token, result)`。
+- 入口：`src/enterprise_rag/apps/enterprise_agent/ui.py` 的 `show_report(token, result, scope=None)`。
+- 数据流：`show_report` → 状态/缺失依据提示 → `_show_sections` → `show_tool_trace` → `_show_execution_record`。
 - 纯展示辅助：
-  - `_tool_summary(step)`：按 `status` / `tool` / `code` 映射中文脱敏摘要；成功但 `reused=True` 时显示“已复用本次任务保存的结果”。
-  - `tool_trace_rows(audit)`：按输入顺序生成展示行，仅包含 `order`、`tool`、`status`、`elapsed`、`summary`、`attempt`、`code`、`reused`。
-  - `show_tool_trace(audit)`：输出“工具调用链”子标题、总数统计和逐条折叠卡片；空审计显示“本次任务没有工具调用记录。”。
-- 主视图顺序：报告状态与缺失依据 → 工具调用链 → 业务报告分节（含原有来源展开）→ 任务执行记录。
-- 结果摘要映射覆盖：
-  - 成功：销售汇总 / 库存快照 / 仓库制度 / 权限校验 / 未知工具。
-  - 已拒绝：`permission_denied`、`invalid_arguments`、`invalid_call_id`、`already_obtained`、`already_attempted`、`tool_unavailable` 及兜底文案。
-  - 失败：库存超时/不可用、销售查询超时、执行中断、等待预算、模型超时及兜底文案。
+  - `tool_trace_rows(audit, evidence=None, sections=None)`：生成脱敏展示行与采纳状态。
+  - `_match_evidence`：按 ok + 工具/来源类型 + 非空 ID + 唯一依据 + 唯一成功关联 + 对应章节判定采纳。
+  - `_show_evidence`：统一渲染 sql/api/document 依据；document 仅展示行号与版本，不展示原始执行标识。
+  - `_show_sections`：处理缺失标题/正文、未关联依据、悬空引用与重复证据 ID。
+  - `_show_execution_record`：缺字段显式显示未知，不伪造耗时或时间轴。
+- 选择框 key 由 `sha256(scope|task_id)` 派生，切换线程、会话记录或新报告时自动重置选中项。
 
-### 2.2 脱敏边界
+## 3. 技术决策
 
-- 主视图与折叠区均不读取或渲染 `execution_key`、`evidence_id`、令牌、身份摘要或原始证据行。
-- 调用细节只显示尝试次数、固定状态码和是否复用；不再显示调用标识。
-- 合成测试数据与合成替身 API 仅位于 `tests/unit/test_workbench_trace.py`，不落盘真实数据。
+- **单次调用选择方式**：使用 `selectbox` 选择调用序号并联动依据面板，避免为每条调用增加按钮与额外 rerun 状态；AppTest 可直接选择序号验证，且不触发任务请求。由 AI 提议，用户通过任务卡确认退修范围。
+- **采纳判定**：把“调用成功”与“报告采纳”拆成独立字段与文案；对未知工具、重复依据、错误来源、悬空引用、缺章节、多次成功关联同一依据分别给出固定中文原因，避免凭 `ok` 断言已写入报告。
+- **状态码脱敏**：采用固定白名单映射，未知码统一为“其他状态码”，防止内部或敏感状态码直接进入界面。
+- **布局顺序**：业务报告章节优先于工具调用链，状态与异常提示置顶，执行记录置底。
+- **兼容性**：不引入新依赖；未改动 API 路由、鉴权、评分、原文读取路径与恢复语义。
 
-## 3. 验证与证据
+## 4. 运行与测试
 
-### 3.1 专项测试（目标命令）
+### 4.1 环境说明
 
-命令：`uv run pytest -q tests/unit/test_workbench_trace.py`
+本执行沙盒默认 `uv` 缓存目录不可写，`uv run` 首次同步会因缓存初始化失败；按协作规范设置 `UV_CACHE_DIR=/tmp/uv-cache`，使用本地锁定依赖离线建立 `.venv` 后执行测试。runner 环境可直接执行卡面命令 `uv run pytest -q tests/unit/test_workbench_trace.py`。
 
-结果：`5 passed in 0.60s`。
+### 4.2 专项测试（目标命令）
 
-覆盖内容：
+命令：`UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync pytest -q tests/unit/test_workbench_trace.py`
 
-- `tool_trace_rows` 的顺序、中文工具名/状态、耗时格式、结果摘要映射、未知状态兜底，以及不暴露 `call_id` / `execution_key`。
-- Streamlit `AppTest` 真实组件交互：合成替身 API、点击“生成报告”、主视图调用链与“调用细节”折叠区断言。
-- 线程模式下的 `st.rerun()` 与历史记录切换（`run-old` 与新 run 往返选择）。
-- 角色切换（分析员 → 制度查阅）、权限拒绝报告、403 异常路径回归；断言令牌与令牌身份摘要不出现在渲染文本中。
-- 空审计占位展示。
+结果：`13 passed in 1.41s`。
 
-### 3.2 现有测试回归
+覆盖：采纳匹配与脱敏、缺失字段/未知码、重复/冲突/悬空/歧义依据、点选与 rerun 不重复请求、超时后成功、永久失败部分结果、拒绝/复用/旧报告、线程与会话切换重置选中、权限与 403 回归、空/缺失审计占位。
 
-命令：`uv run --locked --extra course --extra agent pytest -m 'not live' -q`
+### 4.3 现有测试回归
 
-- 首次全量：`1 failed, 569 passed, 40 skipped, 5 deselected, 10 subtests passed`；失败项为 `tests/unit/test_course_frontend_rbac.py::test_streamlit_login_streaming_citations_and_refusal`。
-- 单独重跑该失败项：`1 passed in 0.87s`。
-- 随后两次完整重跑：均为 `570 passed, 40 skipped, 5 deselected, 10 subtests passed`，0 failed。
-- 40 个 skip 均因本机未配置迁移后的测试数据库；未把 skip 计为通过。
+命令：`UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync pytest -m 'not live' -q`
 
-### 3.3 锁定与双 job CI 可执行步骤
+- 首次全量：`1 failed, 577 passed, 40 skipped, 5 deselected, 10 subtests passed`；失败项为 `tests/unit/test_course_frontend_rbac.py::test_streamlit_login_streaming_citations_and_refusal`（AppTest 15 秒超时，本轮未修改 CourseRAG）。
+- 单独重跑该失败项：`1 passed in 0.95s`。
+- 随后全量重跑：`578 passed, 40 skipped, 5 deselected, 10 subtests passed in 13.56s`，0 failed。
+- 40 个 skip 均因未配置迁移后的测试数据库；未把 skip 计为通过。
 
-- `uv lock --check`：通过。
-- `uv build --wheel --offline`：成功构建 `enterprise_rag-1.0.0-py3-none-any.whl`。
-- `docker compose config --quiet`（补充合成密码变量）：通过。
-- 使用 `tools/release/ci_fixture.py` 生成临时环境文件后：`python3 tools/release/check_config.py --env-file ...` 通过；`docker compose --env-file ... -f compose.release.yaml -p ci-release config --quiet` 通过。
-- **未核实（缺环境）**：本机 Docker daemon 不可用（`docker info` 返回非 0），因此 CI job 1 的 `docker compose up -d --wait` 与数据库测试、job 2 的镜像构建/启动/双应用鉴权冒烟未实际运行；未安装 Docker 或替代服务。
+### 4.4 未核实项（缺环境）
 
-### 3.4 截图
+- **真实浏览器双宽截图：未生成**。本沙盒禁止本地端口绑定（`bind` 报 `PermissionError: [Errno 1] Operation not permitted`），且环境无 Playwright/浏览器依赖；按卡面要求未安装替代组件。
+- **Docker/双 job CI/数据库测试：未在本机实跑**。本机无 Docker daemon 与测试数据库；容器构建、迁移后测试与 CI 状态未核实。
+- **`uv lock --check`/离线构建**：本轮未改动 `pyproject.toml` 与 `uv.lock`，未重复执行锁定校验。
 
-- **未生成（缺环境）**：本执行沙盒禁止本地端口绑定，启动 Streamlit 或本地合成 API 时均报 `PermissionError: [Errno 1] Operation not permitted`。因此没有桌面/窄屏脱敏截图，也没有安装浏览器依赖或替代组件；已用 `AppTest` 完成真实组件交互实测。
+## 5. 问题与风险
 
-### 3.5 硬规则自查
+- 真实浏览器桌面/窄屏布局、折叠区体验与截图仍未核实。
+- Docker、迁移后 40 个数据库测试与双 job CI 未在本机验证。
+- `test_streamlit_login_streaming_citations_and_refusal` 在本轮首次全量中出现一次超时，单独与后续全量通过；原因未定位，未修改该测试。
+- 线程模式 rerun 仍会按既有逻辑 `GET` 会话记录列表；不会重复 `POST /agent/tasks` 或 `PUT` 运行记录，但网络请求次数会随 rerun 增加。
+- 中文摘要与状态码为固定映射；后续新增工具或错误码需在 `ui.py` 补充，否则落到通用兜底文案。
 
-- 对完整 diff 新增行与新增文件执行令牌前缀、长十六进制、UUID、长连字符 slug 等模式扫描：`0 hits`。
-- 未改动锁文件、依赖、迁移、数据、配置或凭据文件。
+## 6. 后续接手
 
-## 4. 风险与未核实项
+1. 先读 `ui.py` 的 `_match_evidence`、`tool_trace_rows`、`show_tool_trace`、`show_report`，再跑专项测试确认匹配与脱敏断言。
+2. 在具备本地端口绑定与浏览器环境的机器补双宽脱敏截图；在具备 Docker daemon 与测试数据库的环境重跑双 job CI。
+3. 适合用户亲自做的小改动：调整中文摘要措辞；为新增错误码补白名单映射；在可截图环境复核窄屏折行与折叠区。
 
-- 桌面与窄屏视觉截图、真实浏览器布局未核实（原因见 3.4）。
-- Docker daemon、数据库迁移后的 40 个测试与双 job CI 的容器部分未在本机实跑（原因见 3.3）。
-- 首次全量回归出现过一次 CourseRAG 前端测试偶发失败，随后单测与两次全量均通过；未修改该测试，原因未定位。
-- 中文摘要为固定映射，后续如新增工具或错误码，需要在 `ui.py` 补充映射，否则会落到通用兜底文案。
-
-## 5. 后续接手
-
-1. 先读 `ui.py` 的 `show_tool_trace` / `tool_trace_rows` / `show_report`，再运行目标测试确认调用链展示与脱敏断言。
-2. 在具备 Docker daemon 与本地端口绑定权限的环境重跑双 job CI 与 40 个数据库测试，并补齐桌面/窄屏截图。
-3. 适合用户亲自做的小改动：调整结果摘要中文措辞；为新增错误码补映射；在可截图环境复核窄屏折行与折叠区体验。
-
-## 6. 个人贡献账本
+## 7. 个人贡献账本
 
 | 类别 | 内容 | 证据 |
 | --- | --- | --- |
-| AI 已完成 | `ui.py` 调用链展示、脱敏辅助函数、AppTest 专项测试、文档与本地可执行验证 | 本文件、`tests/unit/test_workbench_trace.py`、本次候选改动 |
-| 用户已亲自完成 | 确认任务范围、安全红线与串行排期 | 任务卡与项目协作规则 |
-| 计划用户以后完成 | 复核展示文案与布局、在 Docker 环境实跑 CI、亲自复现专项测试 | 待办 |
+| AI 已完成 | 本轮退修实现（采纳匹配、点选定位、遗留报告容错、脱敏）、13 项合成 AppTest、全量回归与本文档 | `src/enterprise_rag/apps/enterprise_agent/ui.py`、`tests/unit/test_workbench_trace.py`、本文件 |
+| 用户已亲自完成 | 确认退修范围、安全红线与模型选择（任务卡） | 任务卡与项目协作规则 |
+| 计划用户以后完成 | 复核展示与文案、亲自复现专项测试、在具备环境时补截图与 CI/数据库验证 | 待办 |

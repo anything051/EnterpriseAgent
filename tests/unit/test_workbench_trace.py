@@ -18,6 +18,8 @@ VIEWER_TOKEN = "viewer-demo-token"
 FORBIDDEN_TOKEN = "forbidden-demo-token"
 HIDDEN_KEY = "do-not-display-key"
 HIDDEN_CALL = "do-not-display-call"
+HIDDEN_SENSITIVE_CODE = "secret-sensitive-code"
+_UNSET = object()
 
 
 def _evidence() -> list[dict]:
@@ -51,55 +53,65 @@ def _evidence() -> list[dict]:
     ]
 
 
-def _report(*, task_id: str = "report-demo-one", audit: list[dict] | None = None,
-            status: str = "completed", stop_reason: str = "done",
-            sections: list[dict] | None = None, evidence: list[dict] | None = None,
-            missing_tools: list[str] | None = None) -> dict:
+def _sections() -> list[dict]:
+    return [
+        {"title": "销售汇总", "text": "合成销售额 ¥1,450.00", "evidence_id": "ev-sales"},
+        {"title": "库存快照", "text": "合成在库 24 件", "evidence_id": "ev-stock"},
+        {"title": "仓库制度", "text": "合成制度要求 24 小时内登记差异。", "evidence_id": "ev-policy"},
+    ]
+
+
+def _audit() -> list[dict]:
+    return [
+        {
+            "call_id": HIDDEN_CALL,
+            "tool": "sales_summary",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 12.5,
+            "attempt": 1,
+            "evidence_id": "ev-sales",
+            "execution_key": HIDDEN_KEY,
+        },
+        {
+            "call_id": "call-two",
+            "tool": "inventory_status",
+            "status": "failed",
+            "code": "inventory_timeout",
+            "elapsed_ms": 300.0,
+            "attempt": 1,
+        },
+        {
+            "call_id": "call-three",
+            "tool": "inventory_status",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 25.0,
+            "attempt": 2,
+            "evidence_id": "ev-stock",
+        },
+        {
+            "call_id": "call-four",
+            "tool": "warehouse_policy",
+            "status": "rejected",
+            "code": "already_obtained",
+            "elapsed_ms": 0.5,
+            "attempt": 1,
+        },
+    ]
+
+
+def _report(*, task_id: str = "report-demo-one", audit=_UNSET, status: str = "completed",
+            stop_reason: str = "done", sections=_UNSET, evidence=_UNSET,
+            missing_tools=_UNSET) -> dict:
     return {
         "task_id": task_id,
         "status": status,
         "stop_reason": stop_reason,
-        "sections": sections if sections is not None else [
-            {"title": "销售汇总", "text": "合成销售额 ¥1,450.00", "evidence_id": "ev-sales"},
-            {"title": "库存快照", "text": "合成在库 24 件", "evidence_id": "ev-stock"},
-            {"title": "仓库制度", "text": "合成制度要求 24 小时内登记差异。", "evidence_id": "ev-policy"},
-        ],
-        "evidence": evidence if evidence is not None else _evidence(),
-        "missing_tools": missing_tools if missing_tools is not None else [],
-        "audit": audit if audit is not None else [
-            {
-                "call_id": HIDDEN_CALL,
-                "tool": "sales_summary",
-                "status": "ok",
-                "code": "ok",
-                "elapsed_ms": 12.5,
-                "execution_key": HIDDEN_KEY,
-            },
-            {
-                "call_id": "call-two",
-                "tool": "inventory_status",
-                "status": "failed",
-                "code": "inventory_timeout",
-                "elapsed_ms": 300.0,
-                "attempt": 1,
-            },
-            {
-                "call_id": "call-three",
-                "tool": "inventory_status",
-                "status": "ok",
-                "code": "ok",
-                "elapsed_ms": 25.0,
-                "attempt": 2,
-                "reused": True,
-            },
-            {
-                "call_id": "call-four",
-                "tool": "warehouse_policy",
-                "status": "rejected",
-                "code": "already_obtained",
-                "elapsed_ms": 0.5,
-            },
-        ],
+        "sections": _sections() if sections is _UNSET else sections,
+        "evidence": _evidence() if evidence is _UNSET else evidence,
+        "missing_tools": [] if missing_tools is _UNSET else missing_tools,
+        "audit": _audit() if audit is _UNSET else audit,
         "model_calls": 2,
         "dropped_calls": 0,
         "elapsed_ms": 1500.0,
@@ -125,6 +137,7 @@ def _denied_report() -> dict:
             "status": "rejected",
             "code": "permission_denied",
             "elapsed_ms": 0.0,
+            "attempt": 1,
         }],
     )
 
@@ -132,26 +145,34 @@ def _denied_report() -> dict:
 class FakeWorkbenchAPI:
     """In-memory stand-in for the EnterpriseAgent API used by the Streamlit UI."""
 
-    def __init__(self, *, threads_enabled: bool = False):
+    def __init__(self, *, threads_enabled: bool = False, runs: dict | None = None,
+                 next_report: dict | None = None):
         self.threads_enabled = threads_enabled
-        self.runs = {
-            "thread-demo": [{
-                "run_id": "run-old",
-                "task": {"kind": "overview"},
-                "report": _report(
-                    task_id="report-old",
-                    audit=[{
-                        "call_id": "call-old",
-                        "tool": "sales_summary",
-                        "status": "ok",
-                        "code": "ok",
-                        "elapsed_ms": 10.0,
-                    }],
-                ),
-            }],
+        if runs is None:
+            runs = {
+                "thread-demo": [{
+                    "run_id": "run-old",
+                    "task": {"kind": "overview"},
+                    "report": _report(
+                        task_id="report-old",
+                        audit=[{
+                            "call_id": "call-old",
+                            "tool": "sales_summary",
+                            "status": "ok",
+                            "code": "ok",
+                            "elapsed_ms": 10.0,
+                            "attempt": 1,
+                            "evidence_id": "ev-sales",
+                        }],
+                    ),
+                }],
+            }
+        self.runs = runs
+        self.threads = {
+            thread_id: {"thread_id": thread_id, "created_at": "2026-06-01T09:00:00"}
+            for thread_id in self.runs
         }
-        self.threads = {"thread-demo": {"thread_id": "thread-demo", "created_at": "2026-06-01T09:00:00"}}
-        self.next_report = _report(task_id="report-new")
+        self.next_report = next_report if next_report is not None else _report(task_id="report-new")
         self.requests: list[tuple[str, str]] = []
 
     def _role(self, headers: dict) -> str | None:
@@ -179,17 +200,24 @@ class FakeWorkbenchAPI:
         if path == "/agent/threads" and method == "GET":
             return httpx.Response(200, json=list(self.threads.values()))
         if path == "/agent/threads" and method == "POST":
-            return httpx.Response(200, json={"thread_id": "thread-demo"})
-        if path == "/agent/threads/thread-demo/runs" and method == "GET":
-            return httpx.Response(200, json=self.runs["thread-demo"])
-        if path.startswith("/agent/threads/thread-demo/runs/") and method == "PUT":
-            run_id = path.rsplit("/", 1)[-1]
-            self.runs["thread-demo"].insert(0, {
-                "run_id": run_id,
-                "task": {"kind": "overview"},
-                "report": self.next_report,
-            })
-            return httpx.Response(200, json={})
+            self.runs.setdefault("thread-new", [])
+            self.threads.setdefault(
+                "thread-new", {"thread_id": "thread-new", "created_at": "2026-06-01T09:00:00"}
+            )
+            return httpx.Response(200, json={"thread_id": "thread-new"})
+        parts = path.strip("/").split("/")
+        if len(parts) >= 4 and parts[:2] == ["agent", "threads"] and parts[3] == "runs":
+            thread_id = parts[2]
+            if method == "GET" and len(parts) == 4:
+                return httpx.Response(200, json=self.runs.get(thread_id, []))
+            if method == "PUT" and len(parts) == 5:
+                run_id = parts[4]
+                self.runs.setdefault(thread_id, []).insert(0, {
+                    "run_id": run_id,
+                    "task": {"kind": "overview"},
+                    "report": self.next_report,
+                })
+                return httpx.Response(200, json={})
         if path == "/agent/tasks" and method == "POST":
             if role == "viewer":
                 return httpx.Response(200, json=_denied_report())
@@ -221,67 +249,134 @@ def _open_app(monkeypatch, fake: FakeWorkbenchAPI):
     return AppTest.from_file(str(APP)).run()
 
 
-def test_tool_trace_rows_keep_order_and_only_expose_redacted_fields():
-    audit = [
+def _select_call(app, index: int):
+    box = next(box for box in app.selectbox if box.label == "查看单次调用依据")
+    box.select_index(index).run()
+
+
+def test_tool_trace_rows_match_adoption_and_redact():
+    audit = _audit() + [
         {
-            "call_id": HIDDEN_CALL,
-            "tool": "sales_summary",
-            "status": "ok",
-            "code": "ok",
-            "elapsed_ms": 12.5,
-            "execution_key": HIDDEN_KEY,
-        },
-        {
-            "call_id": "call-two",
+            "call_id": "call-five",
             "tool": "warehouse_policy",
-            "status": "rejected",
-            "code": "already_obtained",
-            "elapsed_ms": 0.5,
-        },
-        {
-            "call_id": "call-three",
-            "tool": "inventory_status",
-            "status": "failed",
-            "code": "inventory_timeout",
-            "elapsed_ms": 300.0,
-            "attempt": 2,
-        },
-        {
-            "call_id": "call-four",
-            "tool": "inventory_status",
             "status": "ok",
             "code": "ok",
-            "elapsed_ms": 25.0,
+            "elapsed_ms": 8.0,
+            "attempt": 2,
+            "evidence_id": "ev-policy",
             "reused": True,
         },
         {
-            "call_id": "call-five",
+            "call_id": "call-six",
             "tool": "custom_tool",
-            "status": "unexpected",
-            "code": "unexpected",
-            "elapsed_ms": 0.0,
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 1.0,
+            "evidence_id": "ev-stock",
         },
+    ]
+
+    rows = workbench_ui.tool_trace_rows(audit, _evidence(), _sections())
+
+    assert [row["order"] for row in rows] == [1, 2, 3, 4, 5, 6]
+    assert [row["tool"] for row in rows] == ["销售汇总", "库存快照", "库存快照", "仓库制度", "仓库制度", "未知工具"]
+    assert [row["status"] for row in rows] == ["成功", "失败", "成功", "已拒绝", "成功", "成功"]
+    assert rows[0]["elapsed"] == "12.50 ms"
+    assert rows[0]["summary"] == "销售汇总结果已纳入报告"
+    assert rows[0]["adoption"] == "已纳入报告"
+    assert rows[0]["evidence"]["source_type"] == "sql"
+    assert rows[1]["evidence"] is None
+    assert rows[1]["match_reason"] == "该次调用未成功，不参与报告采纳"
+    assert rows[1]["summary"] == "库存服务超时，未取得有效结果"
+    assert rows[2]["evidence"]["data"]["sku"] == "A100"
+    assert rows[2]["summary"] == "库存快照结果已纳入报告"
+    assert rows[3]["evidence"] is None
+    assert rows[3]["summary"] == "该依据已取得，未重复运行"
+    assert rows[4]["summary"] == "已复用保存结果并纳入报告"
+    assert rows[4]["evidence"]["source_type"] == "document"
+    assert rows[5]["evidence"] is None
+    assert rows[5]["summary"] == "工具调用成功，无法确认报告采纳"
+
+    serialized = str(rows)
+    for hidden in (HIDDEN_KEY, HIDDEN_CALL, "ev-sales", "ev-stock", "ev-policy", "call-two"):
+        assert hidden not in serialized
+    assert all(
+        "call_id" not in row and "execution_key" not in row and "evidence_id" not in row
+        for row in rows
+    )
+    assert workbench_ui.tool_trace_rows([]) == []
+
+
+def test_tool_trace_rows_handle_missing_fields_and_unknown_codes():
+    audit = [
+        {"tool": "sales_summary", "status": "ok", "code": HIDDEN_SENSITIVE_CODE},
+        {
+            "tool": "inventory_status",
+            "status": "failed",
+            "code": HIDDEN_SENSITIVE_CODE,
+            "elapsed_ms": 0.0,
+            "attempt": "bad",
+        },
+        {"tool": "warehouse_policy", "status": "unexpected", "elapsed_ms": None},
+        "not-a-dict",
     ]
 
     rows = workbench_ui.tool_trace_rows(audit)
 
-    assert [row["order"] for row in rows] == [1, 2, 3, 4, 5]
-    assert [row["tool"] for row in rows] == ["销售汇总", "仓库制度", "库存快照", "库存快照", "未知工具"]
-    assert [row["status"] for row in rows] == ["成功", "已拒绝", "失败", "成功", "未知状态"]
-    assert rows[0]["elapsed"] == "12.50 ms"
-    assert rows[0]["summary"] == "销售汇总结果已写入报告"
-    assert rows[1]["summary"] == "该依据已取得，未重复运行"
-    assert rows[2]["summary"] == "库存服务超时，未取得有效结果"
-    assert rows[2]["attempt"] == 2
-    assert rows[3]["summary"] == "已复用本次任务保存的结果"
-    assert rows[4]["summary"] == "状态未知"
-    assert all("call_id" not in row and "execution_key" not in row for row in rows)
-    assert HIDDEN_KEY not in str(rows)
-    assert HIDDEN_CALL not in str(rows)
-    assert workbench_ui.tool_trace_rows([]) == []
+    assert rows[0]["elapsed"] == "耗时未知"
+    assert rows[0]["attempt"] is None
+    assert rows[0]["code_label"] == "其他状态码"
+    assert rows[0]["match_reason"] == "调用记录缺少证据标识"
+    assert rows[1]["elapsed"] == "0.00 ms"
+    assert rows[1]["attempt"] is None
+    assert rows[1]["status"] == "失败"
+    assert rows[2]["status"] == "未知状态"
+    assert rows[2]["elapsed"] == "耗时未知"
+    assert rows[2]["summary"] == "状态未知"
+    assert rows[3]["tool"] == "未知工具"
+    assert rows[3]["status"] == "未知状态"
+    assert HIDDEN_SENSITIVE_CODE not in str(rows)
 
 
-def test_apptest_shows_tool_chain_in_main_view_and_hides_sensitive_fields(monkeypatch):
+def test_tool_trace_rows_do_not_match_duplicate_conflicting_or_dangling_evidence():
+    evidence = _evidence() + [
+        {"source_type": "sql", "evidence_id": "ev-sales", "snapshot": "dup", "data": {}},
+        {"source_type": "document", "evidence_id": "ev-orphan", "document": {}},
+    ]
+    sections = [{"title": "销售汇总", "text": "x", "evidence_id": "ev-sales"}]
+    audit = [
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-stock"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-missing"},
+        {"tool": "warehouse_policy", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-orphan"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0},
+    ]
+
+    rows = workbench_ui.tool_trace_rows(audit, evidence, sections)
+
+    assert rows[0]["match_reason"] == "报告依据标识重复，无法唯一匹配"
+    assert rows[1]["match_reason"] == "依据来源类型与工具不匹配"
+    assert rows[2]["match_reason"] == "报告依据中找不到对应记录"
+    assert rows[3]["match_reason"] == "报告章节未引用该依据"
+    assert rows[4]["match_reason"] == "调用记录缺少证据标识"
+    assert all(row["evidence"] is None for row in rows)
+
+
+def test_tool_trace_rows_mark_ambiguous_success_links_unmatched():
+    audit = [
+        {"tool": "inventory_status", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-stock"},
+        {"tool": "inventory_status", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-stock"},
+    ]
+
+    rows = workbench_ui.tool_trace_rows(audit, _evidence(), _sections())
+
+    assert [row["match_reason"] for row in rows] == [
+        "多次成功调用关联同一依据，无法唯一匹配",
+        "多次成功调用关联同一依据，无法唯一匹配",
+    ]
+
+
+def test_apptest_call_selection_shows_evidence_and_no_duplicate_requests(monkeypatch):
     fake = FakeWorkbenchAPI(threads_enabled=False)
     app = _open_app(monkeypatch, fake)
     app.text_input[0].input(ANALYST_TOKEN).run()
@@ -289,67 +384,411 @@ def test_apptest_shows_tool_chain_in_main_view_and_hides_sensitive_fields(monkey
 
     assert not app.exception
     assert not app.error
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
     assert "工具调用链" in [item.value for item in app.subheader]
-    assert [item.value for item in app.markdown] == [
-        "**1. 销售汇总** · 成功 · 12.50 ms",
-        "**2. 库存快照** · 失败 · 300.00 ms",
-        "**3. 库存快照** · 成功 · 25.00 ms",
-        "**4. 仓库制度** · 已拒绝 · 0.50 ms",
-    ]
+    markdown = [item.value for item in app.markdown]
+    assert "**1. 销售汇总** · 成功 · 12.50 ms" in markdown
+    assert "**2. 库存快照** · 失败 · 300.00 ms" in markdown
+    assert "**3. 库存快照** · 成功 · 25.00 ms" in markdown
+    assert "**4. 仓库制度** · 已拒绝 · 0.50 ms" in markdown
     captions = [item.value for item in app.caption]
     assert "共 4 次调用 · 成功 2 · 拒绝 1 · 失败 1" in captions
-    assert "结果摘要：销售汇总结果已写入报告" in captions
+    assert "结果摘要：销售汇总结果已纳入报告" in captions
     assert "结果摘要：库存服务超时，未取得有效结果" in captions
-    assert "结果摘要：已复用本次任务保存的结果" in captions
+    assert "结果摘要：库存快照结果已纳入报告" in captions
     assert "结果摘要：该依据已取得，未重复运行" in captions
     details = [expander for expander in app.expander if expander.label == "调用细节"]
     assert len(details) == 4
     assert all(expander.proto.expanded is False for expander in details)
-    assert "第 1 次尝试 · 状态码 ok" in [caption.value for caption in details[0].caption]
-    assert "第 2 次尝试 · 状态码 ok · 已复用保存结果" in [caption.value for caption in details[2].caption]
+    assert "第 1 次尝试 · 状态码 正常" in [caption.value for caption in details[0].caption]
+    assert "报告采纳：已纳入报告" in [caption.value for caption in details[0].caption]
+    assert "报告采纳：未纳入（该次调用未成功，不参与报告采纳）" in [caption.value for caption in details[1].caption]
 
     rendered = _rendered_text(app)
-    assert HIDDEN_KEY not in rendered
-    assert HIDDEN_CALL not in rendered
-    assert ANALYST_TOKEN not in rendered
-    assert sha256(ANALYST_TOKEN.encode()).hexdigest() not in rendered
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "ev-sales" not in rendered
+
+    _select_call(app, 1)
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "未匹配到报告依据：该次调用未成功，不参与报告采纳" in rendered
+    assert "对应依据：库存 HTTP API" not in rendered
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+
+    _select_call(app, 2)
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "对应依据：库存 HTTP API" in rendered
+    assert "数据快照 demo-snapshot" in rendered
+    assert "A100" in rendered
+    assert "ev-stock" not in rendered
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+    rendered = _rendered_text(app)
+    assert "对应依据：库存 HTTP API" in rendered
+    for hidden in (
+        HIDDEN_KEY,
+        HIDDEN_CALL,
+        "ev-sales",
+        "ev-stock",
+        "ev-policy",
+        ANALYST_TOKEN,
+        sha256(ANALYST_TOKEN.encode()).hexdigest(),
+    ):
+        assert hidden not in rendered
 
 
-def test_apptest_threaded_rerun_and_history_selection(monkeypatch):
-    fake = FakeWorkbenchAPI(threads_enabled=True)
+def test_apptest_unmatched_reasons_and_duplicate_evidence_display(monkeypatch):
+    evidence = _evidence() + [
+        {"source_type": "document", "evidence_id": "ev-dup", "snapshot": "dup", "document": {}},
+        {"source_type": "document", "evidence_id": "ev-dup", "snapshot": "dup", "document": {}},
+        {"source_type": "document", "evidence_id": "ev-orphan", "snapshot": "orphan", "document": {}},
+    ]
+    sections = _sections() + [
+        {"title": "重复依据章节", "text": "合成重复依据。", "evidence_id": "ev-dup"},
+    ]
+    audit = [
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-stock"},
+        {"tool": "warehouse_policy", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-dup"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-dangling"},
+        {"tool": "warehouse_policy", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-orphan"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales"},
+    ]
+    fake = FakeWorkbenchAPI(
+        threads_enabled=False,
+        next_report=_report(
+            task_id="report-unmatched",
+            audit=audit,
+            evidence=evidence,
+            sections=sections,
+        ),
+    )
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    assert any("报告包含重复证据标识，未自动覆盖。" in item.value for item in app.warning)
+    labels = [expander.label for expander in app.expander]
+    assert "仓库制度原文 · 重复记录 1" in labels
+    assert "仓库制度原文 · 重复记录 2" in labels
+
+    reasons = [
+        "调用记录缺少证据标识",
+        "依据来源类型与工具不匹配",
+        "报告依据标识重复，无法唯一匹配",
+        "报告依据中找不到对应记录",
+        "报告章节未引用该依据",
+        "多次成功调用关联同一依据，无法唯一匹配",
+        "多次成功调用关联同一依据，无法唯一匹配",
+    ]
+    for index, reason in enumerate(reasons):
+        _select_call(app, index)
+        assert not app.exception
+        assert not app.error
+        assert f"未匹配到报告依据：{reason}" in _rendered_text(app)
+    assert "ev-dangling" not in _rendered_text(app)
+
+
+def test_apptest_timeout_then_success_and_permanent_failure_partial_report(monkeypatch):
+    report = _report(
+        task_id="report-partial",
+        status="partial",
+        stop_reason="missing_evidence",
+        sections=[{"title": "销售汇总", "text": "合成销售额 ¥1,450.00", "evidence_id": "ev-sales"}],
+        evidence=[_evidence()[0]],
+        missing_tools=["inventory_status", "warehouse_policy"],
+        audit=[
+            {
+                "call_id": "c1",
+                "tool": "inventory_status",
+                "status": "failed",
+                "code": "inventory_timeout",
+                "elapsed_ms": 300.0,
+                "attempt": 1,
+            },
+            {
+                "call_id": "c2",
+                "tool": "inventory_status",
+                "status": "failed",
+                "code": "inventory_unavailable",
+                "elapsed_ms": 250.0,
+                "attempt": 2,
+            },
+            {
+                "call_id": "c3",
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": 12.5,
+                "attempt": 1,
+                "evidence_id": "ev-sales",
+            },
+            {
+                "call_id": "c4",
+                "tool": "warehouse_policy",
+                "status": "rejected",
+                "code": "permission_denied",
+                "elapsed_ms": 0.5,
+                "attempt": 1,
+            },
+        ],
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    assert any(
+        "已取得部分结果" in item.value and "部分工具未能提供可核查的证据" in item.value
+        for item in app.warning
+    )
+    assert "合成销售额 ¥1,450.00" in [item.value for item in app.text]
+    captions = [item.value for item in app.caption]
+    assert "缺少依据：库存快照、仓库制度" in captions
+    assert "结果摘要：库存服务超时，未取得有效结果" in captions
+    assert "结果摘要：库存服务暂不可用，未取得有效结果" in captions
+    assert "结果摘要：销售汇总结果已纳入报告" in captions
+    assert "结果摘要：当前角色无权执行，未运行该工具" in captions
+
+    _select_call(app, 0)
+    assert "未匹配到报告依据：该次调用未成功，不参与报告采纳" in _rendered_text(app)
+    _select_call(app, 2)
+    assert "对应依据：PostgreSQL 销售汇总" in _rendered_text(app)
+    assert "ev-sales" not in _rendered_text(app)
+
+    rows = workbench_ui.tool_trace_rows(report["audit"], report["evidence"], report["sections"])
+    assert rows[0]["evidence"] is None and rows[1]["evidence"] is None
+    assert rows[2]["evidence"] is not None
+    assert rows[3]["evidence"] is None
+
+
+def test_apptest_rejected_reused_and_unknown_codes_are_redacted(monkeypatch):
+    report = _report(
+        task_id="report-reused",
+        audit=[
+            {
+                "call_id": HIDDEN_CALL,
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": 7.5,
+                "attempt": 2,
+                "evidence_id": "ev-sales",
+                "reused": True,
+                "execution_key": HIDDEN_KEY,
+            },
+            {
+                "tool": "inventory_status",
+                "status": "rejected",
+                "code": "invalid_arguments",
+                "elapsed_ms": 0.5,
+                "attempt": 1,
+            },
+            {
+                "tool": "warehouse_policy",
+                "status": "failed",
+                "code": HIDDEN_SENSITIVE_CODE,
+                "elapsed_ms": 1.0,
+                "attempt": 1,
+            },
+        ],
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    captions = [item.value for item in app.caption]
+    assert "结果摘要：已复用保存结果并纳入报告" in captions
+    assert "结果摘要：参数不符合任务范围，未运行该工具" in captions
+    assert "结果摘要：执行失败，未取得有效结果" in captions
+    detail_captions = [
+        caption.value
+        for expander in app.expander if expander.label == "调用细节"
+        for caption in expander.caption
+    ]
+    assert "第 2 次尝试 · 状态码 正常 · 已复用保存结果" in detail_captions
+    assert "第 1 次尝试 · 状态码 其他状态码" in detail_captions
+    rendered = _rendered_text(app)
+    for hidden in (HIDDEN_KEY, HIDDEN_CALL, HIDDEN_SENSITIVE_CODE, "ev-sales"):
+        assert hidden not in rendered
+
+
+def test_apptest_legacy_report_missing_fields_and_dangling_references(monkeypatch):
+    legacy = {
+        "status": "completed",
+        "sections": [
+            {"title": "旧章节", "text": "旧报告正文", "evidence_id": "ev-old"},
+            {"title": "缺依据标识章节", "text": "缺标识"},
+            {"title": "悬空引用章节", "text": "悬空", "evidence_id": "ev-missing"},
+            {"title": "重复证据章节", "text": "重复", "evidence_id": "ev-dup"},
+        ],
+        "evidence": [
+            {"evidence_id": "ev-old", "source_type": "sql", "data": {"revenue_cents": 145000}},
+            {"evidence_id": "ev-dup", "source_type": "sql", "data": {"value": 1}},
+            {"evidence_id": "ev-dup", "source_type": "sql", "data": {"value": 2}},
+        ],
+        "audit": [
+            {
+                "call_id": HIDDEN_CALL,
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": HIDDEN_SENSITIVE_CODE,
+                "evidence_id": "ev-old",
+                "execution_key": HIDDEN_KEY,
+            },
+            {"tool": "unknown_tool", "status": "ok", "code": "ok", "evidence_id": "ev-old"},
+            {"tool": "sales_summary", "status": "failed", "code": HIDDEN_SENSITIVE_CODE},
+            {"call_id": "call-empty"},
+        ],
+    }
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=legacy)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    assert "旧报告正文" in [item.value for item in app.text]
+    captions = [item.value for item in app.caption]
+    assert "未关联依据" in captions
+    assert "未找到对应依据" in captions
+    assert any("报告包含重复证据标识，未自动覆盖。" in item.value for item in app.warning)
+    labels = [expander.label for expander in app.expander]
+    assert "PostgreSQL 销售汇总 · 重复记录 1" in labels
+    assert "PostgreSQL 销售汇总 · 重复记录 2" in labels
+    assert "任务 ID 未知任务 · 耗时未知" in captions
+    assert "模型调用 未知 次 · 输入 未知 Token · 输出 未知 Token" in captions
+    assert "超出预算的提议：未知" in captions
+    assert "**4. 未知工具** · 未知状态 · 耗时未知" in [item.value for item in app.markdown]
+
+    rendered = _rendered_text(app)
+    assert "耗时未知" in rendered
+    assert "尝试次数未知" in rendered
+    assert "状态码 其他状态码" in rendered
+    assert "0.00 ms" not in rendered
+    for hidden in (HIDDEN_KEY, HIDDEN_CALL, HIDDEN_SENSITIVE_CODE, "ev-old", "ev-dup", "ev-missing"):
+        assert hidden not in rendered
+
+    _select_call(app, 0)
+    rendered = _rendered_text(app)
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "ev-old" not in rendered
+
+
+def test_apptest_missing_audit_is_reported_as_unknown(monkeypatch):
+    report = _report(task_id="report-no-audit", audit=None)
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    assert "未提供工具调用记录。" in [item.value for item in app.caption]
+
+
+def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkeypatch):
+    thread_b_report = _report(
+        task_id="report-thread-b",
+        audit=[{
+            "call_id": "call-b",
+            "tool": "sales_summary",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 9.0,
+            "attempt": 1,
+            "evidence_id": "ev-sales",
+        }],
+    )
+    runs = {
+        "thread-demo": [{
+            "run_id": "run-old",
+            "task": {"kind": "overview"},
+            "report": _report(
+                task_id="report-old",
+                audit=[{
+                    "call_id": "call-old",
+                    "tool": "sales_summary",
+                    "status": "ok",
+                    "code": "ok",
+                    "elapsed_ms": 10.0,
+                    "attempt": 1,
+                    "evidence_id": "ev-sales",
+                }],
+            ),
+        }],
+        "thread-two": [{
+            "run_id": "run-b",
+            "task": {"kind": "overview"},
+            "report": thread_b_report,
+        }],
+    }
+    fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
     app = _open_app(monkeypatch, fake)
     app.text_input[0].input(ANALYST_TOKEN).run()
 
     assert not app.exception
     assert not app.error
-    assert [item.value for item in app.markdown] == ["**1. 销售汇总** · 成功 · 10.00 ms"]
+    assert [item.value for item in app.markdown if item.value.startswith("**1. ")] == [
+        "**1. 销售汇总** · 成功 · 10.00 ms"
+    ]
 
     next(button for button in app.button if button.label == "生成报告").click().run()
     assert not app.exception
     assert not app.error
-    assert any(path.startswith("/agent/threads/thread-demo/runs/") and method == "PUT"
-               for method, path in fake.requests)
+    assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
     runs_box = next(box for box in app.selectbox if box.label == "会话记录")
     new_run = runs_box.value
     assert new_run != "run-old"
-    assert [item.value for item in app.markdown] == [
-        "**1. 销售汇总** · 成功 · 12.50 ms",
-        "**2. 库存快照** · 失败 · 300.00 ms",
-        "**3. 库存快照** · 成功 · 25.00 ms",
-        "**4. 仓库制度** · 已拒绝 · 0.50 ms",
-    ]
+    assert fake.requests.count(("PUT", f"/agent/threads/thread-demo/runs/{new_run}")) == 1
 
-    app.run()
-    assert not app.exception
-    assert [item.value for item in app.markdown][0] == "**1. 销售汇总** · 成功 · 12.50 ms"
+    _select_call(app, 3)
+    assert "未匹配到报告依据：该次调用未成功，不参与报告采纳" in _rendered_text(app)
 
     next(box for box in app.selectbox if box.label == "会话记录").select("run-old").run()
     assert not app.exception
-    assert [item.value for item in app.markdown] == ["**1. 销售汇总** · 成功 · 10.00 ms"]
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "未匹配到报告依据" not in rendered
 
     next(box for box in app.selectbox if box.label == "会话记录").select(new_run).run()
     assert not app.exception
-    assert len(app.markdown) == 4
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "未匹配到报告依据" not in rendered
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-two").run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "未匹配到报告依据" not in rendered
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-demo").run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "未匹配到报告依据" not in rendered
+    assert fake.requests.count(("PUT", f"/agent/threads/thread-demo/runs/{new_run}")) == 1
+    assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
 
 
 def test_apptest_permission_change_and_forbidden_role_regression(monkeypatch):
@@ -369,7 +808,7 @@ def test_apptest_permission_change_and_forbidden_role_regression(monkeypatch):
     next(button for button in app.button if button.label == "生成报告").click().run()
     assert not app.exception
     assert not app.error
-    assert [item.value for item in app.markdown] == ["**1. 权限校验** · 已拒绝 · 0.00 ms"]
+    assert "**1. 权限校验** · 已拒绝 · 0.00 ms" in [item.value for item in app.markdown]
     assert "结果摘要：当前角色无权执行，未运行该工具" in [item.value for item in app.caption]
     assert any("当前角色无权执行" in item.value for item in app.warning)
     rendered = _rendered_text(app)
@@ -385,8 +824,7 @@ def test_apptest_permission_change_and_forbidden_role_regression(monkeypatch):
 
 
 def test_apptest_empty_audit_still_renders_chain_placeholder(monkeypatch):
-    fake = FakeWorkbenchAPI(threads_enabled=False)
-    fake.next_report = _report(task_id="report-empty", audit=[])
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=_report(task_id="report-empty", audit=[]))
     app = _open_app(monkeypatch, fake)
     app.text_input[0].input(ANALYST_TOKEN).run()
     next(button for button in app.button if button.label == "生成报告").click().run()
