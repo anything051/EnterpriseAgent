@@ -30,6 +30,30 @@ TOOL_NAMES = {
     "sales_summary": "销售汇总", "inventory_status": "库存快照", "warehouse_policy": "仓库制度",
     "authorize_task": "权限校验", "unknown": "未知工具",
 }
+TOOL_STATUS_NAMES = {"ok": "成功", "rejected": "已拒绝", "failed": "失败"}
+TOOL_OK_SUMMARIES = {
+    "authorize_task": "权限校验通过",
+    "sales_summary": "销售汇总结果已写入报告",
+    "inventory_status": "库存快照结果已写入报告",
+    "warehouse_policy": "仓库制度依据已写入报告",
+    "unknown": "工具调用已完成",
+}
+TOOL_REJECTED_SUMMARIES = {
+    "permission_denied": "当前角色无权执行，未运行该工具",
+    "invalid_arguments": "参数不符合任务范围，未运行该工具",
+    "invalid_call_id": "调用标识无效，未运行该工具",
+    "already_obtained": "该依据已取得，未重复运行",
+    "already_attempted": "该调用已尝试过，未重复运行",
+    "tool_unavailable": "工具不可用，未运行该工具",
+}
+TOOL_FAILED_SUMMARIES = {
+    "inventory_timeout": "库存服务超时，未取得有效结果",
+    "inventory_unavailable": "库存服务暂不可用，未取得有效结果",
+    "sql_timeout": "销售查询超时，未取得有效结果",
+    "interrupted": "执行被中断，未取得有效结果",
+    "time_budget": "已达到任务等待预算，未取得有效结果",
+    "model_timeout": "模型响应超时，未取得有效结果",
+}
 DEFAULT_QUESTIONS = {
     "overview": "汇总指定日期和区域的销售，查询指定商品库存，并引用盘点差异登记时限。",
     "sales": "当天该地区有多少订单、销售件数和销售额？",
@@ -60,6 +84,58 @@ def request(token: str, method: str, path: str, **kwargs) -> dict:
     return reply.json()
 
 
+def _tool_summary(step: dict) -> str:
+    status = step.get("status")
+    code = str(step.get("code") or "")
+    if status == "ok":
+        if step.get("reused"):
+            return "已复用本次任务保存的结果"
+        return TOOL_OK_SUMMARIES.get(step.get("tool"), "工具调用已完成")
+    if status == "rejected":
+        return TOOL_REJECTED_SUMMARIES.get(code, "已拒绝执行，未运行该工具")
+    if status == "failed":
+        return TOOL_FAILED_SUMMARIES.get(code, "执行失败，未取得有效结果")
+    return "状态未知"
+
+
+def tool_trace_rows(audit: list[dict]) -> list[dict]:
+    rows = []
+    for order, step in enumerate(audit, start=1):
+        status = str(step.get("status") or "")
+        rows.append({
+            "order": order,
+            "tool": TOOL_NAMES.get(step.get("tool"), TOOL_NAMES["unknown"]),
+            "status": TOOL_STATUS_NAMES.get(status, "未知状态"),
+            "elapsed": f"{float(step.get('elapsed_ms') or 0.0):.2f} ms",
+            "summary": _tool_summary(step),
+            "attempt": int(step.get("attempt") or 1),
+            "code": str(step.get("code") or ""),
+            "reused": bool(step.get("reused")),
+        })
+    return rows
+
+
+def show_tool_trace(audit: list[dict]) -> None:
+    rows = tool_trace_rows(audit)
+    st.subheader("工具调用链")
+    if not rows:
+        st.caption("本次任务没有工具调用记录。")
+        return
+    counts = {label: sum(1 for row in rows if row["status"] == label) for label in TOOL_STATUS_NAMES.values()}
+    st.caption(
+        f"共 {len(rows)} 次调用 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
+    )
+    for row in rows:
+        with st.container(border=True):
+            st.markdown(f"**{row['order']}. {row['tool']}** · {row['status']} · {row['elapsed']}")
+            st.caption(f"结果摘要：{row['summary']}")
+            with st.expander("调用细节"):
+                detail = f"第 {row['attempt']} 次尝试 · 状态码 {row['code']}"
+                if row["reused"]:
+                    detail += " · 已复用保存结果"
+                st.caption(detail)
+
+
 def show_report(token: str, result: dict) -> None:
     st.subheader("业务报告")
     status = result["status"]
@@ -69,6 +145,7 @@ def show_report(token: str, result: dict) -> None:
         st.warning(f"{STATUSES[status]}。{STOP_MESSAGES.get(result['stop_reason'], '')}")
     if missing := result["missing_tools"]:
         st.caption("缺少依据：" + "、".join(TOOL_NAMES[tool] for tool in missing))
+    show_tool_trace(result["audit"])
 
     evidence = {item["evidence_id"]: item for item in result["evidence"]}
     for section in result["sections"]:
@@ -89,7 +166,7 @@ def show_report(token: str, result: dict) -> None:
                     st.caption(f"数据快照 {item['snapshot']}")
                     st.json({key: value for key, value in item.items() if key != "source_type"}, expanded=False)
 
-    with st.expander("工具调用记录"):
+    with st.expander("任务执行记录"):
         st.caption(f"任务 ID {result['task_id']} · {result['elapsed_ms'] / 1000:.2f} 秒")
         input_tokens, output_tokens = result["input_tokens"], result["output_tokens"]
         if input_tokens is not None and output_tokens is not None:
@@ -100,11 +177,6 @@ def show_report(token: str, result: dict) -> None:
             names = {"supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告"}
             st.caption(" → ".join(names[step["name"]] for step in result["agent_steps"]))
             st.caption(f"重试 {result['retries']} 次 · 恢复时复用结果 {result['reused_results']} 条")
-        for step in result["audit"]:
-            name = TOOL_NAMES[step["tool"]]
-            st.text(f"{name} · {step['status']} / {step['code']} · {step['elapsed_ms']:.2f} ms")
-            marker = " · 已复用" if step.get("reused") else ""
-            st.caption(f"第 {step.get('attempt', 1)} 次 · {step['call_id']}{marker}")
 
 
 def select_thread(token: str) -> str | None:
