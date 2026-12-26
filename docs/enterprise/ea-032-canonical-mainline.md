@@ -1,11 +1,11 @@
 # EA-032 EnterpriseAgent 唯一 canonical 主链路盘点
 
-> 分支：`sol/ea-032-canonical-mainline`
-> 基准：`973e4a5`（EA-031 合并后提交，完整 SHA 见交付回执）
-> 修订：EA-032F 基于 `b9e04488` 校正第 2/3/4/6 节与实现的图文冲突，仅改文档。
+> 分支：`sol/ea-032g-canonical-mainline-docs`
+> 基准：`caa3a702`（EA-032F 候选，继承 `973e4a5 → b9e0448 → caa3a702`）
+> 修订：EA-032G 基于 `caa3a702` 校正 UI/MEMAPI 图边与第 4 节 working_memory 角色校验描述，仅改文档。
 > 日期：2026-12-26
-> 范围：仅新增本架构文档、同步 `README.md` 相关段落、新增 `tests/unit/test_canonical_mainline.py`。未修改产品代码、评分、业务语义、依赖、锁文件、迁移或 CI。
-> 贡献归属：本轮代码盘点、文档与测试由 AI 按任务卡完成；用户确认任务范围与安全红线，尚未亲自复核或复现。
+> 范围：EA-032 系列新增本架构文档、同步 `README.md` 与专项测试；EA-032G 仅修订本文件，不新增功能、图边、测试或修改产品代码。
+> 贡献归属：EA-032 系列代码盘点、文档与测试由 AI 按任务卡完成；EA-032G 仅修订文档。用户确认任务范围与安全红线，尚未亲自复核或复现。
 
 ## 1. 结论
 
@@ -56,11 +56,12 @@ flowchart TB
         RAG["RAGService<br/>制度检索与原文回查"]
         REPORT["AgentReport<br/>evidence + audit + agent_steps"]
         PG[("PostgreSQL<br/>threads / runs / attempts + LangGraph checkpoints")]
-        MEMAPI["/agent/memories* 记忆路由<br/>enable_memory=True 时注册"]
         MEMSVC["MemoryService<br/>API working_loader → SessionStore.working_memory()"]
         SQLITE[("SQLiteMemoryStore<br/>episodic / semantic")]
         SRC["GET /agent/sources/... 原文回查"]
     end
+
+    MEMAPI["/agent/memories* 独立可选 API<br/>enable_memory=True 时注册；工作台未调用"]
 
     subgraph Control["E1 对照（同一业务栈）"]
         TASKS["POST /agent/tasks"]
@@ -90,7 +91,6 @@ flowchart TB
     UI --> RUN
     UI --> RESUME
     UI --> HISTORY
-    UI --> MEMAPI
     THREADS --> STORE
     RUN --> SS
     RESUME --> SS
@@ -142,6 +142,20 @@ flowchart TB
   - 若 `store is None` 且 `include_policy and enable_sessions and service is None`，自动构造 `SessionStore`。
   - 因此生产 `uvicorn enterprise_rag.apps.enterprise_agent.api:create_enterprise_app --factory`（以及 `compose.release.yaml` 的 enterprise-api 命令）默认启用会话；测试或评测注入 `service` 且不传 `session_store` 时，会话入口关闭。
 
+图中 `UI` 出边逐条核对（定位到 `ui.py` 函数）：
+
+| 图中出边 | 真实调用 | 函数定位 |
+| --- | --- | --- |
+| `UI --> SESSION` | `GET /agent/session` | `ui.py: main()` |
+| `UI --> THREADS` | `GET/POST /agent/threads` | `ui.py: select_thread()`；`main()` 无会话时 `POST` |
+| `UI --> RUN` | `PUT /agent/threads/{thread_id}/runs/{run_id}` | `ui.py: main()` |
+| `UI --> RESUME` | `POST .../runs/{run_id}/resume` | `ui.py: show_thread_runs()` |
+| `UI --> HISTORY` | `GET /agent/threads/{thread_id}/runs` | `ui.py: main()` |
+| `UI --> SRC` | `GET /agent/sources/...`（原文按钮） | `ui.py: show_report()` |
+| `UI -.-> TASKS` | `POST /agent/tasks`（仅 `threads_enabled=false`） | `ui.py: main()` |
+
+原 `UI` 到 `MEMAPI` 的图边已删除：`ui.py` 的 `request` 调用不含 `/agent/memories*`；`api.py: register` 仅在 `enable_memory=True` 时注册该路由，注册接口不等于工作台使用。`ui.py: main()` 另调用 `POST /agent/demo/policy`（分析员手动载入演示制度），本图不新增对应节点/图边。`SS --> MEMSVC` 为服务端调用边，保留。
+
 ### 3.2 E2 会话与节点
 
 - 路由：`POST /agent/threads`、`GET /agent/threads`、`GET /agent/threads/{thread_id}/runs`、`PUT /agent/threads/{thread_id}/runs/{run_id}`、`POST /agent/threads/{thread_id}/runs/{run_id}/resume`；仅当 `store is not None` 注册。
@@ -190,7 +204,7 @@ flowchart TB
 - **工具审计**：每次工具执行尝试生成 `ToolAudit`（`call_id`、`tool`、`status`、`code`、`elapsed_ms`、`evidence_id`、`execution_key`、`attempt`、`reused`）。E2 中 `execution_key` 由线程、run、快照、工具名和参数哈希得到，执行尝试写入 `enterprise_agent.attempts`；成功证据同时保存，供恢复复用。`authorize_task` 的权限拒绝记录只出现在报告的 `audit` 中，不写 `attempts`。E1 只把审计放在返回的 `AgentReport` 中，不落库。
 - **报告持久化**：E2 在 `report_agent` 后由 `SessionService` 调用 `SessionStore.save_report` 写入 `enterprise_agent.runs.report`；LangGraph 检查点由 `SessionStore.checkpointer` 使用 `PostgresSaver` 写入 `enterprise_agent` schema；`/readyz` 在启用会话时检查 `enterprise_agent.runs` 与 `enterprise_agent.checkpoints`。
 - **原文回查**：`GET /agent/sources/{document_id}/{version_id}/{unit_id}` → `BusinessTools.policy_source` → `RAGService.store.source`；校验 passage 哈希与“盘点异常”标题，再返回原文切片。该路由使用 `authenticate` 校验角色，不按线程 owner 再隔离；`/agent/demo/policy` 仅 `analyst` 可写入演示制度。
-- **记忆**：`enable_memory=True` 时 `api.py` 构造 `MemoryService` 并注册 `/agent/memories*` 路由；`MemoryService` 使用 `SQLiteMemoryStore`（默认 `runs/enterprise-memory/<app_id>.sqlite3`）持久化 episodic/semantic。working 层并非 SQLite：`SessionStore.memory(conn, thread)` 直接读取该线程最近 3 条 `report IS NOT NULL` 的 runs（不限 `completed` 状态），`SessionService._memory_context` 把该结果直接传给 `MemoryService.context(working=...)`；API 记忆路由则经 `working_loader` 调用 `SessionStore.working_memory(owner, thread)` 包装入口（先由 `_role` 校验归属与角色）。E2 在报告保存后通过 `_record_memory` 写入，E1 的 `/agent/tasks` 路径仅在 `completed` / `partial` 时写入。
+- **记忆**：`enable_memory=True` 时 `api.py` 构造 `MemoryService` 并注册 `/agent/memories*` 路由；`MemoryService` 使用 `SQLiteMemoryStore`（默认 `runs/enterprise-memory/<app_id>.sqlite3`）持久化 episodic/semantic。working 层并非 SQLite：`SessionStore.memory(conn, thread)` 直接读取该线程最近 3 条 `report IS NOT NULL` 的 runs（不限 `completed` 状态）；API 记忆路由在带 `thread_id` 时经 `working_loader` 调用 `SessionStore.working_memory(owner, thread)`，其中 `_role(conn, owner, thread)` 只按 `app_id` / `owner_id` / `thread_id` 查询线程并返回已存角色，未与调用方角色比对，因此 `working_memory` 仅校验归属。`SessionService._run` 先进入 `SessionStore.lock_run(owner, role, thread)`，此时才将 `_role` 取得的线程角色与传入 `role` 比对（不一致时抛 `DocumentNotFound`），随后 `_memory_context` 直接把 `SessionStore.memory(conn, thread)` 结果传给 `MemoryService.context(working=...)`。E2 在报告保存后通过 `_record_memory` 写入，E1 的 `/agent/tasks` 路径仅在 `completed` / `partial` 时写入。
 - **日志**：`/agent/tasks` 与 `/agent/tool-query` 在 API 层记录结构化日志；会话路由的审计主要落在数据库与检查点，API 层未提供同等结构化日志（见风险项）。
 - **评测证据**：`evaluate.py` 的 `_score` 要求同一条 `ok` 审计同时匹配 `evidence_id` 与正确工具名（EA-031）；`evaluate_reliability.py` 的 E2 组直接调用真实会话路由，E1 组调用 `/agent/tasks`。
 
@@ -199,7 +213,7 @@ flowchart TB
 | 文件 | 实际引用/行为 | 归属判断 |
 | --- | --- | --- |
 | `src/enterprise_rag/apps/enterprise_agent/api.py` | `register` 中无条件注册 `/agent/session`、`/agent/tasks`、`/agent/demo/policy`、`/agent/sources/...`；`if tool_calling is not None` 才注册 `/agent/tool-query`；`if store is not None` 才注册会话路由；`store` 由 `session_store`、`enable_sessions`、`include_policy` 与 `service is None` 共同决定 | canonical 路由边界与 E1 对照 |
-| `src/enterprise_rag/apps/enterprise_agent/ui.py` | 请求 `/agent/session`；`threaded` 时调用 `/agent/threads`、`/agent/threads/{thread}/runs`、`PUT` run、`/resume`；否则调用 `/agent/tasks` | E2 主入口，E1 回退 |
+| `src/enterprise_rag/apps/enterprise_agent/ui.py` | 请求 `/agent/session`；`threaded` 时调用 `/agent/threads`、`/agent/threads/{thread}/runs`、`PUT` run、`/resume`；原文按钮调用 `/agent/sources/...`；分析员可调用 `/agent/demo/policy`；否则调用 `/agent/tasks`；不调用 `/agent/memories*` | E2 主入口，E1 回退 |
 | `src/enterprise_rag/apps/enterprise_agent/agents/sessions.py` | `SessionService`、`CoordinatedRun`；调用 `workflow.REQUIRED`、`workflow.ROLE_TOOLS`、`workflow.authorized_arguments`、`workflow._section`、`BusinessTools.execute` | canonical E2 核心 |
 | `src/enterprise_rag/apps/enterprise_agent/agents/workflow.py` | `AgentWorkflow`、`authorized_arguments`、`REQUIRED`、`ROLE_TOOLS`、预算常量；无会话依赖 | E1 对照 + E2 共享底层 |
 | `src/enterprise_rag/apps/enterprise_agent/agents/state_store.py` | `threads` / `runs` / `attempts`、`lock_run`、`prepare`、`save_report`、`PostgresSaver` 检查点 | canonical E2 持久化 |
@@ -233,7 +247,7 @@ flowchart TB
 
 | 命令 | 退出码 | 实测结果 | 说明 |
 | --- | --- | --- | --- |
-| `UV_CACHE_DIR=/tmp/uv-cache uv run pytest -q tests/unit/test_canonical_mainline.py`（卡面命令；另以 `--offline` 复跑同结果） | 0 | `11 passed, 1 skipped` | 跳过项为真实 `SessionService` 链路的 langgraph 依赖测试；其余路由、注入边界、导入方向、评测组路由、UI 入口均实跑 |
+| `UV_CACHE_DIR=/tmp/uv-cache uv run pytest -q tests/unit/test_canonical_mainline.py`（EA-032G 复跑；另以 `--offline` 复跑同结果） | 0 | `11 passed, 1 skipped` | 跳过项为真实 `SessionService` 链路的 langgraph 依赖测试；其余路由、注入边界、导入方向、评测组路由、UI 入口均实跑 |
 | `UV_CACHE_DIR=/tmp/uv-cache uv run --offline pytest -q tests/unit/test_canonical_mainline.py tests/unit/test_agent_evidence_binding.py tests/unit/test_reliability_group_config.py tests/unit/test_multi_agent_orchestration.py tests/unit/test_tool_calling_text2sql.py tests/unit/test_agent_checkpoint_version.py tests/unit/test_agent_graph_resume.py tests/unit/test_agent_interrupted_attempt.py tests/unit/test_agent_recovery_report.py tests/unit/test_agent_report_recovery.py tests/unit/test_sql_evidence_review.py` | 0 | `84 passed, 27 skipped` | 相关专项与回归，无失败 |
 | `UV_CACHE_DIR=/tmp/uv-cache uv run --offline pytest -q tests/unit` | 0 | `470 passed, 44 skipped` | 全量单元测试；skip 均来自缺少 `langgraph` / `streamlit` extra，不计通过 |
 
