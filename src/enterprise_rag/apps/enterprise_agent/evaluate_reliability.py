@@ -26,6 +26,39 @@ from .tools import InventoryClient, ToolFailure
 
 FAULTS = Path("data/enterprise_agent/evaluation/v0.6.0/faults.json")
 GROUPS = ("E1", "E2", "E2-no-retry")
+GROUP_EXECUTION = {
+    "E1": {
+        "enable_sessions": False,
+        "session_retry": True,
+        "method": "POST",
+        "route": "/agent/tasks",
+    },
+    "E2": {
+        "enable_sessions": True,
+        "session_retry": True,
+        "method": "PUT",
+        "route": "/agent/threads/{thread_id}/runs/{run_id}",
+    },
+    "E2-no-retry": {
+        "enable_sessions": True,
+        "session_retry": False,
+        "method": "PUT",
+        "route": "/agent/threads/{thread_id}/runs/{run_id}",
+    },
+}
+
+
+def group_configs() -> dict:
+    return {
+        group: {
+            "enable_sessions": settings["enable_sessions"],
+            "session_retry": settings["session_retry"],
+            "session_retry_effective": settings["enable_sessions"] and settings["session_retry"],
+            "method": settings["method"],
+            "route": settings["route"],
+        }
+        for group, settings in GROUP_EXECUTION.items()
+    }
 
 
 class FaultInventory:
@@ -183,13 +216,16 @@ def run(run_id: str, output: Path) -> Path:
         "retry": {"codes": sorted(TRANSIENT), "delay_sec": RETRY_DELAY, "maximum": 1},
         "prompt_hashes": [_hash(prompt) for prompt in (SYSTEM, DATA_PROMPT, KNOWLEDGE_PROMPT, SHARED_PROMPT)],
         "execution_order": "Sequential; alternate group order by sample index. One thread per E2 case.",
+        "groups": group_configs(),
     })
 
     with ExitStack() as stack:
         inventories = {group: FaultInventory(InventoryClient.from_url(environment.inventory_url)) for group in GROUPS}
         clients = {group: stack.enter_context(TestClient(create_enterprise_app(
-            settings, analyst_token=analyst, viewer_token=viewer, enable_sessions=group != "E1",
-            session_retry=group != "E2-no-retry", inventory_client=inventories[group],
+            settings, analyst_token=analyst, viewer_token=viewer,
+            enable_sessions=GROUP_EXECUTION[group]["enable_sessions"],
+            session_retry=GROUP_EXECUTION[group]["session_retry"],
+            inventory_client=inventories[group],
         ))) for group in GROUPS}
         seed = clients["E1"].post("/agent/demo/policy", headers=auth["analyst"])
         seed.raise_for_status()
@@ -202,17 +238,18 @@ def run(run_id: str, output: Path) -> Path:
                 client, headers = clients[group], auth[case["role"]]
                 inventory = inventories[group]
                 inventory.reset(case.get("fault"))
-                route = "/agent/tasks"
-                if group != "E1":
+                execution = GROUP_EXECUTION[group]
+                route = execution["route"]
+                if execution["method"] == "PUT":
                     thread = client.post("/agent/threads", headers=headers)
                     thread.raise_for_status()
-                    route = f"/agent/threads/{thread.json()['thread_id']}/runs/{uuid4()}"
+                    route = route.format(thread_id=thread.json()["thread_id"], run_id=uuid4())
                 start = perf_counter()
-                request = client.post if group == "E1" else client.put
+                request = client.post if execution["method"] == "POST" else client.put
                 response = request(route, headers=headers, json=case["task"])
                 elapsed = round((perf_counter() - start) * 1000, 2)
                 result = response.json() if response.is_success else None
-                if result is not None and group != "E1":
+                if result is not None and execution["method"] == "PUT":
                     result = result["report"]
                 record = {
                     "group": group, "case": case, "report": result, "http_status": response.status_code,
