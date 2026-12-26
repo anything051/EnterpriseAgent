@@ -1,94 +1,97 @@
-# EA-038 工作台证据展示交接
+# EA-038F 工作台证据展示退修交接
 
-> 分支：`sol/ea-038-workbench-evidence`
-> 基准：`c412345`（EA-037F 候选；父链 `8b7b238 → 4d30e5f → e8dfa74 → 112d4bd`）
+> 分支：`sol/ea-038f-workbench-evidence`
+> 基线：`b94def1`（EA-038 候选；父链 `c412345`）
 > 日期：2026-12-27
-> 范围：仅修改 `src/enterprise_rag/apps/enterprise_agent/ui.py`、新增 `tests/unit/test_workbench_evidence.py` 与本文件；未改动产品接口、鉴权、评分、原文检查路径与恢复语义，未新增依赖，未访问真实数据、外部服务或 holdout。
-> 贡献归属：AI 按任务卡完成实现、合成 AppTest 与本地验证；用户确认范围与安全红线，尚未亲自复核或复现。
+> 范围：仅修改 `src/enterprise_rag/apps/enterprise_agent/ui.py`、`tests/unit/test_workbench_evidence.py` 与本文件；未改动产品接口、鉴权、评分、原文检查路径、恢复语义，未新增依赖，未访问真实数据、外部服务或 holdout。
+> 贡献归属：AI 按 EA-038F 退修卡完成实现、合成 AppTest 与本地验证；用户确认范围与安全红线，尚未亲自复核或复现。
+> 提交：本轮改动由 runner 在密钥扫描后自动提交；当前基线为 `b94def1`。
 
 ## 1. 本轮实际实现
 
-1. **报告章节与工具调用双向唯一关联**：新增纯展示辅助 `evidence_links(audit, evidence, sections)`，沿用 EA-037F 的匹配规则（`ok` + 工具/来源类型一致 + 非空 `evidence_id` + 唯一依据 + 唯一成功关联），并补充“唯一章节引用”校验。章节侧显示“关联工具调用：第 N 条 · 工具 · 成功”与“定位对应调用”按钮；调用侧显示“对应报告章节：第 X 节 · 标题”与“定位对应章节”按钮。无匹配、来源不匹配、重复依据、悬空引用、多次成功调用、多章节共享同一依据均给出固定中文原因，不串用。
-2. **`_show_evidence` 显式业务字段白名单**：SQL 仅展示 `query_id`、`parameters.day/region`、`data.order_count/units/revenue_cents`；API 仅展示 `endpoint`（去掉查询串与片段）、`data.sku/snapshot/on_hand/reserved/safety_stock`；文档仅展示行号、页码、章节路径与“文档版本已核验/未知”，不展示 `source_id/version_id/unit_id/chunk_id` 等原始标识。未知来源类型不再 `st.json` 透传未知字段。
-3. **脱敏与遗留兼容**：`evidence_id`、`call_id`、`execution_key`、`content_hash`、令牌、身份摘要、未知字段与敏感状态码不进入 `_show_evidence` 输出；缺失标题/正文/耗时/尝试次数/任务 ID 继续显示未知占位，不写 0 耗时、不生成时间戳。
-4. **交互状态隔离**：调用选择框 key 为 `trace-call-{sha256(scope|report_id)[:16]}`，章节定位 key 为 `section-focus-{同哈希}`；切换线程或报告时不会串用选中项与定位状态；点选只改会话状态，不重复提交任务或写入运行记录。
-5. **测试覆盖**：新增 12 项合成 AppTest/纯函数测试，覆盖双向点选、rerun 不重复请求、缺 ID/错工具/重复/悬空/歧义/多章节冲突、未知来源不透传、畸形标量字段脱敏、文档缺失定位信息、遗留报告缺字段、切线程不串选中、403/500 权限与异常回归、原文单元读取路径。
+1. **文档版本与原文局部容错**：文档依据只显示“有版本定位信息”或“缺少版本定位信息”，不再因 `version_id` 非空显示“已核验”；定位不完整时仍明确提示不可读取。原文读取按钮仅点击后调用既有鉴权 `/agent/sources/...` 接口，403、401、超时和普通错误均在当前引用内脱敏提示，不中断其他章节、调用链、选择框和页面。多引用控件使用独立 key，成功与失败结果不跨引用复用；重绘不会自动重取原文。
+2. **双向判定统一**：`evidence_links` 与 `tool_trace_rows` 共用同一匹配结果，章节侧与调用侧对共享证据、重复证据、悬空、错工具、歧义等给出一致原因。共享两个章节时调用侧不再显示“已纳入报告”，也不再提供唯一关联按钮；依据内容仅标为“引用依据（未确认唯一关联）”。摘要、详情、选中面板统一区分：已纳入；失败/拒绝的确定未采纳；缺 ID、缺审计、错工具、歧义等“未能确认采纳”。
+3. **焦点同步与状态隔离**：新增 `_sync_evidence_focus`，从不同章节反查调用或手动切换调用时清除旧 `section-focus`；章节“定位对应调用”与调用“定位对应章节”互斥同步。切换运行、线程、身份及程序化新建线程/运行会清理旧 `enterprise_run-*`、`source-*`、`trace-call-*`、`section-focus-*` 状态；交互重绘不重复提交任务、运行记录或原文请求。
+4. **业务量与白名单**：证据区保留 SQL/API 白名单，SQL 增加“销售额（元）”，由整数 `revenue_cents` 精确换算（如 `145000 → ¥1,450.00`，`1 → ¥0.01`）；API 增加“可用量”，沿用报告口径由在库减预留（下限 0）计算。缺失或非整数源值标“未知”，不补零；仍不输出原始 SQL、调用/证据/执行键、任意嵌套字段或文档原文内容。
+5. **测试覆盖**：锁定文件扩充至 17 项合成 AppTest/纯函数测试，覆盖多引用独立点选、原文成功/403/超时、共享证据整页无矛盾、缺审计、焦点反查与调用切换、运行/线程/身份切换、销售额元换算、可用量及缺值未知、敏感字段脱敏与既有权限回归。
 
 ## 2. 入口和调用链
 
 - 入口：`src/enterprise_rag/apps/enterprise_agent/ui.py` 的 `show_report(token, result, scope=None)`。
-- 数据流：`show_report` → 状态/缺失依据提示 → `_show_sections(..., audit=...)` → `show_tool_trace(...)` → `_show_execution_record`。
-- 关键纯展示辅助：
-  - `evidence_links(audit, evidence, sections)`：返回 `{"calls": [...], "sections": [...]}`，不包含原始 ID；`calls` 与 `audit` 顺序对齐，`sections` 与 `sections` 顺序对齐。
-  - `_ok_evidence_indices(steps)`：统计成功且属于证据类工具的调用下标；`tool_trace_rows` 与 `evidence_links` 共用，保证采纳与关联口径一致。
-  - `_pick_fields(source, spec)` 与 `EVIDENCE_BUSINESS_FIELDS`：按白名单递归提取业务字段并转中文标签。
-  - `_show_evidence`：SQL/API/文档三类依据的唯一渲染出口；文档“读取完整原文单元”仍调用既有 `/agent/sources/{source_id}/{version_id}/{unit_id}`。
-  - `_show_sections`：章节卡片内显示证据、关联调用与“定位对应调用”；定位章节时显示“▶ 当前定位章节”并展开对应依据。
-  - `show_tool_trace`：调用链与单次调用依据面板；显示关联章节与“定位对应章节”。
-- 选中状态：`trace-call-{key_hash}`、`section-focus-{key_hash}`；`key_hash = sha256(f"{scope or ''}|{report_id or ''}".encode()).hexdigest()[:16]`。
+- 主链路：`show_report` → `_sync_evidence_focus` → `_show_sections(..., audit=...)` → `show_tool_trace(...)` → `_show_execution_record`。
+- 关联判定：`evidence_links(audit, evidence, sections)` 统一产出 `calls` 与 `sections`；`_match_evidence` 同时检查成功状态、工具来源、证据唯一性、章节唯一性和成功调用唯一性。`tool_trace_rows` 直接使用 `evidence_links` 的调用侧原因，保证摘要、详情与按钮一致。
+- 证据展示：`_show_evidence` 是 SQL/API/文档的唯一渲染出口；`_add_derived_evidence_fields` 只在白名单结果上补“销售额（元）”和“可用量”。文档原文按钮仍调用既有 `GET /agent/sources/{source_id}/{version_id}/{unit_id}`，请求异常由 `_source_error_message` 转为局部脱敏提示。
+- 状态键：`trace-call-{sha256(scope|report_id)[:16]}`、`section-focus-{同哈希}`；原文按钮 key 为 `source-{key_prefix}`，章节、重复记录和单次调用面板分别使用独立前缀。
+- 清理链路：`_clear_evidence_state`（运行/单次报告切换）、`_clear_thread_state`（线程切换）、`_clear_state_with_prefixes`（身份切换与程序化新建运行/线程）统一清理 UI 选择状态。
 
 ## 3. 技术决策
 
-- **双向关联口径**：复用 EA-037F `_match_evidence` 判定调用采纳；新增章节侧反向索引与 `section_refs` 唯一性校验。多章节引用同一依据时两侧均标记 `ambiguous_section`，避免一侧声称唯一匹配而另一侧无法定位。
-- **定位交互**：使用按钮写入会话状态后 `st.rerun()`，而不是在每个章节内嵌独立选择框；AppTest 可直接点击按钮并验证 selectbox 值与展开状态，且不产生新的网络请求。由 AI 提出，范围由任务卡确认。
-- **白名单而非黑名单**：`_show_evidence` 从“排除若干字段后整包 JSON”改为显式字段表，未知字段默认丢弃；`endpoint` 额外剥离查询串/片段，防止参数化令牌进入界面。
-- **文档版本脱敏**：文档依据不再显示 UUID 形式的 `version_id`，改为“文档版本已核验/未知”；原文读取仍使用内部定位信息，保持原文检查语义不变。
-- **状态隔离**：选中与定位状态全部按 `scope|report_id` 哈希隔离；切换线程、会话记录或报告时自动使用新 key，不继承其他线程选中项。
+- **版本文案不冒充核验**：只依据定位字段是否存在显示“有/缺少版本定位信息”；真正的原文读取结果由用户点击后接口返回决定。由 AI 按退修卡实现，范围由任务卡确认。
+- **原文异常就地降级**：`request()` 继续复用既有鉴权与错误映射，`_show_evidence` 捕获 `UIError` 并只输出固定中文提示，避免异常中断整页或泄露请求 ID、路径和内部标识。
+- **单一关联真相**：调用侧与章节侧都调用 `_match_evidence`；共享章节冲突优先于唯一匹配。对无法确认的调用，摘要/详情/选中面板统一使用“未能确认采纳”，失败/拒绝仍保持确定“未纳入”。
+- **焦点双保险**：按钮显式清除旧焦点；渲染前 `_sync_evidence_focus` 再按当前选中调用校验，处理手动下拉切换和状态残留。线程/运行/身份切换通过回调与身份分支清理状态。
+- **金额与可用量口径**：金额使用整数除法与两位补零，不经过浮点；可用量沿用现有报告与评测的 `max(on_hand - reserved, 0)` 口径，任一源值缺失或非整数时输出“未知”。
+- **白名单而非透传**：未知来源、任意嵌套字段、令牌、摘要、执行键、调用键、证据键和文档内部标识均不进入证据 JSON；文档原文仍需点击后按既有鉴权路径读取。
 
 ## 4. 运行与测试
 
-### 4.1 环境说明
+### 4.1 环境
 
-本执行沙盒默认 `uv` 缓存目录不可写；使用 `UV_CACHE_DIR=/tmp/uv-cache` 并修复了该临时缓存中指向错误 archive 的符号链接/缺失的新版 `.http` 条目后，以离线锁定依赖建立 `.venv`。上述缓存修复仅发生在 `/tmp/uv-cache`，未改动仓库文件。runner 环境可直接执行卡面命令 `uv run pytest -q tests/unit/test_workbench_evidence.py`。
+- Python 3.11.15；使用 `UV_CACHE_DIR=/tmp/uv-cache` 离线锁定依赖。
+- `uv sync --locked --offline --extra agent` 后，Streamlit 1.67.0 与测试依赖可用；未联网、未安装替代浏览器组件、未读取真实数据。
 
-### 4.2 专项测试（卡面命令，锁定模式）
+### 4.2 卡面锁定专项
 
-命令：`UV_CACHE_DIR=/tmp/uv-cache uv run --locked --offline --no-sync pytest -q tests/unit/test_workbench_evidence.py`
+命令：`UV_CACHE_DIR=/tmp/uv-cache UV_OFFLINE=1 uv run pytest -q tests/unit/test_workbench_evidence.py`
 
-结果：`12 passed in 1.82s`。
+结果：`17 passed in 3.16s`（0 failed / 0 skipped）。
 
-EA-037F 回归专项：`UV_CACHE_DIR=/tmp/uv-cache uv run --locked --offline --no-sync pytest -q tests/unit/test_workbench_trace.py` → `13 passed in 1.73s`。
+### 4.3 EA-037F 回归专项
 
-### 4.3 全量非 live 回归
+命令：`UV_CACHE_DIR=/tmp/uv-cache uv run --locked --offline --no-sync pytest -q tests/unit/test_workbench_trace.py`
+
+结果：`13 passed in 1.84s`。
+
+### 4.4 全量非 live 回归
 
 命令：`UV_CACHE_DIR=/tmp/uv-cache uv run --locked --offline --no-sync pytest -m 'not live' -q`
 
-- 最终全量：`590 passed, 40 skipped, 5 deselected, 10 subtests passed in 15.27s`，0 failed。
-- 过程中曾观察到 `tests/unit/test_course_frontend_rbac.py::test_streamlit_login_streaming_citations_and_refusal` 一次 AppTest 偶发超时（本轮未修改 CourseRAG，EA-037F 交接已记录同类偶发）；单独重跑 `1 passed in 0.86s`，随后全量通过。
-- 40 个 skip 均因未配置迁移后的测试数据库；未将 skip 计为通过。
+结果：`595 passed, 40 skipped, 5 deselected, 10 subtests passed in 16.82s`（0 failed）。
 
-### 4.4 CI 可本地执行项
+- 首次全量运行出现 `tests/unit/test_course_frontend_rbac.py::test_streamlit_login_streaming_citations_and_refusal` 的既有 AppTest 15 秒偶发超时；单独复跑该用例 `1 passed in 0.90s`，随后全量重跑通过。该用例与本轮 EA-038F 改动无直接关系。
+- 40 个 skip 均为未配置迁移后的测试数据库；未将 skip 计为通过。
+
+### 4.5 锁文件、构建与配置检查
 
 - `UV_CACHE_DIR=/tmp/uv-cache uv lock --check --offline`：退出码 0。
-- `UV_CACHE_DIR=/tmp/uv-cache uv build --wheel --offline`：`Successfully built dist/enterprise_rag-1.0.0-py3-none-any.whl`（构建产物已移出工作区，`dist/` 本就在 `.gitignore`）。
-- 按 CI 临时变量执行 `docker compose config --quiet`：退出码 0。
-- 全量 pytest 已在 4.3 实跑，等价于 CI `test` job 的测试步骤（未设置 `RAG_TEST_DATABASE_URL`，故 40 项数据库测试 skip）。
+- `UV_CACHE_DIR=/tmp/uv-cache uv build --wheel --offline`：`Successfully built dist/enterprise_rag-1.0.0-py3-none-any.whl`（构建产物已清理，未入库）。
+- `RAG_DB_OWNER_PASSWORD=ci-placeholder RAG_DB_APP_PASSWORD=ci-placeholder docker compose config --quiet`：退出码 0（仅配置解析，未启动服务）。
 
-### 4.5 未核实项（缺环境）
+### 4.6 未验证项（缺环境）
 
-- **Docker / 双 job CI 全实跑：未完成**。`docker info` 退出码 1（无可用 daemon），`docker compose up -d --wait`、数据库迁移后 40 项测试与 `release-containers` job 无法在本机执行；CI 远端状态未核实。
-- **桌面 + 窄屏脱敏截图：未生成**。沙盒本地端口绑定报 `PermissionError: [Errno 1] Operation not permitted`，且隔离环境无 Playwright/Selenium/pyppeteer 与 Chromium 自动化依赖；按卡面要求未安装替代组件。机器上虽有 `Google Chrome.app`，但无法在不可绑定端口的环境启动 Streamlit 并完成真实浏览器交互截图。
-- **真实浏览器布局与折叠体验：未核实**；本轮仅以 Streamlit AppTest 合成替身验证组件树、交互与状态。
+- **Docker / 双 job CI 全实跑：未完成**。`docker info` 退出码 1（连接 Docker daemon 权限被拒），因此无法启动数据库、运行 40 项数据库测试或执行 `release-containers` job；远端 CI 结果未核实。
+- **桌面与窄屏脱敏截图：未生成**。本地端口绑定返回 `PermissionError: [Errno 1] Operation not permitted`，且环境中无 Playwright/Selenium/pyppeteer 或可用 Chromium 自动化依赖；按卡面要求未安装替代组件，也未绕过。
+- **真实浏览器布局、滚动定位与折叠体验：未核实**；本轮仅用 Streamlit AppTest 合成替身验证组件树、文案和交互。
 
 ## 5. 问题与风险
 
-- 真实浏览器桌面/窄屏排版、滚动定位与折叠区体验仍需在有端口绑定与浏览器自动化环境复核。
-- Docker 双 job、迁移后数据库测试与 CI 远端结果未在本机验证。
-- `test_streamlit_login_streaming_citations_and_refusal` 仍存在偶发 AppTest 超时；本轮未定位根因，未修改该测试。
-- 业务字段白名单为静态表；后续新增证据字段或工具时需同步更新 `EVIDENCE_BUSINESS_FIELDS`，否则新字段会被安全地忽略（不展示）。
-- 线程模式 rerun 仍按既有逻辑 `GET` 会话记录；不会重复 `POST /agent/tasks` 或 `PUT` 运行记录。
-- `evidence_links` 的调用侧与章节侧口径统一为“成功证据类调用计数”，未知工具与权限校验调用不计入成功关联，与 EA-037F 保持一致。
+- 双 job CI、迁移后数据库测试和 release-container 认证仍需在具备 Docker 权限与测试数据库的环境补跑；当前只能报告本地非 live 回归结果。
+- 真实浏览器截图与布局体验仍需在有端口绑定和浏览器自动化能力的环境复核。
+- 原文读取结果按点击瞬时展示，下一次重绘不会保留，也不会自动重取；这是为了避免跨引用串用和重复业务请求，后续若产品需要持久化需单独设计状态键。
+- `test_streamlit_login_streaming_citations_and_refusal` 的 AppTest 偶发超时仍存在，本轮未修改该无关测试。
+- 可用量采用现有报告/评测的 `max(on_hand - reserved, 0)` 口径；若后续业务要求允许负可用量，需要同步调整报告、评测和证据区三处口径。
+- 业务字段白名单为静态表，后续新增证据字段或工具时需同步更新白名单与派生字段，否则会被安全忽略。
 
 ## 6. 后续接手
 
-1. 先读 `ui.py` 的 `evidence_links`、`_pick_fields`、`_show_evidence`、`_show_sections`、`show_tool_trace`，再跑 `tests/unit/test_workbench_evidence.py` 确认双向关联与白名单断言。
-2. 在可绑定端口且具备浏览器自动化的环境补桌面/窄屏脱敏截图；在具备 Docker daemon 与测试数据库的环境重跑双 job CI。
-3. 适合用户亲自做的小改动：调整中文原因文案；为新增证据字段补白名单映射；在浏览器环境复核“定位对应章节”后的滚动与折叠体验。
+1. 先读 `ui.py` 的 `evidence_links`、`_match_evidence`、`tool_trace_rows`、`_show_evidence`、`_sync_evidence_focus` 与 `show_report`，再运行 `tests/unit/test_workbench_evidence.py` 核对共享证据、原文错误和状态切换断言。
+2. 在具备 Docker daemon 与测试数据库的环境执行 CI `test` job（含迁移后 40 项数据库测试）及 `release-containers` job；在具备端口绑定和浏览器自动化的环境补桌面/窄屏截图。
+3. 适合用户亲自做的小改动：调整中文“未能确认采纳”文案；为新增业务字段补白名单与派生规则；在浏览器环境复核“定位对应章节/调用”后的滚动与折叠体验。
 
 ## 7. 个人贡献账本
 
 | 类别 | 内容 | 证据 |
 | --- | --- | --- |
-| AI 已完成 | 双向唯一关联、业务字段白名单脱敏、定位按钮与状态隔离、12 项合成 AppTest/纯函数测试、EA-037F 与全量回归、本文档 | `src/enterprise_rag/apps/enterprise_agent/ui.py`、`tests/unit/test_workbench_evidence.py`、本文件 |
-| 用户已亲自完成 | 确认 EA-038 范围、安全红线、串行依赖与模型选择（任务卡） | 任务卡与项目协作规则 |
-| 计划用户以后完成 | 复核展示文案与白名单、亲自复现专项测试、在具备环境时补截图与 Docker/CI/数据库验证 | 待办 |
+| AI 已完成 | 三点退修实现、17 项锁定合成 AppTest/纯函数测试、EA-037 回归、全量非 live 回归、本地构建/配置检查、本文档 | `src/enterprise_rag/apps/enterprise_agent/ui.py`、`tests/unit/test_workbench_evidence.py`、本文件 |
+| 用户已亲自完成 | 确认 EA-038F 退修范围、安全红线、断网合成约束与模型选择（任务卡） | 任务卡与项目协作规则 |
+| 计划用户以后完成 | 复核退修文案与白名单、亲自复现专项测试、在具备环境时补 Docker/双 job CI/数据库/截图验证 | 待办 |

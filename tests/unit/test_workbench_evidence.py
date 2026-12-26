@@ -184,7 +184,7 @@ class FakeWorkbenchAPI:
     """In-memory stand-in for the EnterpriseAgent API used by the Streamlit UI."""
 
     def __init__(self, *, threads_enabled: bool = False, runs: dict | None = None,
-                 next_report: dict | None = None):
+                 next_report: dict | None = None, source_outcomes: list | None = None):
         self.threads_enabled = threads_enabled
         if runs is None:
             runs = {
@@ -200,6 +200,7 @@ class FakeWorkbenchAPI:
             for thread_id in self.runs
         }
         self.next_report = next_report if next_report is not None else _report(task_id="report-new")
+        self.source_outcomes = list(source_outcomes or [])
         self.requests: list[tuple[str, str]] = []
 
     def _role(self, headers: dict) -> str | None:
@@ -256,6 +257,12 @@ class FakeWorkbenchAPI:
         if path == "/agent/demo/policy":
             return httpx.Response(200, json={})
         if path.startswith("/agent/sources/"):
+            if self.source_outcomes:
+                outcome = self.source_outcomes.pop(0)
+                if isinstance(outcome, Exception):
+                    raise outcome
+                if isinstance(outcome, httpx.Response):
+                    return outcome
             return httpx.Response(200, json={"source_text": "合成制度原文"})
         return httpx.Response(404, json={})
 
@@ -274,6 +281,30 @@ def _rendered_text(app) -> str:
                         value = json.dumps(json.loads(value), ensure_ascii=False)
                     except ValueError:
                         pass
+                chunks.append(str(value))
+    return "\n".join(chunks)
+
+
+def _json_objects(app) -> list[dict]:
+    objects = []
+    for element in app.json:
+        value = element.value
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                continue
+        if isinstance(value, dict):
+            objects.append(value)
+    return objects
+
+
+def _expander_text(expander) -> str:
+    chunks = []
+    for attribute in ("caption", "text", "warning", "json", "markdown", "info"):
+        for element in getattr(expander, attribute, []):
+            value = getattr(element, "value", None)
+            if value is not None:
                 chunks.append(str(value))
     return "\n".join(chunks)
 
@@ -424,8 +455,13 @@ def test_apptest_evidence_whitelist_hides_unknown_and_sensitive_fields(monkeypat
         "demo-snapshot", "daily_sales_v1", "2026-06-01", "华东", "145000",
         "/inventory/A100", "A100", "24", "原文第 1–2 行", "页码 P3",
         "原文章节：仓库制度 / 盘点差异",
+        "有版本定位信息", "销售额（元）", "¥1,450.00", "可用量", "22",
     ):
         assert visible in rendered
+    assert "已核验" not in rendered
+    business_payloads = [obj.get("业务数据") for obj in _json_objects(app) if isinstance(obj.get("业务数据"), dict)]
+    assert any(payload.get("销售额（元）") == "¥1,450.00" for payload in business_payloads)
+    assert any(payload.get("可用量") == 22 for payload in business_payloads)
     for hidden in (
         HIDDEN_CONTENT_HASH, HIDDEN_TOKEN_FIELD, HIDDEN_DIGEST_FIELD,
         HIDDEN_EXECUTION_KEY, HIDDEN_CALL_ID, HIDDEN_UNKNOWN_FIELD,
@@ -478,7 +514,13 @@ def test_apptest_document_missing_locator_ids(monkeypatch):
         evidence=[{
             "source_type": "document",
             "evidence_id": "ev-doc",
-            "document": {"locator": {"start_line": 1, "end_line": 2}},
+            "document": {
+                "locator": {
+                    "version_id": "doc-version-only",
+                    "start_line": 1,
+                    "end_line": 2,
+                },
+            },
         }],
         audit=[{
             "tool": "warehouse_policy",
@@ -495,9 +537,12 @@ def test_apptest_document_missing_locator_ids(monkeypatch):
     assert not app.exception
     assert not app.error
     captions = [item.value for item in app.caption]
-    assert "原文第 1–2 行 · 文档版本未知" in captions
+    assert "原文第 1–2 行 · 有版本定位信息" in captions
     assert "原文定位信息不完整，无法读取完整单元。" in captions
     assert not [button for button in app.button if button.label == "读取完整原文单元"]
+    rendered = _rendered_text(app)
+    assert "已核验" not in rendered
+    assert "doc-version-only" not in rendered
 
 
 def test_apptest_malformed_scalar_fields_do_not_leak(monkeypatch):
@@ -543,7 +588,7 @@ def test_apptest_malformed_scalar_fields_do_not_leak(monkeypatch):
     captions = [item.value for item in app.caption]
     assert "数据快照 未知" in captions
     assert "业务字段缺失。" in captions
-    assert "原文第 未知–2 行 · 文档版本未知" in captions
+    assert "原文第 未知–2 行 · 缺少版本定位信息" in captions
     assert "原文章节：可见章节" in captions
     for hidden in (
         "secret-snapshot-token", "secret-query-id", "secret-parameters",
@@ -668,8 +713,24 @@ def test_apptest_unmatched_sections_and_calls_are_explicit(monkeypatch):
     assert "未匹配到唯一工具调用：多次成功调用关联同一依据，无法唯一匹配" in captions
     assert "未匹配到唯一工具调用：多个报告章节引用同一依据，无法唯一匹配" in captions
     assert "未匹配到唯一工具调用：来源类型未知" in captions
+    assert "采纳判定：未能确认采纳（章节未引用证据）" in captions
+    assert "采纳判定：未能确认采纳（报告依据中找不到对应记录）" in captions
+    assert "采纳判定：未能确认采纳（未找到成功关联的工具调用）" in captions
+    assert "结果摘要：调用成功，但未能确认采纳（多个报告章节引用同一依据，无法唯一匹配）" in captions
+    assert "结果摘要：销售汇总结果已纳入报告" not in captions
+    assert "报告采纳：已纳入报告" not in captions
+    assert "报告采纳：未纳入（该次调用未成功，不参与报告采纳）" in captions
+    assert "报告采纳：未能确认采纳（调用记录缺少证据标识）" in captions
+    assert "报告采纳：未能确认采纳（依据来源类型与工具不匹配）" in captions
+    assert "报告采纳：未能确认采纳（多次成功调用关联同一依据，无法唯一匹配）" in captions
+    assert "报告采纳：未能确认采纳（多个报告章节引用同一依据，无法唯一匹配）" in captions
     assert any("报告包含重复证据标识，未自动覆盖。" in item.value for item in app.warning)
     assert not [button for button in app.button if button.label == "定位对应调用"]
+
+    rows = workbench_ui.tool_trace_rows(audit, evidence, sections)
+    assert rows[10]["match_reason"] == "多个报告章节引用同一依据，无法唯一匹配"
+    assert rows[10]["adoption"] == "未能确认采纳（多个报告章节引用同一依据，无法唯一匹配）"
+    assert rows[10]["summary"] == "调用成功，但未能确认采纳（多个报告章节引用同一依据，无法唯一匹配）"
 
     call_reasons = [
         "未匹配到报告依据：该次调用未成功，不参与报告采纳",
@@ -683,18 +744,35 @@ def test_apptest_unmatched_sections_and_calls_are_explicit(monkeypatch):
         "未匹配到报告依据：多次成功调用关联同一依据，无法唯一匹配",
         "未匹配到报告依据：多次成功调用关联同一依据，无法唯一匹配",
     ]
-    for index, reason in enumerate(call_reasons):
+    call_adoptions = [
+        "采纳判定：未采纳（该次调用未成功）",
+        "采纳判定：不适用（该工具不产生报告依据）",
+        "采纳判定：未能确认采纳（未知工具，无法确认报告依据）",
+        "采纳判定：未能确认采纳（调用记录缺少证据标识）",
+        "采纳判定：未能确认采纳（报告依据中找不到对应记录）",
+        "采纳判定：未能确认采纳（报告依据标识重复，无法唯一匹配）",
+        "采纳判定：未能确认采纳（依据来源类型与工具不匹配）",
+        "采纳判定：未能确认采纳（报告章节未引用该依据）",
+        "采纳判定：未能确认采纳（多次成功调用关联同一依据，无法唯一匹配）",
+        "采纳判定：未能确认采纳（多次成功调用关联同一依据，无法唯一匹配）",
+    ]
+    for index, (reason, adoption) in enumerate(zip(call_reasons, call_adoptions)):
         _select_call(app, index)
         assert not app.exception
         assert not app.error
-        assert reason in _rendered_text(app)
-        assert "未匹配到唯一报告章节" not in _rendered_text(app)
+        rendered = _rendered_text(app)
+        assert reason in rendered
+        assert adoption in rendered
+        assert "未匹配到唯一报告章节" not in rendered
 
     _select_call(app, 10)
     assert not app.exception
     assert not app.error
     rendered = _rendered_text(app)
-    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    assert "采纳判定：未能确认采纳（多个报告章节引用同一依据，无法唯一匹配）" in rendered
+    assert "引用依据（未确认唯一关联）：PostgreSQL 销售汇总" in rendered
+    assert "对应依据：PostgreSQL 销售汇总" not in rendered
+    assert "结果摘要：销售汇总结果已纳入报告" not in rendered
     assert "未匹配到唯一报告章节：多个报告章节引用同一依据，无法唯一匹配" in rendered
     assert not [button for button in app.button if button.label == "定位对应章节"]
     for hidden in ("ev-sales", "ev-stock", "ev-dup", "ev-amb", "ev-shared", "ev-missing", "ev-orphan"):
@@ -725,12 +803,14 @@ def test_apptest_legacy_report_and_missing_fields(monkeypatch):
     captions = [item.value for item in app.caption]
     assert "未关联依据" in captions
     assert "未匹配到唯一工具调用：未找到成功关联的工具调用" in captions
+    assert "采纳判定：未能确认采纳（未找到成功关联的工具调用）" in captions
     assert "未提供工具调用记录。" in captions
     assert "任务 ID 未知任务 · 耗时未知" in captions
     assert "模型调用 未知 次 · 输入 未知 Token · 输出 未知 Token" in captions
     assert "超出预算的提议：未知" in captions
     rendered = _rendered_text(app)
     assert "0.00 ms" not in rendered
+    assert "¥1,450.00" in rendered
     for hidden in ("ev-old", "ev-dup"):
         assert hidden not in rendered
 
@@ -799,6 +879,339 @@ def test_apptest_thread_switch_resets_selection_without_cross_use(monkeypatch):
     assert "线程乙制度正文" not in rendered
     assert "对应报告章节：第 1 节 · 制度章节" not in rendered
     assert "库存快照" in rendered or "销售汇总" in rendered
+    assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
+    assert not any(method == "PUT" for method, _path in fake.requests)
+
+
+def test_apptest_multiple_document_references_source_controls_are_isolated(monkeypatch):
+    document = {
+        "source_type": "document",
+        "evidence_id": "ev-shared-doc",
+        "snapshot": "demo-snapshot",
+        "document": {
+            "source_id": "doc-shared-source",
+            "locator": {
+                "version_id": "doc-shared-version",
+                "unit_id": "doc-shared-unit",
+                "start_line": 1,
+                "end_line": 2,
+                "heading_path": ["共享制度"],
+            },
+        },
+    }
+    report = _report(
+        task_id="report-multi-source",
+        sections=[
+            {"title": "制度引用一", "text": "引用一正文", "evidence_id": "ev-shared-doc"},
+            {"title": "制度引用二", "text": "引用二正文", "evidence_id": "ev-shared-doc"},
+            {"title": "销售章节", "text": "销售正文", "evidence_id": "ev-sales"},
+        ],
+        evidence=[_evidence()[0], document],
+        audit=[
+            {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales"},
+            {"tool": "warehouse_policy", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-shared-doc"},
+        ],
+    )
+    source_path = "/agent/sources/doc-shared-source/doc-shared-version/doc-shared-unit"
+    fake = FakeWorkbenchAPI(
+        threads_enabled=False,
+        next_report=report,
+        source_outcomes=[
+            httpx.Response(200, json={"source_text": "第一次原文"}),
+            httpx.Response(403, json={}),
+            httpx.Response(200, json={"source_text": "第二次原文"}),
+        ],
+    )
+    app = _open_app(monkeypatch, fake)
+    _generate(app)
+
+    assert not app.exception
+    assert not app.error
+    assert fake.requests.count(("GET", source_path)) == 0
+    document_expanders = [item for item in app.expander if item.label == "仓库制度原文"]
+    assert len(document_expanders) == 2
+    assert all("有版本定位信息" in _expander_text(item) for item in document_expanders)
+    assert "已核验" not in _rendered_text(app)
+
+    source_buttons = [item for item in app.button if item.label == "读取完整原文单元"]
+    assert len(source_buttons) == 2
+    source_buttons[0].click().run()
+    assert not app.exception
+    assert not app.error
+    document_expanders = [item for item in app.expander if item.label == "仓库制度原文"]
+    assert "第一次原文" in _expander_text(document_expanders[0])
+    assert "第一次原文" not in _expander_text(document_expanders[1])
+    assert len(document_expanders[1].warning) == 0
+    assert fake.requests.count(("GET", source_path)) == 1
+
+    source_buttons = [item for item in app.button if item.label == "读取完整原文单元"]
+    source_buttons[1].click().run()
+    assert not app.exception
+    assert not app.error
+    document_expanders = [item for item in app.expander if item.label == "仓库制度原文"]
+    assert "原文读取失败：当前角色无权读取该原文。" in _expander_text(document_expanders[1])
+    assert "第一次原文" not in _expander_text(document_expanders[0])
+    assert len(document_expanders[0].warning) == 0
+    assert fake.requests.count(("GET", source_path)) == 2
+    rendered = _rendered_text(app)
+    assert "销售正文" in rendered
+    assert "工具调用链" in [item.value for item in app.subheader]
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
+
+    source_buttons = [item for item in app.button if item.label == "读取完整原文单元"]
+    source_buttons[0].click().run()
+    assert not app.exception
+    assert not app.error
+    document_expanders = [item for item in app.expander if item.label == "仓库制度原文"]
+    assert "第二次原文" in _expander_text(document_expanders[0])
+    assert "原文读取失败" not in _expander_text(document_expanders[1])
+    assert fake.requests.count(("GET", source_path)) == 3
+
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert fake.requests.count(("GET", source_path)) == 3
+    rendered = _rendered_text(app)
+    assert "第二次原文" not in rendered
+    for hidden in ("doc-shared-source", "doc-shared-version", "doc-shared-unit", "ev-shared-doc"):
+        assert hidden not in rendered
+
+
+def test_apptest_source_timeout_is_local_and_not_refetched(monkeypatch):
+    report = _report(
+        task_id="report-source-timeout",
+        sections=[
+            {"title": "销售章节", "text": "销售正文", "evidence_id": "ev-sales"},
+            {"title": "制度章节", "text": "制度正文", "evidence_id": "ev-doc"},
+        ],
+        evidence=[
+            _evidence()[0],
+            {
+                "source_type": "document",
+                "evidence_id": "ev-doc",
+                "document": {
+                    "source_id": "doc-timeout-source",
+                    "locator": {
+                        "version_id": "doc-timeout-version",
+                        "unit_id": "doc-timeout-unit",
+                        "start_line": 3,
+                        "end_line": 4,
+                    },
+                },
+            },
+        ],
+        audit=[
+            {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales"},
+            {"tool": "warehouse_policy", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-doc"},
+        ],
+    )
+    source_path = "/agent/sources/doc-timeout-source/doc-timeout-version/doc-timeout-unit"
+    fake = FakeWorkbenchAPI(
+        threads_enabled=False,
+        next_report=report,
+        source_outcomes=[httpx.ReadTimeout("source timeout")],
+    )
+    app = _open_app(monkeypatch, fake)
+    _generate(app)
+    assert fake.requests.count(("GET", source_path)) == 0
+
+    next(item for item in app.button if item.label == "读取完整原文单元").click().run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "原文读取失败：原文服务超时或暂不可用。" in rendered
+    assert "source timeout" not in rendered
+    assert "销售正文" in rendered
+    assert "工具调用链" in [item.value for item in app.subheader]
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
+    assert fake.requests.count(("GET", source_path)) == 1
+
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert fake.requests.count(("GET", source_path)) == 1
+    assert "原文读取失败" not in _rendered_text(app)
+
+
+def test_apptest_business_amounts_and_available_quantity_mark_missing_unknown(monkeypatch):
+    report = _report(
+        task_id="report-business-derivations",
+        sections=[
+            {"title": "缺销售额", "text": "缺销售额正文", "evidence_id": "ev-sales-missing"},
+            {"title": "一分钱", "text": "一分钱正文", "evidence_id": "ev-sales-cent"},
+            {"title": "缺预留", "text": "缺预留正文", "evidence_id": "ev-stock-partial"},
+        ],
+        evidence=[
+            {
+                "source_type": "sql",
+                "evidence_id": "ev-sales-missing",
+                "snapshot": "s",
+                "data": {"order_count": 3},
+            },
+            {
+                "source_type": "sql",
+                "evidence_id": "ev-sales-cent",
+                "snapshot": "s",
+                "data": {"revenue_cents": 1},
+            },
+            {
+                "source_type": "api",
+                "evidence_id": "ev-stock-partial",
+                "snapshot": "s",
+                "data": {"sku": "A100", "on_hand": 8},
+            },
+        ],
+        audit=[
+            {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales-missing"},
+            {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-sales-cent"},
+            {"tool": "inventory_status", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-stock-partial"},
+        ],
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    _generate(app)
+
+    assert not app.exception
+    assert not app.error
+    business_payloads = [
+        item["业务数据"] for item in _json_objects(app)
+        if isinstance(item.get("业务数据"), dict)
+    ]
+    assert any(
+        payload.get("订单数") == 3 and payload.get("销售额（元）") == "未知"
+        for payload in business_payloads
+    )
+    assert any(
+        payload.get("销售额（分）") == 1 and payload.get("销售额（元）") == "¥0.01"
+        for payload in business_payloads
+    )
+    assert any(
+        payload.get("在库") == 8 and payload.get("可用量") == "未知"
+        for payload in business_payloads
+    )
+    assert not any(payload.get("可用量") == 0 for payload in business_payloads)
+    rendered = _rendered_text(app)
+    assert "销售额（元）" in rendered
+    assert "可用量" in rendered
+    assert "¥0.01" in rendered
+
+
+def test_apptest_focus_sync_clears_when_reversing_from_different_section(monkeypatch):
+    fake = FakeWorkbenchAPI(threads_enabled=False)
+    app = _open_app(monkeypatch, fake)
+    _generate(app)
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+
+    next(item for item in app.button if item.label == "定位对应章节").click().run()
+    assert not app.exception
+    assert not app.error
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+
+    jump_buttons = [item for item in app.button if item.label == "定位对应调用"]
+    assert len(jump_buttons) == 3
+    jump_buttons[1].click().run()
+    assert not app.exception
+    assert not app.error
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 2
+    assert "对应报告章节：第 2 节 · 库存快照" in _rendered_text(app)
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+
+    next(item for item in app.button if item.label == "定位对应章节").click().run()
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+    _select_call(app, 3)
+    assert not app.exception
+    assert not app.error
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 3
+    assert "对应报告章节：第 3 节 · 仓库制度" in _rendered_text(app)
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert fake.requests.count(("POST", "/agent/tasks")) == 1
+
+
+def test_apptest_run_thread_and_identity_switch_reset_evidence_state(monkeypatch):
+    report_a1 = _report(task_id="report-run-a1")
+    report_a2 = _report(
+        task_id="report-run-a2",
+        sections=[{"title": "销售二", "text": "运行二正文", "evidence_id": "ev-sales"}],
+        evidence=[_evidence()[0]],
+        audit=[_audit()[0]],
+    )
+    report_b = _report(
+        task_id="report-run-b",
+        sections=[{"title": "制度二", "text": "线程二正文", "evidence_id": "ev-policy"}],
+        evidence=[_evidence()[2]],
+        audit=[_audit()[3]],
+    )
+    runs = {
+        "thread-a": [
+            {"run_id": "run-a1", "task": {"kind": "overview"}, "report": report_a1},
+            {"run_id": "run-a2", "task": {"kind": "sales"}, "report": report_a2},
+        ],
+        "thread-b": [
+            {"run_id": "run-b1", "task": {"kind": "policy"}, "report": report_b},
+        ],
+    }
+    fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    assert not app.exception
+    assert not app.error
+
+    next(item for item in app.button if item.label == "定位对应章节").click().run()
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+    next(item for item in app.selectbox if item.label == "会话记录").select("run-a2").run()
+    assert not app.exception
+    assert not app.error
+    assert "运行二正文" in _rendered_text(app)
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert next(item for item in app.selectbox if item.label == "会话记录").value == "run-a2"
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
+
+    next(item for item in app.button if item.label == "定位对应章节").click().run()
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+    next(item for item in app.selectbox if item.label == "当前会话").select("thread-b").run()
+    assert not app.exception
+    assert not app.error
+    assert "线程二正文" in _rendered_text(app)
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert next(item for item in app.selectbox if item.label == "会话记录").value == "run-b1"
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
+
+    next(item for item in app.button if item.label == "定位对应章节").click().run()
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+    next(item for item in app.selectbox if item.label == "当前会话").select("thread-a").run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "线程二正文" not in rendered
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert next(item for item in app.selectbox if item.label == "会话记录").value == "run-a1"
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
+
+    _select_call(app, 2)
+    next(item for item in app.button if item.label == "定位对应章节").click().run()
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+    app.text_input[0].input(VIEWER_TOKEN).run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert "对应报告章节：第 2 节 · 库存快照" not in rendered
+    assert next(item for item in app.selectbox if item.label == "会话记录").value == "run-a1"
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
+    assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
+    assert not any(method == "PUT" for method, _path in fake.requests)
+
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert "▶ 当前定位章节" not in [item.value for item in app.caption]
+    assert next(item for item in app.selectbox if item.label == "查看单次调用依据").value == 0
     assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
     assert not any(method == "PUT" for method, _path in fake.requests)
 
