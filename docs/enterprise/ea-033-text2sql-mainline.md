@@ -27,7 +27,7 @@ EA-033 采用技术负责人 2026-12-26 定版的**独立评测路线**：`Text2
 2. **授权模型不同**：E2 在 `workflow.authorized_arguments` 将工具参数与 `TaskInput` 逐字段比对（不一致为 `outside_task`），并按 `ROLE_TOOLS` 判权（`viewer` 仅 `warehouse_policy`）；Text2SQL 接收自由文本 `question` 后由模型生成 SQL，接入需要重设“谁能问什么、允许哪些表/列组合”的授权契约。
 3. **证据与报告契约不同**：E2 的 `AgentReport` 依赖 `SQLEvidence` / `APIEvidence` / `PolicyEvidence` 与 `ToolAudit(evidence_id, execution_key, attempt, reused)`；Text2SQL 的 `ToolOutcome` / `ToolCallRecord` 不生成 `AgentReport`，也没有 `execution_key` 与持久化复用。
 4. **持久化与重试语义不同**：E2 通过 `SessionStore` 的 `attempts` 与 LangGraph 检查点复用已完成工具结果、仅对瞬态故障重试一次；Text2SQL 内部是独立的“生成 → 静态校验 → 执行失败后最多一次 repair”，混用会改变恢复与重试口径。
-5. **评分契约不同**：031/032 以 `expected_tools`、`expected_rows` 严格行匹配与 `gold_sql` 评 Text2SQL；E2 可靠性评测按会话路由、`AgentReport` 证据与拒答口径评分。直接接入需重设评分口径，超出最小接线范围。
+5. **评分契约不同**：031 以 `gold_sql is not None` 判定 SQL 样本、执行正确性为 `status=ok` 且 `expected_rows` 行匹配；032 以 `expected_rows is not None` 判定 SQL 样本、以任一成功 `business_sql` 行匹配 `expected_rows` 判定；两者均比较行集合而非 SQL 文本。E2 可靠性评测按会话路由、`AgentReport` 证据与拒答口径评分。直接接入需重设评分口径，超出最小接线范围。
 
 因此保留 Text2SQL 既有能力，文档明确其为“独立评测 + 可选工具入口”，不增加执行权限、不改产品。
 
