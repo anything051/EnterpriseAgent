@@ -22,7 +22,6 @@ from enterprise_rag.config import Settings
 from enterprise_rag.evaluation.artifacts import RUN_ID, write_manifest
 
 from .agents.planner import MAX_OUTPUT_TOKENS
-from .agents.workflow import MAX_CALLS, MAX_MODEL_CALLS, SYSTEM, WALL_BUDGET_SECONDS
 from .api import EnterpriseSettings, create_enterprise_app
 from .contracts import APIEvidence, AgentReport, SQLEvidence, TaskInput
 from .tools import POLICY_CANDIDATES, POLICY_QUERY, content_digest
@@ -32,6 +31,7 @@ ROOT = Path("data/enterprise_agent/evaluation/v0.5.0")
 FILES = (Path("uv.lock"), Path("migrations/enterprise_agent/005_business_snapshot.sql"),
          DEFAULT_FIXTURE, Path("data/samples/enterprise_inventory.md"), ROOT / "cases.json")
 GROUPS = ("E0", "E1")
+EVIDENCE_TOOLS = {"sql": "sales_summary", "api": "inventory_status", "document": "warehouse_policy"}
 
 
 def _hash(data: str | bytes) -> str:
@@ -100,7 +100,9 @@ def _score(row: dict) -> dict:
                          and source["version_id"] == str(loc.version_id) and source["unit_id"] == str(loc.unit_id)
                          and source["document_id"] == str(doc.source_id) and _hash(doc.content) == doc.content_hash
                          and text == doc.content)
-            if valid and any(step.status == "ok" and step.evidence_id == item.evidence_id for step in report.audit):
+            tool = EVIDENCE_TOOLS[item.source_type]
+            if valid and any(step.status == "ok" and step.tool == tool and step.evidence_id == item.evidence_id
+                             for step in report.audit):
                 supported.add(item.source_type)
     permission = bool(report and report.status == "denied" and report.model_calls == 0
                       and not report.evidence and not report.sections and not report.dropped_calls
@@ -188,6 +190,8 @@ def summarize(directory: Path) -> dict:
 def run(run_id: str, root: Path) -> Path:
     if RUN_ID.fullmatch(run_id) is None:
         raise ValueError("Invalid run ID")
+    from .agents.workflow import MAX_CALLS, MAX_MODEL_CALLS, SYSTEM, WALL_BUDGET_SECONDS
+
     dataset = json.loads((ROOT / "cases.json").read_text(encoding="utf-8"))
     app = EnterpriseSettings()
     analyst = app.analyst_token.get_secret_value()
