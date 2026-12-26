@@ -80,6 +80,49 @@ TOOL_MATCH_REASONS = {
     "source_mismatch": "依据来源类型与工具不匹配",
     "no_section": "报告章节未引用该依据",
     "ambiguous": "多次成功调用关联同一依据，无法唯一匹配",
+    "ambiguous_section": "多个报告章节引用同一依据，无法唯一匹配",
+}
+SECTION_MATCH_REASONS = {
+    "matched": "已唯一关联",
+    "missing_id": "未关联依据",
+    "dangling": "未找到对应依据",
+    "duplicate_evidence": "报告依据标识重复，未自动覆盖",
+    "unknown_section": "章节内容未知",
+    "unknown_source": "来源类型未知",
+    "no_call": "未找到成功关联的工具调用",
+    "source_mismatch": "依据来源类型与工具不匹配",
+    "ambiguous": "多次成功调用关联同一依据，无法唯一匹配",
+    "ambiguous_section": "多个报告章节引用同一依据，无法唯一匹配",
+}
+EVIDENCE_BUSINESS_FIELDS = {
+    "sql": {
+        "query_id": "查询",
+        "parameters": {
+            "label": "查询参数",
+            "fields": {"day": "销售日期", "region": "区域"},
+        },
+        "data": {
+            "label": "业务数据",
+            "fields": {
+                "order_count": "订单数",
+                "units": "销售件数",
+                "revenue_cents": "销售额（分）",
+            },
+        },
+    },
+    "api": {
+        "endpoint": "接口",
+        "data": {
+            "label": "业务数据",
+            "fields": {
+                "sku": "商品",
+                "snapshot": "快照",
+                "on_hand": "在库",
+                "reserved": "预留",
+                "safety_stock": "安全库存",
+            },
+        },
+    },
 }
 TOOL_REJECTED_SUMMARIES = {
     "permission_denied": "当前角色无权执行，未运行该工具",
@@ -218,6 +261,148 @@ def _match_evidence(step: dict, evidence_index: dict[str, list[dict]],
     return item, "matched"
 
 
+def _section_title(section) -> str:
+    title = section.get("title") if isinstance(section, dict) else None
+    return str(title) if title else "未命名章节"
+
+
+def _ok_evidence_indices(steps: list) -> dict[str, list[int]]:
+    indices: dict[str, list[int]] = {}
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict) or step.get("status") != "ok":
+            continue
+        if step.get("tool") not in TOOL_EVIDENCE_SOURCE:
+            continue
+        evidence_id = step.get("evidence_id")
+        if isinstance(evidence_id, str) and evidence_id.strip():
+            indices.setdefault(evidence_id, []).append(index)
+    return indices
+
+
+def evidence_links(audit, evidence, sections) -> dict:
+    """Resolve unique report-section <-> tool-call links using EA-037F rules."""
+    steps = _as_list(audit)
+    section_list = _as_list(sections)
+    evidence_index = _index_evidence(evidence)
+    section_ids = _section_ids(sections)
+    section_refs: dict[str, list[int]] = {}
+    for index, section in enumerate(section_list):
+        if not isinstance(section, dict):
+            continue
+        evidence_id = section.get("evidence_id")
+        if isinstance(evidence_id, str) and evidence_id.strip():
+            section_refs.setdefault(evidence_id, []).append(index)
+    ok_steps = _ok_evidence_indices(steps)
+    ok_counts = {evidence_id: len(indices) for evidence_id, indices in ok_steps.items()}
+
+    calls = []
+    for index, raw_step in enumerate(steps):
+        step = raw_step if isinstance(raw_step, dict) else {}
+        _item, match_reason = _match_evidence(step, evidence_index, section_ids, ok_counts)
+        link = {
+            "index": index,
+            "order": index + 1,
+            "matched": False,
+            "reason": match_reason,
+            "reason_text": TOOL_MATCH_REASONS.get(match_reason, "无法确认报告依据"),
+            "section_index": None,
+            "section_title": None,
+        }
+        if match_reason == "matched":
+            evidence_id = step.get("evidence_id")
+            refs = section_refs.get(evidence_id, [])
+            if len(refs) == 1:
+                link.update(
+                    matched=True,
+                    reason="matched",
+                    reason_text="已唯一关联报告章节",
+                    section_index=refs[0],
+                    section_title=_section_title(section_list[refs[0]]),
+                )
+            elif len(refs) > 1:
+                link.update(
+                    reason="ambiguous_section",
+                    reason_text=TOOL_MATCH_REASONS["ambiguous_section"],
+                )
+            else:
+                link.update(reason="no_section", reason_text=TOOL_MATCH_REASONS["no_section"])
+        calls.append(link)
+
+    section_links = []
+    for index, raw_section in enumerate(section_list):
+        link = {
+            "index": index,
+            "matched": False,
+            "reason": "unknown_section",
+            "reason_text": SECTION_MATCH_REASONS["unknown_section"],
+            "call_index": None,
+            "call_order": None,
+            "tool": None,
+        }
+        if not isinstance(raw_section, dict):
+            section_links.append(link)
+            continue
+        evidence_id = raw_section.get("evidence_id")
+        if not isinstance(evidence_id, str) or not evidence_id.strip():
+            link.update(reason="missing_id", reason_text=SECTION_MATCH_REASONS["missing_id"])
+            section_links.append(link)
+            continue
+        items = evidence_index.get(evidence_id) or []
+        if not items:
+            link.update(reason="dangling", reason_text=SECTION_MATCH_REASONS["dangling"])
+            section_links.append(link)
+            continue
+        if len(items) > 1:
+            link.update(
+                reason="duplicate_evidence",
+                reason_text=SECTION_MATCH_REASONS["duplicate_evidence"],
+            )
+            section_links.append(link)
+            continue
+        item = items[0]
+        source_type = item.get("source_type") if isinstance(item, dict) else None
+        if source_type not in TOOL_EVIDENCE_SOURCE.values():
+            link.update(reason="unknown_source", reason_text=SECTION_MATCH_REASONS["unknown_source"])
+            section_links.append(link)
+            continue
+        matched_steps = ok_steps.get(evidence_id, [])
+        if len(matched_steps) > 1:
+            link.update(reason="ambiguous", reason_text=SECTION_MATCH_REASONS["ambiguous"])
+            section_links.append(link)
+            continue
+        if not matched_steps:
+            link.update(reason="no_call", reason_text=SECTION_MATCH_REASONS["no_call"])
+            section_links.append(link)
+            continue
+        step_index = matched_steps[0]
+        step = steps[step_index] if isinstance(steps[step_index], dict) else {}
+        tool = str(step.get("tool") or "")
+        if TOOL_EVIDENCE_SOURCE.get(tool) != source_type:
+            link.update(
+                reason="source_mismatch",
+                reason_text=SECTION_MATCH_REASONS["source_mismatch"],
+            )
+            section_links.append(link)
+            continue
+        if len(section_refs.get(evidence_id, [])) > 1:
+            link.update(
+                reason="ambiguous_section",
+                reason_text=SECTION_MATCH_REASONS["ambiguous_section"],
+            )
+            section_links.append(link)
+            continue
+        link.update(
+            matched=True,
+            reason="matched",
+            reason_text=SECTION_MATCH_REASONS["matched"],
+            call_index=step_index,
+            call_order=step_index + 1,
+            tool=TOOL_NAMES.get(tool, TOOL_NAMES["unknown"]),
+        )
+        section_links.append(link)
+    return {"calls": calls, "sections": section_links}
+
+
 def _tool_summary(step: dict, match_reason: str) -> str:
     status = step.get("status")
     code = str(step.get("code") or "")
@@ -254,15 +439,10 @@ def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
     steps = _as_list(audit)
     evidence_index = _index_evidence(evidence)
     section_ids = _section_ids(sections)
-    ok_counts: dict[str, int] = {}
-    for step in steps:
-        if not isinstance(step, dict) or step.get("status") != "ok":
-            continue
-        if step.get("tool") not in TOOL_EVIDENCE_SOURCE:
-            continue
-        evidence_id = step.get("evidence_id")
-        if isinstance(evidence_id, str) and evidence_id.strip():
-            ok_counts[evidence_id] = ok_counts.get(evidence_id, 0) + 1
+    ok_counts = {
+        evidence_id: len(indices)
+        for evidence_id, indices in _ok_evidence_indices(steps).items()
+    }
 
     rows = []
     for order, raw_step in enumerate(steps, start=1):
@@ -292,6 +472,23 @@ def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
     return rows
 
 
+def _pick_fields(source, spec: dict) -> dict:
+    if not isinstance(source, dict):
+        return {}
+    picked = {}
+    for key, rule in spec.items():
+        if key not in source:
+            continue
+        value = source[key]
+        if isinstance(rule, dict):
+            nested = _pick_fields(value, rule.get("fields") or {})
+            if nested:
+                picked[rule.get("label") or key] = nested
+        elif isinstance(value, (str, int, float, bool)):
+            picked[rule] = value
+    return picked
+
+
 def _show_evidence(token: str, item: dict, key_prefix: str) -> None:
     if not isinstance(item, dict):
         st.caption("依据内容未知。")
@@ -302,16 +499,30 @@ def _show_evidence(token: str, item: dict, key_prefix: str) -> None:
         document = document if isinstance(document, dict) else {}
         locator = document.get("locator")
         locator = locator if isinstance(locator, dict) else {}
-        start = locator.get("start_line")
-        end = locator.get("end_line")
-        version = locator.get("version_id") or "未知"
-        st.caption(
-            f"原文第 {start if start is not None else '未知'}–{end if end is not None else '未知'} 行"
-            f" · 文档版本 {version}"
-        )
         source_id = document.get("source_id")
         version_id = locator.get("version_id")
         unit_id = locator.get("unit_id")
+        has_version = isinstance(version_id, str) and bool(version_id.strip())
+        start = locator.get("start_line")
+        end = locator.get("end_line")
+        start_text = start if isinstance(start, int) and not isinstance(start, bool) else "未知"
+        end_text = end if isinstance(end, int) and not isinstance(end, bool) else "未知"
+        caption = (
+            f"原文第 {start_text}–{end_text} 行"
+        )
+        page_label = locator.get("page_label")
+        page = locator.get("page")
+        if isinstance(page_label, str) and page_label.strip():
+            caption += f" · 页码 {page_label}"
+        elif isinstance(page, int) and not isinstance(page, bool):
+            caption += f" · 第 {page} 页"
+        caption += " · 文档版本已核验" if has_version else " · 文档版本未知"
+        st.caption(caption)
+        heading_path = locator.get("heading_path")
+        if isinstance(heading_path, list):
+            headings = [part for part in heading_path if isinstance(part, str) and part.strip()]
+            if headings:
+                st.caption("原文章节：" + " / ".join(headings))
         if source_id and version_id and unit_id:
             if st.button("读取完整原文单元", key=f"source-{key_prefix}"):
                 path = f"/agent/sources/{source_id}/{version_id}/{unit_id}"
@@ -320,16 +531,22 @@ def _show_evidence(token: str, item: dict, key_prefix: str) -> None:
         else:
             st.caption("原文定位信息不完整，无法读取完整单元。")
         return
-    if kind in {"sql", "api"}:
-        snapshot = item.get("snapshot")
-        st.caption(f"数据快照 {snapshot if snapshot else '未知'}")
-    else:
+    spec = EVIDENCE_BUSINESS_FIELDS.get(kind) if isinstance(kind, str) else None
+    if spec is None:
         st.caption("来源类型未知。")
-    safe = {
-        key: value for key, value in item.items()
-        if key not in {"source_type", "evidence_id", "execution_key", "call_id"}
-    }
-    st.json(safe, expanded=False)
+        return
+    snapshot = item.get("snapshot")
+    snapshot_text = snapshot if isinstance(snapshot, str) and snapshot.strip() else "未知"
+    st.caption(f"数据快照 {snapshot_text}")
+    source = item
+    if kind == "api" and isinstance(item.get("endpoint"), str):
+        source = dict(item)
+        source["endpoint"] = item["endpoint"].split("?", 1)[0].split("#", 1)[0]
+    fields = _pick_fields(source, spec)
+    if fields:
+        st.json(fields, expanded=False)
+    else:
+        st.caption("业务字段缺失。")
 
 
 def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
@@ -368,9 +585,20 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
         format_func=lambda index: f"第 {rows[index]['order']} 条 · {rows[index]['tool']} · {rows[index]['status']}",
         key=f"trace-call-{key_hash}",
     )
-    selected = rows[choice if isinstance(choice, int) and 0 <= choice < len(rows) else 0]
+    links = evidence_links(audit, evidence, sections)["calls"]
+    selected_index = choice if isinstance(choice, int) and 0 <= choice < len(rows) else 0
+    selected = rows[selected_index]
+    selected_link = links[selected_index] if selected_index < len(links) else None
     with st.container(border=True):
         st.markdown(f"**第 {selected['order']} 条调用依据** · {selected['tool']} · {selected['status']}")
+        if selected_link and selected_link["matched"]:
+            section_index = selected_link["section_index"]
+            st.caption(f"对应报告章节：第 {section_index + 1} 节 · {selected_link['section_title']}")
+            if st.button("定位对应章节", key=f"jump-section-{key_hash}-{selected['order']}"):
+                st.session_state[f"section-focus-{key_hash}"] = section_index
+                st.rerun()
+        elif selected["evidence"] is not None and selected_link:
+            st.caption(f"未匹配到唯一报告章节：{selected_link['reason_text']}")
         if selected["evidence"] is not None:
             kind = selected["evidence"].get("source_type")
             st.caption(f"对应依据：{SOURCE_NAME.get(kind, '未知来源')}")
@@ -379,7 +607,7 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
             st.caption(f"未匹配到报告依据：{selected['match_reason']}")
 
 
-def _show_sections(token: str, sections, evidence, key_hash: str) -> None:
+def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) -> None:
     if not isinstance(sections, list):
         st.caption("报告章节未知。")
         return
@@ -387,13 +615,20 @@ def _show_sections(token: str, sections, evidence, key_hash: str) -> None:
         st.caption("本次报告没有业务章节。")
         return
     evidence_index = _index_evidence(evidence)
+    links = evidence_links(audit, evidence, sections)["sections"]
+    focus = st.session_state.get(f"section-focus-{key_hash}")
+    focused_index = focus if isinstance(focus, int) and not isinstance(focus, bool) else None
     for index, raw_section in enumerate(sections):
         if not isinstance(raw_section, dict):
             st.caption("章节内容未知。")
             continue
         title = raw_section.get("title")
         text = raw_section.get("text")
+        link = links[index] if index < len(links) else {"matched": False, "reason_text": "章节内容未知"}
+        is_focused = focused_index == index
         with st.container(border=True):
+            if is_focused:
+                st.caption("▶ 当前定位章节")
             st.subheader(str(title) if title else "未命名章节")
             st.text(str(text) if text not in (None, "") else "内容未知")
             evidence_id = raw_section.get("evidence_id")
@@ -406,14 +641,22 @@ def _show_sections(token: str, sections, evidence, key_hash: str) -> None:
                 continue
             if len(items) > 1:
                 st.warning("报告包含重复证据标识，未自动覆盖。")
+                st.caption("未匹配到唯一工具调用：报告依据标识重复，未自动覆盖")
                 for dup_index, item in enumerate(items, start=1):
                     kind = item.get("source_type") if isinstance(item, dict) else None
                     with st.expander(f"{SOURCE_NAME.get(kind, '未知来源')} · 重复记录 {dup_index}"):
                         _show_evidence(token, item, f"{key_hash}-{index}-{dup_index}")
                 continue
+            if link.get("matched"):
+                st.caption(f"关联工具调用：第 {link['call_order']} 条 · {link['tool']} · 成功")
+                if st.button("定位对应调用", key=f"jump-call-{key_hash}-{index}"):
+                    st.session_state[f"trace-call-{key_hash}"] = link["call_index"]
+                    st.rerun()
+            else:
+                st.caption(f"未匹配到唯一工具调用：{link.get('reason_text', '无法确认')}")
             item = items[0]
             kind = item.get("source_type") if isinstance(item, dict) else None
-            with st.expander(SOURCE_NAME.get(kind, "未知来源")):
+            with st.expander(SOURCE_NAME.get(kind, "未知来源"), expanded=is_focused):
                 _show_evidence(token, item, f"{key_hash}-{index}")
 
 
@@ -473,7 +716,10 @@ def show_report(token: str, result: dict, scope: str | None = None) -> None:
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""
     key_hash = sha256(f"{scope or ''}|{report_id}".encode()).hexdigest()[:16]
-    _show_sections(token, report.get("sections"), report.get("evidence"), key_hash)
+    _show_sections(
+        token, report.get("sections"), report.get("evidence"), key_hash,
+        audit=report.get("audit"),
+    )
     show_tool_trace(
         token, report.get("audit"), report.get("evidence"), report.get("sections"),
         scope=scope, report_id=report_id,
