@@ -333,6 +333,7 @@ def test_resume_writes_sqlite_memory_once_and_preserves_report(runtime, clock, t
         assert resumed.report == original
         assert resumed.report.model_dump(mode="json") == snapshot.values["report"]
         assert [item.evidence_id for item in resumed.report.evidence] == [EVIDENCE_ID]
+        assert [section.title for section in resumed.report.sections] == ["销售汇总"]
         assert [section.text for section in resumed.report.sections] == [SECTION_TEXT]
         assert [
             (entry.attempt, entry.status, entry.code) for entry in resumed.report.audit
@@ -347,8 +348,10 @@ def test_resume_writes_sqlite_memory_once_and_preserves_report(runtime, clock, t
         assert episodic[0].thread_id == str(thread)
         assert episodic[0].run_id == str(run)
         assert episodic[0].content.startswith("2条消息；用户：")
+        assert episodic[0].content == f"2条消息；用户：{QUESTION}；助手：{SECTION_TEXT}"
         assert QUESTION in episodic[0].content
-        assert "销售汇总" in episodic[0].content
+        assert "；助手：" in episodic[0].content
+        assert SECTION_TEXT in episodic[0].content
         assert "123.45" in episodic[0].content
         assert {item.fact_key: item.content for item in semantic} == EXPECTED_FACTS
 

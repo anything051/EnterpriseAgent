@@ -1,9 +1,9 @@
 # EA-027 Agent 图终态报告/记忆写入间隙恢复核查
 
 日期：2026-12-26
-分支：`sol/ea-027-agent-report-recovery`
-基线：EA-026 合并提交 `f3290a7`（完整 SHA 见执行回执）
-新增文件：`tests/unit/test_agent_report_recovery.py`、`docs/enterprise/agent-report-recovery.md`
+分支：`sol/ea-027f-agent-report-recovery`（EA-027 原分支 `sol/ea-027-agent-report-recovery`，基线 `5316b860`）
+基线：EA-026 合并提交 `f3290a7` → EA-027 提交 `5316b860` → 本卡（EA-027F）；完整 SHA 见执行回执
+本卡范围：`tests/unit/test_agent_report_recovery.py`、`docs/enterprise/agent-report-recovery.md`（仅此两文件）
 
 ## 1. 核查目标与边界
 
@@ -51,7 +51,7 @@
 
 首次 `resume` 后由 `SessionService._record_memory` 写入：
 
-- episodic：1 条，`thread_id`/`run_id` 与本次运行一致，摘要以 `2条消息；用户：` 开头，包含用户问题原文、销售章节标题与金额 `123.45`。
+- episodic：1 条，`thread_id`/`run_id` 与本次运行一致，摘要以 `2条消息；用户：` 开头，包含用户问题原文、助手前缀 `助手：` 与本短例完整 `section.text`（含金额 `123.45`）。销售章节标题 `销售汇总` 属于 `section.title`，`_record_memory` 仅拼接 `section.text`，因此摘要不含标题；标题在报告 `sections` 中单独精确断言。
 - semantic：2 条，`{"identity:name": "Alice", "preference:response_style": "以后回答风格是简洁"}`。
 - 再次 `resume`：`_record_memory` 先检查 `has_episodic`，已存在即返回，episodic/semantic 的 `memory_id` 与数量均不变。
 
@@ -66,9 +66,9 @@
 | `UV_CACHE_DIR=/tmp/uv-cache uv run pytest -q tests/unit/test_memory_write_recovery.py` | 8 passed，7 skipped（缺 langgraph） | 0 |
 | `UV_CACHE_DIR=/tmp/uv-cache uv run pytest -q tests/integration/test_agent_resume.py` | 1 skipped（缺 langgraph.checkpoint.postgres） | 5 |
 
-本地无 `langgraph` 环境无法实跑本卡 4 个用例的断言体，结论标「未核实」。
+本地无 `langgraph` 环境无法实跑本卡 4 个用例的断言体，结论标「未核实」。EA-027F 修正了此前未执行到的第 351 行标题断言：`before_write` 与 `after_write` 两个参数均须在锁定环境或 CI 实跑确认，本地 skip 不计通过。
 
-CI 口径（与本地分开）：同版锁定的双 job（`test` 带 `--extra course --extra agent`、`release-containers`）须在最终候选 SHA 上专项及回归全实跑；本卡不把任何既有 CI 编号写成本卡候选 CI。本地未实跑这两个 job，相关结果在 runner 推送后核实，当前标未核实。
+CI 口径（与本地分开）：同版锁定的双 job（`test` 带 `--extra course --extra agent`、`release-containers`）须在最终候选 SHA 上专项及回归全实跑；本卡不把任何既有 CI 编号写成本卡候选 CI。既有 `#168`（run 51870220002 / release-containers job 160365370529）只对应基线 `5316b860`，不是本卡候选 CI。本地未实跑这两个 job，相关结果在 runner 推送后核实，当前标未核实。
 
 ## 7. 复现
 
@@ -98,13 +98,13 @@ uv run --locked --extra course --extra agent pytest -q tests/unit/test_memory_wr
 
 ## 9. 改动范围与提交前自查
 
-- 新增：`tests/unit/test_agent_report_recovery.py`
-- 新增：`docs/enterprise/agent-report-recovery.md`
-- 未改：`src/`、`pyproject.toml`、`uv.lock`、CI 配置、真实数据或既有测试。
+- 修改：`tests/unit/test_agent_report_recovery.py`
+- 修改：`docs/enterprise/agent-report-recovery.md`
+- 未改：`src/`、`pyproject.toml`、`uv.lock`、CI 配置、真实数据或既有其他测试。
 - 提交前对完整 diff 运行等价敏感模式自查（短横线/前缀长标识、代码托管令牌、云访问密钥、私钥标题词、UUID、长十六进制字面量），结论 0 命中；扫描命令未写入 diff。
 
 ## 10. 个人贡献账本
 
-- **AI 已完成**：编写终态报告/记忆间隙恢复测试与核查文档、运行卡面与回归测试、记录实测输出与未核实项、提交前 diff 自查；证据为本文件与 `tests/unit/test_agent_report_recovery.py`。
+- **AI 已完成**：编写终态报告/记忆间隙恢复测试与核查文档、运行卡面与回归测试、记录实测输出与未核实项、提交前 diff 自查；EA-027F 按终审口径修正标题/摘要断言与文档说明（标题属 `section.title`，摘要仅拼接 `section.text`）；证据为本文件与 `tests/unit/test_agent_report_recovery.py`。
 - **用户已亲自完成**：确认本卡范围、断网限制、仅两文件范围、禁止占位桩代验与禁止改产品/依赖；尚未亲自运行测试或复核实现。
 - **计划用户以后完成**：复核写入前/写入后两条恢复路径与文档边界，在锁定 `agent` extra 的本地环境或 CI 复跑第 7 节命令，并核对候选 SHA 上的 CI 结果。
