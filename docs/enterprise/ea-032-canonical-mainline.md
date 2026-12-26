@@ -2,6 +2,7 @@
 
 > 分支：`sol/ea-032-canonical-mainline`
 > 基准：`973e4a5`（EA-031 合并后提交，完整 SHA 见交付回执）
+> 修订：EA-032F 基于 `b9e04488` 校正第 2/3/4/6 节与实现的图文冲突，仅改文档。
 > 日期：2026-12-26
 > 范围：仅新增本架构文档、同步 `README.md` 相关段落、新增 `tests/unit/test_canonical_mainline.py`。未修改产品代码、评分、业务语义、依赖、锁文件、迁移或 CI。
 > 贡献归属：本轮代码盘点、文档与测试由 AI 按任务卡完成；用户确认任务范围与安全红线，尚未亲自复核或复现。
@@ -24,7 +25,7 @@ EA 技术负责人 2026-12-26 定版的结论与当前代码一致：**唯一企
 
 | 模块/入口 | 归属 | 启用条件 | 角色与节点 | 证据/审计落点 | 实际引用方 |
 | --- | --- | --- | --- | --- | --- |
-| `ui.py` → `/agent/threads`、`/agent/threads/{thread_id}/runs`、`/resume` → `SessionService` → `CoordinatedRun` → `BusinessTools` | **canonical 演示主线（E2）** | 生产默认 `create_enterprise_app` 在 `include_policy=True`、`enable_sessions=True` 且 `service=None` 时自动创建 `SessionStore`；`/agent/session` 返回 `threads_enabled=true`，UI 走会话入口 | `analyst` 可查销售、库存、制度；`viewer` 仅制度。节点为 `supervisor`、`data_agent`、`knowledge_agent`、`report_agent`（`execute` 是工具执行节点，不写入 `agent_steps`） | `AgentReport.evidence` / `audit`；`enterprise_agent.runs.report`；`enterprise_agent.attempts`；LangGraph 检查点；`/agent/sources/...` 原文回查；SQLite 记忆 | `ui.py`、`api.py`、`agents/sessions.py`、`agents/state_store.py`、`agents/workflow.py`（共享校验与预算）、`tools/`、`memory/`、`evaluate_reliability.py` 的 E2 组 |
+| `ui.py` → `/agent/threads`、`/agent/threads/{thread_id}/runs`、`/resume` → `SessionService` → `CoordinatedRun` → `BusinessTools` | **canonical 演示主线（E2）** | 生产默认 `create_enterprise_app` 在 `include_policy=True`、`enable_sessions=True` 且 `service=None` 时自动创建 `SessionStore`；`/agent/session` 返回 `threads_enabled=true`，UI 走会话入口 | `analyst` 可查销售、库存、制度；`viewer` 仅制度。节点为 `supervisor`、`data_agent`、`knowledge_agent`、`execute`、`report_agent`（`execute` 是工具执行节点，不写入 `agent_steps`） | `AgentReport.evidence` / `audit`；`enterprise_agent.runs.report`；`enterprise_agent.attempts`；LangGraph 检查点；`/agent/sources/...` 原文回查；working 记忆（`runs`）+ SQLite episodic/semantic | `ui.py`、`api.py`、`agents/sessions.py`、`agents/state_store.py`、`agents/workflow.py`（共享校验与预算）、`tools/`、`memory/`、`evaluate_reliability.py` 的 E2 组 |
 | `POST /agent/tasks` → `AgentWorkflow` | **E1 对照** | 路由始终注册；`include_policy` 控制是否开放 `warehouse_policy`；不创建会话、不写检查点 | 同一 `BusinessTools`、`contracts`、`planner`；`AgentWorkflow` 为 `plan` / `use_tools` 单智能体循环；`analyst` 三工具，`viewer` 仅制度 | `AgentReport.evidence` / `audit`；不落 `runs` / `attempts` / 检查点 | `evaluate.py`（E0/E1 开发集）、`evaluate_reliability.py`（E1 组）；UI 仅在 `threads_enabled=false` 时回退此入口 |
 | `POST /agent/tool-query` → `ToolCallingAgent` | **条件注入** | 仅当 `create_enterprise_app(..., tool_calling=<ToolCallingAgent>)` 显式传入时注册；默认 `tool_calling=None`，`uvicorn --factory` / Compose / UI 均不暴露 | `analyst`：`knowledge_search`、`business_sql`；`viewer`：`knowledge_search`；默认 `max_rounds=2`、`max_calls=4` | 自有 `ToolOutcome` / `ToolCallRecord`，不生成 `AgentReport`，不写会话或检查点 | `tool_calling/evaluate.py`；`orchestration/evaluate.py` 的 031 基线；单元测试 |
 | `orchestration/` → `MultiAgentOrchestrator` | **独立实验** | 无 HTTP 路由、无 UI 调用；仅在评测、脚本或测试中显式构造 | `route`（`ModelIntentRouter`）→ `execute`（`ExecutionAgent`）→ `review`（确定性 `ReviewAgent`）；复用 `tool_calling` 的注册表与 031 角色映射 | 自有 `FileTraceStore` JSONL trace；不接 `AgentReport`、`runs`、`attempts` 或检查点 | `orchestration/evaluate.py`、`scripts/show_032_trace.py`、`scripts/replay_032_sql_review.py`、单元测试 |
@@ -47,14 +48,17 @@ flowchart TB
         RESUME["POST .../runs/{run_id}/resume"]
         HISTORY["GET /agent/threads/{thread_id}/runs"]
         SS["SessionService"]
-        CR["CoordinatedRun<br/>supervisor → data_agent / knowledge_agent → execute → report_agent"]
+        STORE["SessionStore"]
+        CR["CoordinatedRun<br/>supervisor / data_agent / knowledge_agent / execute / report_agent<br/>按需分支"]
         BT["BusinessTools"]
         SQL["SalesRepository<br/>固定只读 SQL 模板"]
         INV["InventoryClient<br/>127.0.0.1 白名单 HTTP"]
         RAG["RAGService<br/>制度检索与原文回查"]
         REPORT["AgentReport<br/>evidence + audit + agent_steps"]
         PG[("PostgreSQL<br/>threads / runs / attempts + LangGraph checkpoints")]
-        MEM[("SQLite 三层记忆")]
+        MEMAPI["/agent/memories* 记忆路由<br/>enable_memory=True 时注册"]
+        MEMSVC["MemoryService<br/>API working_loader → SessionStore.working_memory()"]
+        SQLITE[("SQLiteMemoryStore<br/>episodic / semantic")]
         SRC["GET /agent/sources/... 原文回查"]
     end
 
@@ -86,10 +90,14 @@ flowchart TB
     UI --> RUN
     UI --> RESUME
     UI --> HISTORY
-    THREADS --> SS
+    UI --> MEMAPI
+    THREADS --> STORE
     RUN --> SS
     RESUME --> SS
-    HISTORY --> PG
+    HISTORY --> STORE
+    STORE --> PG
+    SS -->|lock_run / prepare / save_report| STORE
+    SS -->|working 直读| STORE
     SS --> CR
     CR --> BT
     BT --> SQL
@@ -97,7 +105,10 @@ flowchart TB
     BT --> RAG
     CR --> REPORT
     REPORT --> PG
-    SS --> MEM
+    SS --> MEMSVC
+    MEMAPI --> MEMSVC
+    MEMSVC -->|working_memory 包装| STORE
+    MEMSVC --> SQLITE
     UI --> SRC
     SRC --> BT
 
@@ -134,14 +145,16 @@ flowchart TB
 ### 3.2 E2 会话与节点
 
 - 路由：`POST /agent/threads`、`GET /agent/threads`、`GET /agent/threads/{thread_id}/runs`、`PUT /agent/threads/{thread_id}/runs/{run_id}`、`POST /agent/threads/{thread_id}/runs/{run_id}/resume`；仅当 `store is not None` 注册。
-- 所有权：`operator` 依赖由角色与令牌计算 `owner_id = sha256("enterprise-thread-v1" + role + token)`；`SessionStore.lock_run` 和 `history` 校验会话归属与角色；同一线程同时只允许一个未完成 run（迁移中的部分唯一索引）。
+- 存储边界：创建/列会话与查看历史在 `api.py` 直接调用 `SessionStore`（`create_thread` / `list_threads` / `history`），只有提交 `start` 与 `resume` 进入 `SessionService`；`SessionService` 内部再通过 `SessionStore` 完成 `lock_run`、`prepare`、`attempts`、`save_report` 与记忆读取。
+- 所有权：`operator` 依赖由角色与令牌派生 `owner_id`（不可逆摘要，不记录明文令牌）；`SessionStore.history` 通过 `_role` 限定 `app_id` / `owner_id` / `thread_id` 校验归属，`lock_run` 在此基础上额外比对角色；同一线程同时只允许一个未完成 run（迁移中的部分唯一索引）。
 - `SessionService.start/resume` 串行化同一线程，检查 `state_version`；已有报告直接返回；未完成时从检查点恢复，已完成工具结果通过 `attempts` 复用。
-- `CoordinatedRun` 节点：
+- `CoordinatedRun` 四角色五节点，按需分支：
   - `supervisor`：按 `TaskInput.kind` 展开 `REQUIRED`，校验当前角色是否具备所需工具；拒绝时写 `authorize_task` 审计。
   - `data_agent`：规划 `sales_summary` / `inventory_status` 调用。
   - `knowledge_agent`：规划 `warehouse_policy` 调用（固定 `topic=discrepancy`）。
   - `execute`：再次执行服务端 `authorized_arguments`，按 `execution_key` 写 `attempts`，仅对 `TRANSIENT` 故障最多重试一次。
   - `report_agent`：生成 `AgentReport`，写入 sections、evidence、missing_tools、audit、agent_steps、retries、reused_results。
+  - 分支顺序：拒绝（`permission_denied`）或预算耗尽直接进 `report_agent`；需要数据工具时先进 `data_agent`，`overview` 这类同时需要制度证据的任务在数据执行后再进入 `knowledge_agent`；只有制度任务则直接从 `supervisor` 进 `knowledge_agent`。
 - 预算与限制：`MAX_CALLS=6`、`MAX_MODEL_CALLS=3`、`WALL_BUDGET_SECONDS=90`，由 `agents/workflow.py` 的常量统一提供。
 
 ### 3.3 E1 对照
@@ -177,7 +190,7 @@ flowchart TB
 - **工具审计**：每次工具执行尝试生成 `ToolAudit`（`call_id`、`tool`、`status`、`code`、`elapsed_ms`、`evidence_id`、`execution_key`、`attempt`、`reused`）。E2 中 `execution_key` 由线程、run、快照、工具名和参数哈希得到，执行尝试写入 `enterprise_agent.attempts`；成功证据同时保存，供恢复复用。`authorize_task` 的权限拒绝记录只出现在报告的 `audit` 中，不写 `attempts`。E1 只把审计放在返回的 `AgentReport` 中，不落库。
 - **报告持久化**：E2 在 `report_agent` 后由 `SessionService` 调用 `SessionStore.save_report` 写入 `enterprise_agent.runs.report`；LangGraph 检查点由 `SessionStore.checkpointer` 使用 `PostgresSaver` 写入 `enterprise_agent` schema；`/readyz` 在启用会话时检查 `enterprise_agent.runs` 与 `enterprise_agent.checkpoints`。
 - **原文回查**：`GET /agent/sources/{document_id}/{version_id}/{unit_id}` → `BusinessTools.policy_source` → `RAGService.store.source`；校验 passage 哈希与“盘点异常”标题，再返回原文切片。该路由使用 `authenticate` 校验角色，不按线程 owner 再隔离；`/agent/demo/policy` 仅 `analyst` 可写入演示制度。
-- **记忆**：`MemoryService` 使用 `SQLiteMemoryStore`（默认 `runs/enterprise-memory/<app_id>.sqlite3`）；E2 的 working 上下文来自 `SessionStore.working_memory`（最近三条已完成 run），episodic/semantic 由 `MemoryService.context` 检索；E2 在报告保存后通过 `_record_memory` 写入，E1 的 `/agent/tasks` 路径仅在 `completed` / `partial` 时写入。
+- **记忆**：`enable_memory=True` 时 `api.py` 构造 `MemoryService` 并注册 `/agent/memories*` 路由；`MemoryService` 使用 `SQLiteMemoryStore`（默认 `runs/enterprise-memory/<app_id>.sqlite3`）持久化 episodic/semantic。working 层并非 SQLite：`SessionStore.memory(conn, thread)` 直接读取该线程最近 3 条 `report IS NOT NULL` 的 runs（不限 `completed` 状态），`SessionService._memory_context` 把该结果直接传给 `MemoryService.context(working=...)`；API 记忆路由则经 `working_loader` 调用 `SessionStore.working_memory(owner, thread)` 包装入口（先由 `_role` 校验归属与角色）。E2 在报告保存后通过 `_record_memory` 写入，E1 的 `/agent/tasks` 路径仅在 `completed` / `partial` 时写入。
 - **日志**：`/agent/tasks` 与 `/agent/tool-query` 在 API 层记录结构化日志；会话路由的审计主要落在数据库与检查点，API 层未提供同等结构化日志（见风险项）。
 - **评测证据**：`evaluate.py` 的 `_score` 要求同一条 `ok` 审计同时匹配 `evidence_id` 与正确工具名（EA-031）；`evaluate_reliability.py` 的 E2 组直接调用真实会话路由，E1 组调用 `/agent/tasks`。
 
@@ -203,7 +216,7 @@ flowchart TB
 已核对仓库内求职材料 `career/resume-sections.md`、`career/resume-sections.tex` 与 `career/interview-bank.md` 中与 EnterpriseAgent 相关的表述：
 
 - “LangGraph 编排 Supervisor、Data、Knowledge、Report 四角色受控流程”——与 canonical E2 一致；建议在口头/PPT 追问时说明这是服务端受控节点，不是四个自主协商 Agent，也不是 032 的 `route` / `execute` / `review` 实验。
-- “只读 SQL、白名单库存 API 和授权制度检索”——与 canonical `BusinessTools` 一致；canonical SQL 是固定只读模板（`sales_summary` / `inventory_status`），不是 031 的 Text2SQL `business_sql`。若简历或 PPT 写到“Text2SQL / schema linking”，应明确归属 031/032 实验层。
+- “只读 SQL、白名单库存 API 和授权制度检索”——与 canonical `BusinessTools` 一致；canonical 的 `sales_summary` 走 `SalesRepository` 固定只读 SQL 模板并返回 `SQLEvidence`，`inventory_status` 走 `InventoryClient` 白名单 HTTP 并返回 `APIEvidence`，二者都不是 031 的 Text2SQL `business_sql`。若简历或 PPT 写到“Text2SQL / schema linking”，应明确归属 031/032 实验层。
 - “PostgreSQL 检查点与执行记录支持会话中断恢复”——与 canonical E2 的 `threads` / `runs` / `attempts` + `PostgresSaver` 一致。
 - “单智能体保留作对照”——与 `/agent/tasks`（E1）一致。
 - “V1.0 历史验收 90 项常规测试、11/11 端到端、6/6 双库恢复”——是历史 V1.0 验收数字，不是本卡重跑结果；保留“历史验收记录”限定，不外推为当前全量回归。
