@@ -183,6 +183,7 @@ flowchart TB
 - 默认 `tool_calling=None`：`ui.py`、`compose.release.yaml` 的 `--factory` 启动、`api.py` 的默认工厂路径均不会暴露该路由。
 - 该层使用 `tool_calling` 自己的工具名与契约：`knowledge_search`、`business_sql`（Text2SQL）；与 canonical 的 `sales_summary`、`inventory_status`、`warehouse_policy` 不是同一组工具，也不产生 `AgentReport` 或证据绑定。
 - `tool_calling/factory.py` 提供 `build_tool_calling_agent` 组装辅助，但当前 `api.py`、`evaluate.py`、`evaluate_reliability.py` 均未调用它；`tool_calling/evaluate.py` 与 `orchestration/evaluate.py` 各自显式组装。
+- EA-033 已定版 Text2SQL 走独立评测路线、不接入 canonical E2；降级理由、实际审计边界与专项证据见 [EA-033 Text2SQL 与 canonical 主链路边界](ea-033-text2sql-mainline.md)。
 
 ### 3.5 独立实验：`orchestration/`
 
