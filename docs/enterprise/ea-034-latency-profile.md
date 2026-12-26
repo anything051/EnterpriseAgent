@@ -1,9 +1,9 @@
 # EA-034 延迟 profile 与优化评估（先 profile，不实施优化）
 
-> 分支：`sol/ea-034-latency-profile`  
-> 基准：`6e2e739ec30325b0dcf5ba4de27df97b78dd042f`（EA-033 候选；父链 `973e4a5 → b9e0448 → caa3a70 → 72e7c25 → 6e2e739`）  
-> 日期：2026-12-26  
-> 范围：仅新增本 profile 文档与 `tests/unit/test_latency_profile.py`；不改产品代码、评测归档、依赖、锁文件或数据；不跑 holdout；不接真实模型或外部服务。  
+> 分支：`sol/ea-034-latency-profile`
+> 基准：`6e2e739`（EA-033 候选；父链 `973e4a5 → b9e0448 → caa3a70 → 72e7c25 → 6e2e739`）
+> 日期：2026-12-26
+> 范围：仅新增本 profile 文档与 `tests/unit/test_latency_profile.py`；不改产品代码、评测归档、依赖、锁文件或数据；不跑 holdout；不接真实模型或外部服务。
 > 贡献归属：AI 按任务卡完成归档核对、profile、专项测试与本地验证；用户确认任务范围与安全红线，尚未亲自复核或复现。
 
 ## 1. 结论
@@ -31,7 +31,7 @@
 | `docs/evaluation_runs/enterprise/enterprise-dev-20261120/` | `enterprise-dev-v0.5.0`，代码 `314a6d94` | E0、E1 | 每组 5 例：4 个业务任务 + 1 个权限拒绝；E0/E1 交替顺序、单 worker 顺序执行 | `report.md`、`metrics.json`、`samples.jsonl`、`config.json` |
 | `docs/evaluation_runs/enterprise/enterprise-reliability-20261120/` | `enterprise-reliability-dev-v0.6.0`，代码 `b2f2452a` | E1、E2、E2-no-retry | E1/E2 各 7 例：4 个常规任务 + 2 个库存故障任务 + 1 个权限拒绝；E2-no-retry 仅 2 个故障任务 | `report.md`、`metrics.json`、`samples.jsonl`、`config.json` |
 
-两组归档的共同配置：Chat `qwen3.5:9b`（Ollama），Embedding `nomic-embed-text:latest`，业务快照 `qh-2026-06-v1`，`max_model_calls=3`，`max_tool_calls=6`，`wall_budget_s=90`。E2 每组一个 thread；E1 为无状态 `/agent/tasks` 对照。
+两组归档的模型、嵌入与业务快照一致：Chat `qwen3.5:9b`（Ollama），Embedding `nomic-embed-text:latest`，业务快照 `qh-2026-06-v1`。预算数值相同但配置键结构不同：`enterprise-dev-20261120/config.json` 在顶层使用 `max_model_calls=3`、`max_tool_calls=6`、`wall_budget_s=90`；`enterprise-reliability-20261120/config.json` 将其放在 `budgets` 对象内，键为 `budgets.model_calls=3`、`budgets.tool_calls=6`、`budgets.wall_seconds=90`（该文件没有对应的顶层 `max_*` 或 `wall_budget_s` 字段）。可靠性运行在 case×group 循环内为每个样本新建 thread（`evaluate_reliability.run` 中 `POST /agent/threads` 位于 `start = perf_counter()` 之前），因此 E2 共 7 个样本（含 1 个权限拒绝），6 个非拒绝样本计入分位；E2-no-retry 共 2 个故障样本（均计入分位），也各自新建 thread；样本之间不共享 thread，不能据此推断多轮共享历史（multi-turn）场景的性能。E1 为无状态 `/agent/tasks` 对照。
 
 ### 2.3 036 可观测性负载归档（不同管线，不可移作 E2 分段）
 
@@ -55,7 +55,7 @@
 
 - 单位均为毫秒（ms）。`workflow._ms`、`response_ms` 与 `report.elapsed_ms` 记录时已保留 2 位小数；`p50_ms` 在汇总时再次 `round(median, 2)`，`p95_ms` 取排序后的样本原值（已为 2 位小数）。
 - 统计实现位置：`evaluate.summarize`（`src/enterprise_rag/apps/enterprise_agent/evaluate.py:143-158`）与 `evaluate_reliability.summarize`（`src/enterprise_rag/apps/enterprise_agent/evaluate_reliability.py:143-161`）。
-- `http_error` 行在代码中会令 `elapsed_ms=None` 并被排除出延迟列表；本轮两份归档均无 `http_error` 行。
+- `http_error` 排除仅适用于 dev 的 `elapsed_ms` 非空过滤：`evaluate._score` 在 `report is None` 时记 `status="http_error"`、`elapsed_ms=None`，`evaluate.summarize` 以 `score["elapsed_ms"] is not None` 过滤延迟列表。可靠性脚本口径不同：`evaluate_reliability.summarize` 直接对非 `denied` 样本的 `response_ms` 取分位，不按 `http_error` 或空值过滤（`response_ms` 在请求返回后立即计时，即使 HTTP 错误也会计入）。本轮两份归档实测均无 HTTP 错误（26 条样本 `http_status` 全为 200），上述差异只区分代码口径与历史现象，不改变当前归档数字。
 - `E2-no-retry` 的 n=2：P50 为两值均值（`(24950.04+29219.91)/2` 四舍五入为 `27084.97`），P95 最近秩取第 2 个值 `29219.91`。
 
 ### 3.2 逐例延迟（非拒绝样本，按归档 `samples.jsonl` 复算）
@@ -118,7 +118,7 @@
 
 ### 5.1 现有机制（不重复实现）
 
-- **E1 无状态链路**（`src/enterprise_rag/apps/enterprise_agent/agents/workflow.py:176-179`）：`_authorized_arguments` 在 `name in results` 时抛出 `ToolFailure("already_obtained")`，同一运行内不会对同一工具重复执行；结果字典按工具名保存。
+- **E1 无状态链路**（`src/enterprise_rag/apps/enterprise_agent/agents/workflow.py:173-178,192-205`）：`_authorized_arguments` 在 `name in results` 时抛出 `ToolFailure("already_obtained")`，但 `results[name] = evidence` 只在工具成功返回时写入；工具失败（`ToolFailure`）不会写入 `results`，因此 `already_obtained` 仅拦截已获成功结果的工具，不能理解为同一运行内任何同名调用都不会再执行（失败后的同名调用仍可再次执行）。
 - **E2 会话链路**（`src/enterprise_rag/apps/enterprise_agent/agents/sessions.py:163-211,220-232`）：
   - `execute` 在 `name in state["evidence"]` 时抛出 `ToolFailure("already_obtained")`；
   - `_journaled` 以 `execution_key = sha256(json([thread, run, SNAPSHOT, tool, args], sort_keys=True))` 查询 `attempts`；仅当该行已有 `evidence` 时直接复用（`reused=True`），不再执行工具；
