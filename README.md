@@ -3,7 +3,7 @@
 可信 RAG 核心为本科毕设 **CourseRAG** 和 2027 届春招项目 **EnterpriseAgent** 共用。两个应用有各自的入口、作用域、演示数据和评测。
 
 - **CourseRAG V0.4** 提供课程目录、材料版本、可信问答、PDF 原文高亮及开发评测归档导出。[CourseRAG 启动与演示](docs/course_rag_demo.md)
-- **EnterpriseAgent V0.6** 使用 LangGraph 协调主管、数据、知识与报告四个角色，持续保存会话及已验证的只读工具结果。单智能体保留作对照。[EnterpriseAgent 启动与演示](docs/enterprise_agent_demo.md)
+- **EnterpriseAgent V0.6** 的演示主线是 E2：企业 Streamlit 经 `/agent/threads` 持久会话调用 LangGraph 四角色受控流程，保存已验证的只读工具结果；`/agent/tasks` 的单智能体 E1 保留为对照，`/agent/tool-query` 仅在显式注入时注册，`orchestration/` 为独立实验。主链路归属见 [canonical 主链路](docs/enterprise/ea-032-canonical-mainline.md)。[EnterpriseAgent 启动与演示](docs/enterprise_agent_demo.md)
 
 共享 API 支持中文文本 PDF、UTF-8 Markdown、混合检索、可选本地重排、结构化引用和证据校验。
 
@@ -23,15 +23,16 @@ Core API (V0.1) ─────────────────────�
        → 结构化草稿 → 服务端绑定引用 → 支持 / 冲突 / 完整性审阅
        → 回答或拒答 + 原文定位 + 核验记录
 
-EnterpriseAgent：企业 Streamlit → 企业 API → LangGraph 四角色 / 持久会话
+EnterpriseAgent：企业 Streamlit → 企业 API → E2 持久会话（/agent/threads）/ LangGraph 四角色
   ├─ 知识工具 → 共享检索与引用绑定
-  └─ 数据工具 → 只读 SQL / 白名单库存 HTTP → 证据校验 → 报告
+  ├─ 数据工具 → 只读 SQL 模板 / 白名单库存 HTTP → 证据校验 → 报告
+  └─ 对照与实验：/agent/tasks（E1 单智能体）、/agent/tool-query（条件注入）、orchestration/（独立实验）
 
 评测：版本化语料 + 问题 / gold evidence → A–D 运行器
       → config / samples / metrics / failures → 报告与归档
 ```
 
-课程问答调用共享生成与审阅流程；企业知识工具获取文档证据，企业工作流组合并校验 SQL、API 和文档证据。Chat 与 Embedding 通过适配器连接 Ollama 或 OpenAI。架构细节见[模块与调用契约](docs/architecture.md)及[原文与证据契约](docs/data_design.md)。
+课程问答调用共享生成与审阅流程；企业知识工具获取文档证据，企业工作流组合并校验 SQL、API 和文档证据。EnterpriseAgent 的唯一演示主线为 E2 会话链路；E1 单智能体对照、条件注入的 `/agent/tool-query` 与独立的 `orchestration/` 实验不构成第二条主线，归属与调用关系见 [EA-032 canonical 主链路](docs/enterprise/ea-032-canonical-mainline.md)。Chat 与 Embedding 通过适配器连接 Ollama 或 OpenAI。架构细节见[模块与调用契约](docs/architecture.md)及[原文与证据契约](docs/data_design.md)。
 
 ## 快速开始：离线演示
 
@@ -190,7 +191,7 @@ uv run --locked python -m enterprise_rag.evaluation summarize "runs/$run_id"
 
 回答正确率以 72 道可回答题为分母；正确拒答和拒答原因准确率以 48 道应拒答题为分母；误拒答以 72 道可回答题为分母。引用支持率只统计可由 gold 规则判定的陈述。B/C/D 复用部分工作，延迟是实际测量阶段之和。两轮均为 development 运行，不能替代 holdout、人工复核或生产 SLA。[022 运行报告](docs/evaluation_runs/022-rag-abcd-schema/report.md) · [本地指标](docs/evaluation_runs/022-rag-abcd-schema/local/metrics.json) · [强模型指标](docs/evaluation_runs/022-rag-abcd-schema/strong/metrics.json)
 
-本地 D 相比本地 C 多正确拒答 20/48 题，同时可回答题正确数少 1/72、误拒答多 3/72；强模型 D 的拒答表现更高，但其提供方和模型版本不同。以上差异只描述这次小型 development 运行，不能作因果或泛化结论。旧版 10 题运行仍保留在 [历史报告](docs/evaluation_runs/course-dev-20261120/report.md)，不应与本表直接比较。其他历史开发结果：EnterpriseAgent E0/E1 成功任务分别为 1/4、4/4（[报告](docs/evaluation_runs/enterprise/enterprise-dev-20261120/report.md)）；E1/E2 为 4/6、5/6（[可靠性报告](docs/evaluation_runs/enterprise/enterprise-reliability-20261120/report.md)）；V1.0 固定端到端用例 11/11、恢复 6/6（[发布验收](docs/evaluation_runs/release/v1.0.0/report.md)）。这些小样本仅用于相应历史功能验收，不能外推总体效果或生产性能。
+本地 D 相比本地 C 多正确拒答 20/48 题，同时可回答题正确数少 1/72、误拒答多 3/72；强模型 D 的拒答表现更高，但其提供方和模型版本不同。以上差异只描述这次小型 development 运行，不能作因果或泛化结论。旧版 10 题运行仍保留在 [历史报告](docs/evaluation_runs/course-dev-20261120/report.md)，不应与本表直接比较。其他历史开发结果：EnterpriseAgent E0/E1 成功任务分别为 1/4、4/4（[报告](docs/evaluation_runs/enterprise/enterprise-dev-20261120/report.md)）；E1/E2 为 4/6、5/6（[可靠性报告](docs/evaluation_runs/enterprise/enterprise-reliability-20261120/report.md)）；V1.0 固定端到端用例 11/11、恢复 6/6（[发布验收](docs/evaluation_runs/release/v1.0.0/report.md)）。这些小样本仅用于相应历史功能验收，不能外推总体效果或生产性能。E0/E1/E2 的分组与路由归属见 [EA-032 canonical 主链路](docs/enterprise/ea-032-canonical-mainline.md)。
 
 可选 Ragas 在独立环境中复核既有回答，记录附加审阅用量。该命令只接受本机 Ollama，评分单列。运行前用实际目录替换示例中的 `runs/<运行ID>`。
 
@@ -228,5 +229,6 @@ RAG_RUN_LIVE=1 RAG_RERANKER_DIR=.rag-models/bge uv run --locked --extra rerank p
 - [开发路线图与验收门槛](docs/roadmap.md)
 - [数据与证据契约](docs/data_design.md)
 - [CourseRAG 与 EnterpriseAgent 评测协议](docs/evaluation.md)
+- [EnterpriseAgent canonical 主链路与模块归属](docs/enterprise/ea-032-canonical-mainline.md)
 - [开源调研与许可证](docs/open_source_references.md)
 - [开发与交接规范](docs/development_workflow.md)
