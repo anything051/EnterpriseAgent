@@ -149,12 +149,8 @@ DEFAULT_QUESTIONS = {
 }
 MEMORY_TIERS = {"working": "工作记忆", "episodic": "情景记忆", "semantic": "语义记忆"}
 MEMORY_KINDS = {"fact": "事实", "preference": "偏好"}
-MEMORY_REASON_LABELS = {
-    "expired": "已过期",
-    "superseded": "已被新事实替代",
-    "superseded_by_newer": "已有更新事实，本行保留",
-}
 MEMORY_STATE_KEY = "enterprise_memory"
+MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
 _MISSING = object()
 
 
@@ -289,27 +285,65 @@ def _memory_confidence(value) -> str:
     return f"{number:.2f}"
 
 
-def _memory_status(active, reason, valid_until: datetime | None, now: datetime) -> str:
-    expired = valid_until is not None and valid_until <= now
+def _memory_thread_matches(thread_id, current_thread) -> bool:
+    return (
+        _nonempty_str(thread_id)
+        and _nonempty_str(current_thread)
+        and thread_id == current_thread
+    )
+
+
+def _memory_validity(value) -> tuple[str, datetime | None, str]:
+    if value is _MISSING:
+        return "未知", None, "unknown"
+    if value is None:
+        return "未设置到期时间", None, "unset"
+    parsed = _parse_datetime(value)
+    if parsed is None:
+        return "未知", None, "unknown"
+    return f"至 {parsed.strftime('%Y-%m-%d %H:%M UTC')}", parsed, "dated"
+
+
+def _memory_state(
+    active, reason, valid_until: datetime | None, expiry_state: str, now: datetime,
+) -> tuple[str, str]:
+    expired = (
+        expiry_state == "dated"
+        and valid_until is not None
+        and valid_until <= now
+    )
+    if expired or reason == "expired":
+        return "已过期", "已过期"
     if not isinstance(active, bool):
-        return "状态未知"
+        return "状态未知", "原因未知"
     if active:
-        return "已过期" if expired else "有效"
-    if reason == "expired" or expired:
-        return "已过期"
+        if expiry_state == "unknown":
+            return "状态未知", "到期时间未知"
+        if isinstance(reason, str) and reason:
+            return "状态未知", "状态信息冲突"
+        return "有效", "未失效"
     if reason == "superseded":
-        return "已失效（被新事实替代）"
+        return "已失效（被新事实替代）", "已被新事实替代"
     if reason == "superseded_by_newer":
-        return "已失效（已有更新事实，本行保留）"
-    return "已失效"
+        return "已失效（已有更新事实，本行保留）", "已有更新事实，本行保留"
+    return "已失效（原因未知）", "原因未知"
 
 
-def _memory_reason(active, reason) -> str:
-    if active is True:
-        return "未失效"
-    if isinstance(reason, str) and reason in MEMORY_REASON_LABELS:
-        return MEMORY_REASON_LABELS[reason]
-    return "原因未知"
+def _memory_status(
+    active, reason, valid_until: datetime | None, now: datetime,
+    expiry_state: str | None = None,
+) -> str:
+    state = expiry_state or ("dated" if isinstance(valid_until, datetime) else "unset")
+    return _memory_state(active, reason, valid_until, state, now)[0]
+
+
+def _memory_reason(
+    active, reason, valid_until: datetime | None = None,
+    now: datetime | None = None,
+) -> str:
+    moment = now if isinstance(now, datetime) else datetime.now(timezone.utc)
+    state = "dated" if isinstance(valid_until, datetime) else "unset"
+    return _memory_state(active, reason, valid_until, state, moment)[1]
 
 
 def _memory_source(tier: str, current_thread: str | None, thread_id) -> str:
@@ -318,26 +352,22 @@ def _memory_source(tier: str, current_thread: str | None, thread_id) -> str:
         "episodic": "会话结束摘要",
         "semantic": "抽取的事实/偏好",
     }[tier]
-    has_thread = isinstance(thread_id, str) and bool(thread_id.strip())
     if tier == "working":
-        return base if current_thread else "任务记录"
-    if not has_thread:
+        return base if _memory_thread_matches(thread_id, current_thread) else "任务记录（归属未确认）"
+    if not _nonempty_str(thread_id):
         return f"{base}（来源会话未知）"
-    if isinstance(current_thread, str) and current_thread.strip():
-        if thread_id == current_thread:
-            return f"{base}（当前会话）"
+    if _memory_thread_matches(thread_id, current_thread):
+        return f"{base}（当前会话）"
+    if _nonempty_str(current_thread):
         return f"{base}（其他历史会话）"
     return f"{base}（本人历史会话）"
 
 
 def _memory_scope(tier: str, current_thread: str | None, thread_id) -> str:
-    has_thread = isinstance(thread_id, str) and bool(thread_id.strip())
-    is_current = (
-        has_thread and isinstance(current_thread, str) and bool(current_thread.strip())
-        and thread_id == current_thread
-    )
+    has_thread = _nonempty_str(thread_id)
+    is_current = _memory_thread_matches(thread_id, current_thread)
     if tier == "working":
-        return "当前会话 · 仅当前身份可见" if current_thread else "仅当前身份可见"
+        return "当前会话 · 仅当前身份可见" if is_current else "仅当前身份可见"
     if is_current:
         return "当前会话 · 仅当前身份可见"
     if has_thread:
@@ -345,51 +375,84 @@ def _memory_scope(tier: str, current_thread: str | None, thread_id) -> str:
     return "仅当前身份可见"
 
 
-def _memory_row(tier: str, raw, current_thread: str | None, now: datetime) -> dict:
+def _memory_raw_items(payload, tier: str, current_thread: str | None):
+    raw_items = payload.get(tier) if isinstance(payload, dict) else None
+    if not isinstance(raw_items, list):
+        return None
+    if tier == "working":
+        return [
+            raw for raw in raw_items
+            if isinstance(raw, dict)
+            and _memory_thread_matches(raw.get("thread_id"), current_thread)
+        ]
+    return raw_items
+
+
+def _memory_run_id(raw, current_thread: str | None, current_run_ids: set[str]) -> str | None:
+    if not isinstance(raw, dict) or not current_run_ids:
+        return None
+    if not _memory_thread_matches(raw.get("thread_id"), current_thread):
+        return None
+    run_id = raw.get("run_id")
+    if _nonempty_str(run_id) and run_id in current_run_ids:
+        return run_id
+    return None
+
+
+def _memory_row(
+    tier: str, raw, current_thread: str | None, now: datetime,
+    current_run_ids: set[str] | None = None,
+) -> dict:
     item = raw if isinstance(raw, dict) else {}
     thread_id = item.get("thread_id")
-    active = item.get("active", _MISSING)
-    active_value = active if isinstance(active, bool) else None
+    active_raw = item.get("active", _MISSING)
+    active_value = active_raw if isinstance(active_raw, bool) else None
     reason = item.get("invalidation_reason")
     valid_raw = item.get("valid_until", _MISSING)
-    valid_until = None
-    if valid_raw is _MISSING:
-        validity = "未知"
-    elif valid_raw is None:
-        validity = "未设置（长期有效）"
-    else:
-        valid_until = _parse_datetime(valid_raw)
-        validity = f"至 {valid_until.strftime('%Y-%m-%d %H:%M UTC')}" if valid_until else "未知"
+    validity, valid_until, expiry_state = _memory_validity(valid_raw)
+    status, reason_label = _memory_state(
+        active_value, reason, valid_until, expiry_state, now,
+    )
+    run_ids = current_run_ids or set()
     return {
         "tier": tier,
         "tier_label": MEMORY_TIERS[tier],
         "content": _memory_content(item.get("content")),
         "source": _memory_source(tier, current_thread, thread_id),
         "scope": _memory_scope(tier, current_thread, thread_id),
-        "status": _memory_status(active_value, reason, valid_until, now),
+        "status": status,
         "validity": validity,
-        "reason": _memory_reason(active_value, reason),
+        "reason": reason_label,
         "occurred_at": _format_datetime(item.get("occurred_at")),
         "created_at": _format_datetime(item.get("created_at")),
         "kind": _memory_kind(item.get("kind")),
         "confidence": _memory_confidence(item.get("confidence")),
+        "locatable": _memory_run_id(item, current_thread, run_ids) is not None,
     }
 
 
 def memory_sections(payload, *, current_thread: str | None = None,
-                    now: datetime | None = None) -> dict[str, dict]:
+                    now: datetime | None = None,
+                    current_run_ids=None) -> dict[str, dict]:
     """Return whitelisted, read-only memory rows grouped by the three tiers."""
     moment = now if isinstance(now, datetime) else datetime.now(timezone.utc)
     moment = moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
+    if isinstance(current_run_ids, (set, frozenset, list, tuple)):
+        run_ids = {value for value in current_run_ids if _nonempty_str(value)}
+    else:
+        run_ids = set()
     sections = {}
     for tier in ("working", "episodic", "semantic"):
-        raw_items = payload.get(tier) if isinstance(payload, dict) else None
-        if not isinstance(raw_items, list):
+        raw_items = _memory_raw_items(payload, tier, current_thread)
+        if raw_items is None:
             sections[tier] = {"known": False, "items": []}
             continue
         sections[tier] = {
             "known": True,
-            "items": [_memory_row(tier, raw, current_thread, moment) for raw in raw_items],
+            "items": [
+                _memory_row(tier, raw, current_thread, moment, run_ids)
+                for raw in raw_items
+            ],
         }
     return sections
 
@@ -944,6 +1007,14 @@ def _clear_evidence_state() -> None:
 
 def _clear_memory_state() -> None:
     st.session_state.pop(MEMORY_STATE_KEY, None)
+    st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
+
+
+def _clear_identity_state() -> None:
+    _clear_memory_state()
+    for key in ("enterprise_report", "enterprise_thread", "pending_thread", "pending_run", "report_token"):
+        st.session_state.pop(key, None)
+    _clear_state_with_prefixes("enterprise_run-", "source-", "trace-call-", "section-focus-")
 
 
 def _clear_thread_state() -> None:
@@ -1007,40 +1078,67 @@ def show_report(token: str, result: dict, scope: str | None = None) -> None:
 
 def _memory_error_message(error: Exception) -> str:
     message = str(error)
-    if "无权" in message:
+    if "无权" in message or "HTTP 403" in message:
         return "记忆读取失败：当前角色无权查看记忆。"
-    if "访问令牌无效" in message:
+    if "访问令牌无效" in message or "HTTP 401" in message:
         return "记忆读取失败：访问令牌无效。"
-    if "暂时无法连接" in message:
+    if "暂时无法连接" in message or "超时" in message or "timed out" in message.lower():
         return "记忆读取失败：记忆服务暂不可用。"
     if "HTTP 404" in message:
         return "记忆功能未启用或不可用。"
     return "记忆读取失败，未取得记忆内容。"
 
 
+def _memory_state_matches(state, identity: str, thread: str | None) -> bool:
+    return (
+        isinstance(state, dict)
+        and state.get("identity") == identity
+        and state.get("thread") == thread
+        and state.get("loaded") is True
+    )
+
+
 def _load_memory(token: str, identity: str, thread: str | None) -> dict:
-    cache = st.session_state.get(MEMORY_STATE_KEY)
-    if (isinstance(cache, dict) and cache.get("identity") == identity
-            and cache.get("thread") == thread and cache.get("loaded") is True):
-        return cache
+    _clear_memory_state()
     state = {"identity": identity, "thread": thread, "loaded": True, "payload": None, "error": None}
     params = {"include_inactive": "true"}
     if thread:
         params["thread_id"] = thread
     try:
-        state["payload"] = request(token, "GET", "/agent/memories", params=params)
-    except UIError as error:
+        payload = request(token, "GET", "/agent/memories", params=params)
+    except Exception as error:
         state["error"] = _memory_error_message(error)
-    except ValueError:
-        state["error"] = "记忆读取失败，未取得记忆内容。"
+    else:
+        if isinstance(payload, dict):
+            state["payload"] = payload
+        else:
+            state["error"] = "记忆数据未知。"
     st.session_state[MEMORY_STATE_KEY] = state
     return state
 
 
-def show_memory(token: str, identity: str, thread: str | None = None) -> None:
+def show_memory(
+    token: str, identity: str, thread: str | None = None,
+    runs: list[dict] | None = None,
+) -> None:
     st.subheader("记忆（只读）")
-    st.caption("仅展示当前身份可读取的记忆，不提供写入或删除入口。")
-    state = _load_memory(token, identity, thread)
+    st.caption("仅在明确点击后读取当前身份的记忆；本区不提供写入或删除入口。")
+    state = st.session_state.get(MEMORY_STATE_KEY)
+    if not _memory_state_matches(state, identity, thread):
+        _clear_memory_state()
+        state = None
+    if state is None:
+        st.caption("尚未读取。点击“加载记忆”按需读取；重绘或切换不会自动请求。")
+        st.button(
+            "加载记忆", key="memory-load", on_click=_load_memory,
+            args=(token, identity, thread),
+        )
+        return
+    label = "重试读取" if state.get("error") else "刷新记忆"
+    st.button(
+        label, key="memory-refresh", on_click=_load_memory,
+        args=(token, identity, thread),
+    )
     error = state.get("error")
     if error:
         if "未启用" in error:
@@ -1052,7 +1150,13 @@ def show_memory(token: str, identity: str, thread: str | None = None) -> None:
     if not isinstance(payload, dict):
         st.caption("记忆数据未知。")
         return
-    sections = memory_sections(payload, current_thread=thread)
+    current_run_ids = {
+        run["run_id"] for run in _as_list(runs)
+        if isinstance(run, dict) and _nonempty_str(run.get("run_id"))
+    }
+    sections = memory_sections(
+        payload, current_thread=thread, current_run_ids=current_run_ids,
+    )
     summary_parts = []
     for tier in ("working", "episodic", "semantic"):
         section = sections[tier]
@@ -1068,15 +1172,37 @@ def show_memory(token: str, identity: str, thread: str | None = None) -> None:
             st.caption(f"{label}：未知")
             continue
         if not section["items"]:
-            st.caption(f"{label}：暂无记录")
+            if tier == "working":
+                st.caption(f"{label}：暂无与当前会话匹配的记录")
+            else:
+                st.caption(f"{label}：暂无记录")
             continue
+        raw_items = _memory_raw_items(payload, tier, thread) or []
         st.markdown(f"**{label}** · {len(section['items'])} 条")
         for index, row in enumerate(section["items"], start=1):
+            raw = raw_items[index - 1] if index - 1 < len(raw_items) else None
             with st.container(border=True):
                 st.markdown(f"**{row['tier_label']}** · {row['status']}")
                 st.text(row["content"])
                 st.caption(f"来源：{row['source']} · 归属范围：{row['scope']}")
                 st.caption(f"有效期：{row['validity']} · 失效原因：{row['reason']}")
+                run_id = _memory_run_id(raw, thread, current_run_ids)
+                if row["locatable"] and run_id is not None:
+                    if st.button("定位来源运行", key=f"memory-locate-{tier}-{index}"):
+                        st.session_state[MEMORY_PENDING_RUN_KEY] = {
+                            "thread": thread,
+                            "run_id": run_id,
+                        }
+                        st.rerun()
+                elif tier in {"episodic", "semantic"}:
+                    if _memory_thread_matches(
+                        raw.get("thread_id") if isinstance(raw, dict) else None, thread,
+                    ):
+                        st.caption("来源运行无法确认，未提供定位入口。")
+                    else:
+                        st.caption("来源不属于当前会话，不可跨会话定位。")
+                else:
+                    st.caption("来源运行无法确认，未提供定位入口。")
                 with st.expander(f"记忆详情 · {row['tier_label']} {index}"):
                     st.caption(f"发生时间：{row['occurred_at']} · 记录时间：{row['created_at']}")
                     st.caption(f"类型：{row['kind']} · 置信度：{row['confidence']}")
@@ -1112,6 +1238,12 @@ def show_thread_runs(token: str, thread_id: str, runs: list[dict]) -> None:
             _clear_evidence_state()
             _clear_memory_state()
             st.session_state[key] = new
+    if pending_memory := st.session_state.pop(MEMORY_PENDING_RUN_KEY, None):
+        if (isinstance(pending_memory, dict)
+                and pending_memory.get("thread") == thread_id
+                and pending_memory.get("run_id") in by_id):
+            _clear_evidence_state()
+            st.session_state[key] = pending_memory["run_id"]
     chosen = st.selectbox(
         "会话记录", list(by_id), key=key,
         format_func=lambda identifier: f"{MODES[by_id[identifier]['task']['kind']]} · {identifier[:8]}",
@@ -1134,6 +1266,7 @@ def main() -> None:
         st.title("EnterpriseAgent")
         token = st.text_input("访问令牌", type="password")
         if not token:
+            _clear_identity_state()
             st.info("输入分析员或制度查阅令牌。")
             return
         try:
@@ -1141,10 +1274,7 @@ def main() -> None:
             role = profile["role"]
             identity = sha256(token.encode()).hexdigest()
             if st.session_state.get("report_token") != identity:
-                for key in ("enterprise_report", "enterprise_thread", "pending_thread", "pending_run"):
-                    st.session_state.pop(key, None)
-                _clear_memory_state()
-                _clear_state_with_prefixes("enterprise_run-", "source-", "trace-call-", "section-focus-")
+                _clear_identity_state()
                 st.session_state["report_token"] = identity
             threaded = profile.get("threads_enabled", False)
             thread = select_thread(token) if threaded else None
@@ -1152,16 +1282,27 @@ def main() -> None:
             if role == "analyst" and st.button("载入演示制度"):
                 request(token, "POST", "/agent/demo/policy")
                 st.success("演示制度已可检索。")
-        except UIError as error:
-            st.error(str(error))
+        except (UIError, KeyError, TypeError, ValueError) as error:
+            message = str(error) if isinstance(error, UIError) else "请求失败，未取得有效身份。"
+            if (not isinstance(error, UIError) or "访问令牌无效" in message
+                    or "无权" in message):
+                _clear_identity_state()
+            else:
+                _clear_memory_state()
+            st.error(message)
             return
 
     st.title("业务工作台")
     st.caption("青禾公司 · 合成业务快照")
     try:
         runs = request(token, "GET", f"/agent/threads/{thread}/runs") if thread else []
-    except UIError as error:
-        st.error(str(error))
+    except (UIError, ValueError) as error:
+        message = str(error) if isinstance(error, UIError) else "请求失败，未取得会话记录。"
+        if "访问令牌无效" in message or "无权" in message:
+            _clear_identity_state()
+        else:
+            _clear_memory_state()
+        st.error(message)
         return
     busy = any(run["report"] is None for run in runs)
     left, right = st.columns([1, 1.3], gap="large")
@@ -1210,7 +1351,7 @@ def main() -> None:
                 st.info("提交任务后查看报告、引用与工具调用记录。")
         except UIError as error:
             st.error(str(error))
-    show_memory(token, identity, thread if threaded else None)
+    show_memory(token, identity, thread if threaded else None, runs=runs)
 
 
 if __name__ == "__main__":
