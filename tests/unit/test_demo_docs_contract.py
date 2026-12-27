@@ -170,6 +170,31 @@ def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
     assert "正常演示不停止服务、不注入故障" in closing
 
 
+def test_demo_optional_sales_comparison_encore_preserves_three_minute_flow():
+    demo = _read(DEMO)
+    three_minute = _section(demo, "三分钟演示")
+    encore = _section(demo, "可选加演：同线程销售比较")
+
+    assert "三分钟排练预算" in three_minute
+    assert "2026-06-01" in three_minute and "华东" in three_minute
+    assert "2026-06-02" in three_minute and "华南" in three_minute
+
+    assert "不改变“三分钟演示”的两轮主流程与三分钟排练预算" in encore
+    assert "deepseek-v4.1-flash" in encore
+    assert "选择另一条历史记录" in encore
+    assert "不出差额（地区不同（华南 / 华东），只能比较同地区）" in encore
+    assert "2026-06-01 华南：1 笔订单，共 3 件，销售额 ¥300.00。" in encore
+    assert "比较口径：同地区 华南 · 2026-06-01 → 2026-06-02（后日减前日）。" in encore
+    assert "订单笔数 0 笔、件数 +3 件、金额 ¥180.00" in encore
+    assert "对应第 1 节「销售汇总」 / 第 1 条调用（sales_summary）" in encore
+    assert "安全库存对比：C300 · 可用量 10 · 安全库存 9 · 高于安全库存 1 · 固定快照 qh-2026-06-v1" in encore
+    assert "固定快照阈值比较，不作因果归因" in encore
+    assert "不推断趋势、库存变化或因果关系" in encore
+    assert "切换运行或身份会清空比较选择" in encore
+    assert "制度查阅令牌" in encore
+    assert "tests/unit/test_comparison_rehearsal.py" in demo
+
+
 def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
     demo = _read(DEMO)
     assert "销售汇总是按销售日期和地区聚合的字段" in demo
