@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from hashlib import sha256
 import os
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from dotenv import load_dotenv
@@ -333,6 +334,74 @@ def _available_quantity(on_hand, reserved):
             or isinstance(reserved, bool) or not isinstance(reserved, int)):
         return "未知"
     return max(on_hand - reserved, 0)
+
+
+def _valid_inventory_quantity(value) -> bool:
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= 100000
+    )
+
+
+def _inventory_endpoint_sku(endpoint) -> str | None:
+    if not isinstance(endpoint, str) or not endpoint.strip():
+        return None
+    try:
+        path = urlsplit(endpoint).path.rstrip("/")
+    except ValueError:
+        return None
+    prefix = "/inventory/"
+    if not path.startswith(prefix):
+        return None
+    sku = path[len(prefix):]
+    return sku if sku and "/" not in sku else None
+
+
+def _inventory_threshold_summary(item: dict, *, verified: bool = False) -> dict | None:
+    """Return a fixed-snapshot comparison only for a uniquely verified API item."""
+    if not verified or not isinstance(item, dict) or item.get("source_type") != "api":
+        return None
+    data = item.get("data")
+    if not isinstance(data, dict):
+        return None
+    sku = data.get("sku")
+    snapshot = item.get("snapshot")
+    if (
+        not _nonempty_str(sku)
+        or _inventory_endpoint_sku(item.get("endpoint")) != sku
+        or not _nonempty_str(snapshot)
+        or data.get("snapshot") != snapshot
+    ):
+        return None
+    on_hand = data.get("on_hand")
+    reserved = data.get("reserved")
+    safety_stock = data.get("safety_stock")
+    if not all(_valid_inventory_quantity(value) for value in (on_hand, reserved, safety_stock)):
+        return None
+    available = max(on_hand - reserved, 0)
+    difference = available - safety_stock
+    comparison = "低于" if difference < 0 else "高于" if difference > 0 else "等于"
+    return {
+        "SKU": sku,
+        "固定快照": snapshot,
+        "可用量": available,
+        "安全库存": safety_stock,
+        "安全库存差额（可用量−安全库存）": difference,
+        "阈值对比": comparison,
+    }
+
+
+def _inventory_threshold_caption(summary: dict) -> str:
+    difference = summary["安全库存差额（可用量−安全库存）"]
+    if difference == 0:
+        comparison = "等于安全库存"
+    else:
+        comparison = f"{summary['阈值对比']}安全库存 {abs(difference)}"
+    return (
+        f"安全库存对比：{summary['SKU']} · 可用量 {summary['可用量']} · "
+        f"安全库存 {summary['安全库存']} · {comparison} · 固定快照 {summary['固定快照']}"
+    )
 
 
 def _source_error_message(error: UIError) -> str:
@@ -867,7 +936,7 @@ def _add_derived_evidence_fields(kind: str, item: dict, fields: dict) -> dict:
     return fields
 
 
-def _show_evidence(token: str, item: dict, key_prefix: str) -> None:
+def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = False) -> None:
     if not isinstance(item, dict):
         st.caption("依据内容未知。")
         return
@@ -929,10 +998,23 @@ def _show_evidence(token: str, item: dict, key_prefix: str) -> None:
         source = dict(item)
         source["endpoint"] = item["endpoint"].split("?", 1)[0].split("#", 1)[0]
     fields = _add_derived_evidence_fields(kind, item, _pick_fields(source, spec))
+    inventory_summary = _inventory_threshold_summary(item, verified=verified)
+    if inventory_summary is not None:
+        business = fields.get("业务数据")
+        business = dict(business) if isinstance(business, dict) else {}
+        business["安全库存对比"] = inventory_summary
+        fields["业务数据"] = business
     if fields:
         st.json(fields, expanded=False)
     else:
         st.caption("业务字段缺失。")
+    if kind == "api":
+        if inventory_summary is None:
+            st.caption("安全库存对比：未形成肯定结论（依据未唯一绑定，或库存字段、数量、SKU、快照或接口不匹配）。")
+        else:
+            st.caption(_inventory_threshold_caption(inventory_summary))
+            st.caption("安全库存对比仅比较当前固定快照；不预测缺货、不生成采购量、不发起业务操作。")
+            st.caption("销售按日及地区汇总，库存按商品独立查询；低于阈值不等于账实不符，也不触发 24 小时差异登记制度。")
 
 
 def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
@@ -999,7 +1081,10 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
             kind = selected["evidence"].get("source_type")
             label = "对应依据" if selected_link and selected_link["matched"] else "引用依据（未确认唯一关联）"
             st.caption(f"{label}：{SOURCE_NAME.get(kind, '未知来源')}")
-            _show_evidence(token, selected["evidence"], f"{key_hash}-call-{selected['order']}")
+            _show_evidence(
+                token, selected["evidence"], f"{key_hash}-call-{selected['order']}",
+                verified=bool(selected_link and selected_link["matched"]),
+            )
         else:
             st.caption(f"未匹配到报告依据：{selected['match_reason']}")
 
@@ -1048,7 +1133,7 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) ->
                 for dup_index, item in enumerate(items, start=1):
                     kind = item.get("source_type") if isinstance(item, dict) else None
                     with st.expander(f"{SOURCE_NAME.get(kind, '未知来源')} · 重复记录 {dup_index}"):
-                        _show_evidence(token, item, f"{key_hash}-{index}-{dup_index}")
+                        _show_evidence(token, item, f"{key_hash}-{index}-{dup_index}", verified=False)
                 continue
             if link.get("matched"):
                 st.caption(f"关联工具调用：第 {link['call_order']} 条 · {link['tool']} · 成功")
@@ -1062,7 +1147,7 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) ->
             item = items[0]
             kind = item.get("source_type") if isinstance(item, dict) else None
             with st.expander(SOURCE_NAME.get(kind, "未知来源"), expanded=is_focused):
-                _show_evidence(token, item, f"{key_hash}-{index}")
+                _show_evidence(token, item, f"{key_hash}-{index}", verified=bool(link.get("matched")))
 
 
 def _show_execution_record(report: dict) -> None:
