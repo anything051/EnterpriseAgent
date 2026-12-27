@@ -3,7 +3,7 @@
 可信 RAG 核心为本科毕设 **CourseRAG** 和 2027 届春招项目 **EnterpriseAgent** 共用。两个应用有各自的入口、作用域、演示数据和评测。
 
 - **CourseRAG V0.4** 提供课程目录、材料版本、可信问答、PDF 原文高亮及开发评测归档导出。[CourseRAG 启动与演示](docs/course_rag_demo.md)
-- **EnterpriseAgent V0.6** 的演示主线是 E2：企业 Streamlit 经 `/agent/threads` 持久会话调用 LangGraph 四角色受控流程，保存已验证的只读工具结果；`/agent/tasks` 的单智能体 E1 保留为对照，`/agent/tool-query` 仅在显式注入时注册，`orchestration/` 为独立实验。主链路归属见 [canonical 主链路](docs/enterprise/ea-032-canonical-mainline.md)。[EnterpriseAgent 启动与演示](docs/enterprise_agent_demo.md)
+- **EnterpriseAgent V0.6** 的演示主线是 E2：企业 Streamlit 经 `/agent/threads` 持久会话调用 LangGraph 四角色受控流程，保存已验证的只读工具结果；`/agent/tasks` 的单智能体 E1 保留为对照，`/agent/tool-query` 仅在显式注入时注册，`orchestration/` 为独立实验。主链路归属见 [canonical 主链路](docs/enterprise/ea-032-canonical-mainline.md)。[EnterpriseAgent 三分钟演示](docs/enterprise_agent_demo.md#三分钟演示) 与 [断网合成验证](docs/enterprise_agent_demo.md#断网合成验证) 说明真实按钮前置、重复提交与手动继续口径。
 
 共享 API 支持中文文本 PDF、UTF-8 Markdown、混合检索、可选本地重排、结构化引用和证据校验。
 
@@ -110,6 +110,22 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python scripts/demo_course_rag.py
 ~~~
 
 预检核对 PostgreSQL 17+、`course_rag` 数据库和目录表、pgvector、`rag.collections`、当前角色 `rag_app`、Ollama `qwen3.5:9b`、`bge-m3` 以及 1024 维 Embedding。服务固定绑定 `127.0.0.1`，默认端口为 `8001`，可用 `--port` 调整。`--preflight-only` 只检查环境，不会启动服务。
+
+### EnterpriseAgent 三分钟演示
+
+EnterpriseAgent 本地演示需要先按[主项目启动说明](#本地启动)启动 PostgreSQL，并准备本地 Chat/Embedding 与库存 HTTP 服务。实际按钮顺序、固定合成数据、只读核对与手动继续边界见 [EnterpriseAgent 三分钟演示](docs/enterprise_agent_demo.md#三分钟演示)。
+
+断网合成验证不启动模型、数据库或库存服务，只验证文档契约与现有内存替身工作台链路：
+
+~~~bash
+UV_CACHE_DIR=/tmp/uv-cache uv run --offline --locked --extra agent pytest -q \
+  tests/unit/test_demo_docs_contract.py \
+  tests/unit/test_workbench_reconcile.py \
+  tests/unit/test_workbench_resume.py \
+  tests/unit/test_workbench_scenarios.py
+~~~
+
+该路径使用合成数据与进程内替身，不代表真实模型、真实 PostgreSQL/库存服务或部署结果；验证边界见 [断网合成验证](docs/enterprise_agent_demo.md#断网合成验证)。
 
 ## 检索、重排与证据策略
 
