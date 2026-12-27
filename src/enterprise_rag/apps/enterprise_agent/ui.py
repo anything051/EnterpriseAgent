@@ -154,6 +154,7 @@ MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
 PENDING_SUBMIT_KEY = "enterprise_pending_submit"
 PENDING_UNRESOLVED_PHASES = frozenset({"uncertain", "not_found", "mismatch", "reconcile_failed"})
 PENDING_BLOCKING_PHASES = PENDING_UNRESOLVED_PHASES | {"incomplete"}
+PENDING_REPORT_PHASES = frozenset({"completed", "partial", "denied", "report_incomplete"})
 _MISSING = object()
 
 
@@ -244,17 +245,78 @@ def _nonempty_str(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def _valid_run_rows(runs) -> list[dict] | None:
+def _valid_task_shape(task) -> bool:
+    if not isinstance(task, dict):
+        return False
+    kind = task.get("kind")
+    if not isinstance(kind, str) or kind not in MODES:
+        return False
+    if "question" in task and not _nonempty_str(task["question"]):
+        return False
+    if ("day" in task and
+            (not isinstance(task["day"], str)
+             or task["day"] not in {"2026-06-01", "2026-06-02"})):
+        return False
+    if ("region" in task and
+            (not isinstance(task["region"], str)
+             or task["region"] not in {"华东", "华南"})):
+        return False
+    if ("sku" in task and
+            (not isinstance(task["sku"], str)
+             or task["sku"] not in {"A100", "B200", "C300"})):
+        return False
+    return True
+
+
+def _valid_report_shape(report) -> bool:
+    if not isinstance(report, dict) or not _nonempty_str(report.get("task_id")):
+        return False
+    status = report.get("status")
+    if not isinstance(status, str) or status not in STATUSES:
+        return False
+    if not _nonempty_str(report.get("stop_reason")):
+        return False
+    for key in ("sections", "evidence", "missing_tools", "audit", "agent_steps"):
+        if not isinstance(report.get(key), list):
+            return False
+    if any(not isinstance(tool, str) for tool in report["missing_tools"]):
+        return False
+    for key in ("model_calls", "dropped_calls", "retries", "reused_results"):
+        value = report.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return False
+    elapsed_ms = report.get("elapsed_ms")
+    if (isinstance(elapsed_ms, bool) or not isinstance(elapsed_ms, (int, float))
+            or elapsed_ms < 0):
+        return False
+    for key in ("input_tokens", "output_tokens"):
+        value = report.get(key)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+        ):
+            return False
+    return True
+
+
+def _valid_run_rows(runs, *, expected_run_id: str | None = None) -> list[dict] | None:
     if not isinstance(runs, list):
         return None
+    seen_run_ids: set[str] = set()
     for row in runs:
-        if not isinstance(row, dict) or not _nonempty_str(row.get("run_id")):
+        if not isinstance(row, dict) or not {"run_id", "task", "report"} <= row.keys():
             return None
-        if not isinstance(row.get("task"), dict):
+        run_id = row["run_id"]
+        if not _nonempty_str(run_id) or run_id in seen_run_ids:
             return None
-        report = row.get("report")
-        if report is not None and not isinstance(report, dict):
+        seen_run_ids.add(run_id)
+        if not _valid_task_shape(row["task"]):
             return None
+        report = row["report"]
+        if report is not None:
+            if not _valid_report_shape(report):
+                return None
+            if expected_run_id is not None and report.get("task_id") != run_id:
+                return None
     return runs
 
 
@@ -1130,7 +1192,7 @@ def _reconcile_pending_submit(identity: str, thread: str | None, runs: list[dict
         return None
     if thread is None or state.get("thread") != thread:
         return state
-    if _valid_run_rows(runs) is None:
+    if _valid_run_rows(runs, expected_run_id=state.get("run_id")) is None:
         state["phase"] = "reconcile_failed"
         st.session_state[PENDING_SUBMIT_KEY] = state
         return state
@@ -1143,10 +1205,17 @@ def _reconcile_pending_submit(identity: str, thread: str | None, runs: list[dict
         phase = "not_found"
     elif not _task_matches_payload(match.get("task"), state.get("payload")):
         phase = "mismatch"
-    elif match.get("report") is None:
-        phase = "incomplete"
     else:
-        phase = "completed"
+        report = match.get("report")
+        if report is None:
+            phase = "incomplete"
+        else:
+            phase = {
+                "completed": "completed",
+                "partial": "partial",
+                "denied": "denied",
+                "incomplete": "report_incomplete",
+            }[report["status"]]
     state["phase"] = phase
     st.session_state[PENDING_SUBMIT_KEY] = state
     return state
@@ -1173,6 +1242,12 @@ def _show_pending_submit(pending: dict) -> None:
     )
     if phase == "completed":
         st.success("已核对到本次提交在服务端生成的报告，未新建运行。")
+    elif phase in {"partial", "denied", "report_incomplete"}:
+        report_status = "incomplete" if phase == "report_incomplete" else phase
+        st.warning(
+            "已核对到本次提交在服务端生成的报告，"
+            f"实际状态：{STATUSES[report_status]}。未新建运行。"
+        )
     elif phase == "incomplete":
         st.warning("本次提交已在服务端创建但尚未完成。已禁止新提交；如需继续，请手动点击“继续任务”。")
     elif phase == "not_found":
@@ -1184,9 +1259,9 @@ def _show_pending_submit(pending: dict) -> None:
     else:
         st.warning("提交结果未确认。未自动重新提交或恢复，请手动刷新核对。")
     error = pending.get("error")
-    if phase != "completed" and isinstance(error, str) and error:
+    if phase not in PENDING_REPORT_PHASES and isinstance(error, str) and error:
         st.caption(f"最近一次错误：{error}")
-    if phase != "completed":
+    if phase not in PENDING_REPORT_PHASES:
         refresh_col, exit_col = st.columns(2)
         if refresh_col.button("刷新核对", key=f"pending-refresh-{run_short}"):
             st.rerun()
@@ -1435,7 +1510,7 @@ def show_thread_runs(
         if not located_memory and st.session_state.get(key) != pending_run:
             _clear_evidence_state()
             st.session_state[key] = pending_run
-        if pending.get("phase") == "completed":
+        if pending.get("phase") in PENDING_REPORT_PHASES:
             _clear_pending_submit()
     chosen = st.selectbox(
         "会话记录", list(by_id), key=key,
@@ -1504,7 +1579,9 @@ def main() -> None:
             _show_pending_submit(pending)
         return
     if threaded and thread is not None:
-        valid_runs = _valid_run_rows(runs)
+        pending_existed = _pending_submit_for(identity, thread)
+        expected_run_id = pending_existed.get("run_id") if pending_existed is not None else None
+        valid_runs = _valid_run_rows(runs, expected_run_id=expected_run_id)
         if valid_runs is None:
             message = "服务端运行记录格式无法确认，提交结果仍不确定。"
             st.error(message)
@@ -1516,9 +1593,8 @@ def main() -> None:
                 _show_pending_submit(pending)
             return
         runs = valid_runs
-    pending_existed = (
-        _pending_submit_for(identity, thread) if threaded and thread is not None else None
-    )
+    else:
+        pending_existed = None
     pending = _reconcile_pending_submit(identity, thread, runs) if threaded else None
     blocked = pending is not None and pending.get("phase") in PENDING_BLOCKING_PHASES
     busy = any(run["report"] is None for run in runs) or blocked
@@ -1573,7 +1649,7 @@ def main() -> None:
             if threaded and thread:
                 if pending is not None:
                     _show_pending_submit(pending)
-                if pending is None or pending.get("phase") in {"incomplete", "completed"}:
+                if pending is None or pending.get("phase") in PENDING_REPORT_PHASES | {"incomplete"}:
                     show_thread_runs(token, thread, runs, pending=pending)
             elif result := st.session_state.get("enterprise_report"):
                 show_report(token, result, scope="single")

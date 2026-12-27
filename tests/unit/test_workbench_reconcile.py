@@ -10,6 +10,8 @@ read-only GET reconciliation and never automatically re-submits or resumes.
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 from fastapi.testclient import TestClient
 import httpx
 import json
@@ -123,6 +125,40 @@ def _snapshot(harness: WorkbenchHarness, injector: _FaultInjector) -> dict:
 
 def _labels(app) -> list[str]:
     return [button.label for button in app.button]
+
+
+def _real_runs(harness: WorkbenchHarness, thread_id: str) -> list[dict]:
+    response = harness.client.get(
+        f"/agent/threads/{thread_id}/runs",
+        headers={"Authorization": f"Bearer {ANALYST_TOKEN}"},
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def _mutate_missing_report(runs: list[dict]) -> None:
+    runs[0].pop("report")
+
+
+def _mutate_empty_task(runs: list[dict]) -> None:
+    runs[0]["task"] = {}
+
+
+def _mutate_unknown_task_kind(runs: list[dict]) -> None:
+    runs[0]["task"]["kind"] = "unknown"
+
+
+def _mutate_empty_report(runs: list[dict]) -> None:
+    runs[0]["report"] = {}
+
+
+def _mutate_wrong_owner_report(runs: list[dict]) -> None:
+    task_id = runs[0]["report"]["task_id"]
+    runs[0]["report"]["task_id"] = task_id[:-1] + ("0" if task_id[-1] != "0" else "1")
+
+
+def _mutate_duplicate_run_id(runs: list[dict]) -> None:
+    runs.append(deepcopy(runs[0]))
 
 
 def test_put_unknown_not_committed_stays_uncertain_refresh_and_safe_exit(harness, monkeypatch):
@@ -698,4 +734,167 @@ def test_reconcile_invalid_read_stays_uncertain_and_recovers(harness, monkeypatc
     assert "已核对到本次提交在服务端生成的报告，未新建运行。" in text
     assert next(box for box in app.selectbox if box.label == "会话记录").value == run_id
     assert SALES_TEXT in text and STOCK_TEXT in text
+    assert _snapshot(harness, injector) == baseline
+
+
+def test_valid_run_rows_distinguishes_missing_report_from_explicit_null():
+    pytest.importorskip("streamlit")
+    from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
+
+    row = {
+        "run_id": "run-explicit-null",
+        "task": {"kind": "overview"},
+        "report": None,
+    }
+    assert workbench_ui._valid_run_rows([row]) == [row]
+
+    missing = dict(row)
+    missing.pop("report")
+    assert workbench_ui._valid_run_rows([missing]) is None
+
+    completed = {
+        **row,
+        "report": {
+            "task_id": row["run_id"],
+            "status": "completed",
+            "stop_reason": "done",
+            "sections": [],
+            "evidence": [],
+            "missing_tools": [],
+            "audit": [],
+            "model_calls": 0,
+            "dropped_calls": 0,
+            "elapsed_ms": 0.0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "agent_steps": [],
+            "retries": 0,
+            "reused_results": 0,
+        },
+    }
+    assert workbench_ui._valid_run_rows([completed]) == [completed]
+
+    bad_day = deepcopy(completed)
+    bad_day["task"]["day"] = []
+    assert workbench_ui._valid_run_rows([bad_day]) is None
+
+    bad_status = deepcopy(completed)
+    bad_status["report"]["status"] = []
+    assert workbench_ui._valid_run_rows([bad_status]) is None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        _mutate_missing_report,
+        _mutate_empty_task,
+        _mutate_unknown_task_kind,
+        _mutate_empty_report,
+        _mutate_wrong_owner_report,
+        _mutate_duplicate_run_id,
+    ],
+    ids=[
+        "missing-report",
+        "empty-task",
+        "unknown-task-kind",
+        "empty-report",
+        "wrong-owner-report",
+        "duplicate-run-id",
+    ],
+)
+def test_reconcile_rejects_mutated_real_read_and_recovers_once(
+    harness, monkeypatch, mutate,
+):
+    injector = _FaultInjector(harness).install(monkeypatch)
+    injector.put_mode = "commit_then_raise"
+    app = harness.open_app()
+    _login_overview(app, OVERVIEW_QUESTION)
+    _click(app, "生成报告")
+    assert not app.exception
+    assert len(injector.put_attempts) == 1
+    assert len(harness.store.runs) == 1
+    thread_id = injector.put_attempts[0]["path"].split("/")[3]
+    run_id = injector.put_attempts[0]["path"].split("/")[5]
+    baseline = _snapshot(harness, injector)
+    baseline_thread_posts = len(harness.requests("POST", "/agent/threads"))
+    baseline_memory_gets = len(harness.requests("GET", "/agent/memories"))
+
+    runs = _real_runs(harness, thread_id)
+    assert len(runs) == 1 and runs[0]["run_id"] == run_id
+    mutate(runs)
+    injector.get_runs_override = httpx.Response(200, json=runs)
+
+    for _ in range(2):
+        app.run() if _ == 0 else _click(app, "刷新核对")
+        assert not app.exception
+        assert "服务端运行记录格式无法确认" in _error_text(app)
+        text = _all_text(app)
+        assert "读取服务端运行记录失败，提交结果仍不确定" in text
+        assert "刷新核对" in _labels(app)
+        assert "放弃本次提交" in _labels(app)
+        assert "继续任务" not in _labels(app)
+        assert "生成报告" not in _labels(app)
+        assert SALES_TEXT not in text and STOCK_TEXT not in text
+        assert _snapshot(harness, injector) == baseline
+        assert len(harness.requests("POST", "/agent/threads")) == baseline_thread_posts
+        assert len(harness.requests("GET", "/agent/memories")) == baseline_memory_gets
+
+    injector.get_runs_override = None
+    _click(app, "刷新核对")
+    assert not app.exception and not app.error
+    text = _all_text(app)
+    assert "已核对到本次提交在服务端生成的报告，未新建运行。" in text
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == run_id
+    assert SALES_TEXT in text and STOCK_TEXT in text
+    assert _snapshot(harness, injector) == baseline
+    assert len(harness.requests("POST", "/agent/threads")) == baseline_thread_posts
+    assert len(harness.requests("GET", "/agent/memories")) == baseline_memory_gets
+
+    app.run()
+    assert not app.exception and not app.error
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == run_id
+    assert SALES_TEXT in _all_text(app) and STOCK_TEXT in _all_text(app)
+    assert _snapshot(harness, injector) == baseline
+
+
+@pytest.mark.parametrize(
+    ("status", "stop_reason", "expected"),
+    [
+        ("partial", "missing_evidence", "已取得部分结果"),
+        ("denied", "permission_denied", "当前角色无权执行"),
+    ],
+)
+def test_reconcile_displays_actual_terminal_report_status(
+    harness, monkeypatch, status, stop_reason, expected,
+):
+    injector = _FaultInjector(harness).install(monkeypatch)
+    injector.put_mode = "commit_then_raise"
+    app = harness.open_app()
+    _login_overview(app, OVERVIEW_QUESTION)
+    _click(app, "生成报告")
+    assert not app.exception
+    thread_id = injector.put_attempts[0]["path"].split("/")[3]
+    run_id = injector.put_attempts[0]["path"].split("/")[5]
+    baseline = _snapshot(harness, injector)
+
+    runs = _real_runs(harness, thread_id)
+    runs[0]["report"]["status"] = status
+    runs[0]["report"]["stop_reason"] = stop_reason
+    injector.get_runs_override = httpx.Response(200, json=runs)
+
+    app.run()
+    assert not app.exception and not app.error
+    text = _all_text(app)
+    assert f"实际状态：{expected}" in text
+    assert expected in text
+    assert "已完成" not in text
+    assert "刷新核对" not in _labels(app)
+    assert "继续任务" not in _labels(app)
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == run_id
+    assert _snapshot(harness, injector) == baseline
+
+    app.run()
+    assert not app.exception and not app.error
+    assert "本次提交核对" not in _all_text(app)
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == run_id
     assert _snapshot(harness, injector) == baseline
