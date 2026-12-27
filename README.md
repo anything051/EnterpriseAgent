@@ -120,6 +120,7 @@ EnterpriseAgent 本地演示需要先按[主项目启动说明](#本地启动)�
 ~~~bash
 uv run --offline --locked --extra agent pytest -q \
   tests/unit/test_demo_docs_contract.py \
+  tests/unit/test_demo_rehearsal.py \
   tests/unit/test_workbench_reconcile.py \
   tests/unit/test_workbench_resume.py \
   tests/unit/test_workbench_scenarios.py

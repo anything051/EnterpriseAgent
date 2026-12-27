@@ -135,15 +135,19 @@ def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
     assert "2026-06-01" in first and "华东" in first
     assert "首轮不展示库存" in first
     assert "独立库存快照参考" in first
-    assert "订单数 2 笔（匹配 2 笔 / 快照分母 2 笔）" in first
+    assert "订单数 2 笔（筛选命中 2 笔；全快照共 5 笔，不是全快照总分母）" in first
 
     assert "业务概览" in second and "2026-06-02" in second and "华南" in second
     assert "商品" in second and "C300" in second
     assert "实际订单商品为 C300" in second
     assert "B200 不属于这笔华南销售订单" in second
     assert "独立库存查询" in second
+    assert "订单数 1 笔（筛选命中 1 笔；全快照共 5 笔，不是全快照总分母）" in second
 
     assert "制度查阅令牌" in permission and "制度查阅" in permission
+    assert "若该身份尚无本人会话，侧栏不显示“当前会话”" in permission
+    assert "若已有本人会话，则只显示该身份自己的会话与记录" in permission
+    assert "不能一概假设“当前会话为空”" in permission
     assert "原分析员会话、报告与调用记录不可见" in permission
     assert "销售汇总、业务概览和库存快照入口不可见" in permission
     assert "重新输入分析员令牌" in permission
@@ -156,6 +160,7 @@ def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
     assert "加载记忆" in memory
     assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in memory
     assert "定位来源运行" in memory
+    assert "如首轮销售" in memory
     assert "不触发新提交、恢复或记忆写入" in memory
     assert "其他历史会话的记忆即使可列出，也不能跨会话定位" in memory
 
@@ -168,10 +173,15 @@ def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
 def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
     demo = _read(DEMO)
     assert "销售汇总是按销售日期和地区聚合的字段" in demo
-    assert "本页只给出固定查询的计数分母" in demo
+    assert "本页只给出固定查询的聚合计数与全快照订单总数" in demo
+    assert "全快照共 5 笔订单" in demo
+    assert "不是全快照总分母" in demo
     assert "不计算评测比率" in demo
-    assert "订单数 2 笔（匹配 2 笔 / 快照分母 2 笔）" in demo
-    assert "订单数 1 笔（匹配 1 笔 / 快照分母 1 笔）" in demo
+    assert "订单数 2 笔（筛选命中 2 笔；全快照共 5 笔，不是全快照总分母）" in demo
+    assert "订单数 1 笔（筛选命中 1 笔；全快照共 5 笔，不是全快照总分母）" in demo
+    assert "快照分母 2 笔" not in demo
+    assert "快照分母 1 笔" not in demo
+    assert "匹配 2 笔 / 快照 2 笔" not in demo
     assert "2026-06-02 华南实际订单商品为 C300" in demo
     assert "销售数字是聚合结果，不是界面返回的订单明细，也不是评测比率。" in demo
     assert "B200 不属于这笔华南销售订单" in demo
@@ -307,6 +317,7 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     expected_focused = _normalize_command(
         "uv run --offline --locked --extra agent pytest -q "
         "tests/unit/test_demo_docs_contract.py "
+        "tests/unit/test_demo_rehearsal.py "
         "tests/unit/test_workbench_reconcile.py "
         "tests/unit/test_workbench_resume.py "
         "tests/unit/test_workbench_scenarios.py"
@@ -329,6 +340,7 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     assert "不要求固定缓存目录" in demo_offline
     for path in (
         "tests/unit/test_demo_docs_contract.py",
+        "tests/unit/test_demo_rehearsal.py",
         "tests/unit/test_workbench_reconcile.py",
         "tests/unit/test_workbench_resume.py",
         "tests/unit/test_workbench_scenarios.py",
@@ -336,6 +348,11 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
         assert (ROOT / path).exists()
         assert path in readme
         assert path in demo
+    assert "以只读方式解析" in demo_offline
+    assert "空白查阅身份与已有本人会话两种条件" in demo_offline
+    assert "脱敏的预期/实际对照" in demo_offline
+    assert "不包含令牌、UUID 或长哈希" in demo_offline
+    assert "不当作浏览器、真实服务或时长实测" in demo_offline
     assert "RAG_RUN_LIVE=1" not in demo
     assert "skip 不计为通过" in readme
     assert "skip 不计为通过" in demo
