@@ -884,6 +884,34 @@ def _strict_sales_evidence(item: dict) -> tuple[tuple[sales_summary, SalesData] 
     return (params, values), None
 
 
+def _sales_missing_evidence_label(missing_tools) -> str | None:
+    if not isinstance(missing_tools, list):
+        return None
+    labels = []
+    for tool in missing_tools:
+        if not isinstance(tool, str):
+            continue
+        label = TOOL_NAMES[tool] if tool in TOOL_EVIDENCE_SOURCE else TOOL_NAMES["unknown"]
+        if label not in labels:
+            labels.append(label)
+    return "、".join(labels) if labels else None
+
+
+def _sales_report_state_label(report) -> str:
+    if report is None:
+        return "报告尚未生成"
+    if not isinstance(report, dict):
+        return "状态未知"
+    status = report.get("status")
+    if not isinstance(status, str) or status not in STATUSES:
+        return "状态未知"
+    if status == "partial":
+        missing = _sales_missing_evidence_label(report.get("missing_tools"))
+        if missing:
+            return f"{STATUSES[status]}（缺少依据：{missing}）"
+    return STATUSES[status]
+
+
 def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
     if not isinstance(run, dict):
         return None, "运行记录无效"
@@ -892,17 +920,23 @@ def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
         return None, "运行标识无效"
     task = run.get("task")
     report = run.get("report")
+    if report is None:
+        return None, "报告尚未生成"
     if not isinstance(report, dict):
-        return None, "报告未完成或尚未生成"
+        return None, "状态未知"
     if report.get("task_id") != run_id:
         return None, "运行与报告的任务标识不一致"
-    if report.get("status") != "completed":
-        return None, "报告未完成"
+    status = report.get("status")
+    if not isinstance(status, str) or status not in STATUSES:
+        return None, "状态未知"
+    if status != "completed":
+        return None, _sales_report_state_label(report)
     missing_tools = report.get("missing_tools")
     if missing_tools is not None and not isinstance(missing_tools, list):
         return None, "报告结构无效"
     if missing_tools:
-        return None, "报告未完成（缺少工具结果）"
+        missing = _sales_missing_evidence_label(missing_tools) or TOOL_NAMES["unknown"]
+        return None, f"{STATUSES[status]}但缺少依据：{missing}"
     if not isinstance(task, dict) or task.get("kind") not in {"sales", "overview"}:
         return None, "任务类型不是销售或业务概览"
     day = task.get("day")
@@ -1741,6 +1775,8 @@ def _sales_comparison_scope(identity: str, thread_id: str, current_run_id: str, 
 
 
 def _sales_comparison_option_label(run: dict) -> str:
+    if not isinstance(run, dict):
+        return "未知任务 · 范围未知 · 未知 · 状态未知"
     run_id = run.get("run_id") if isinstance(run, dict) else None
     task = run.get("task") if isinstance(run, dict) and isinstance(run.get("task"), dict) else {}
     report = run.get("report") if isinstance(run, dict) else None
@@ -1748,7 +1784,7 @@ def _sales_comparison_option_label(run: dict) -> str:
     day = task.get("day")
     region = task.get("region")
     scope = f"{day} {region}" if isinstance(day, str) and isinstance(region, str) else "范围未知"
-    state = "已完成" if isinstance(report, dict) and report.get("status") == "completed" else "未完成"
+    state = _sales_report_state_label(report)
     short_id = run_id[:8] if isinstance(run_id, str) and run_id else "未知"
     return f"{kind} · {scope} · {short_id} · {state}"
 

@@ -268,11 +268,11 @@ ANOMALY_REASONS = {
     "invalid_string": "销售数据不符合严格契约",
     "extra_data": "销售数据不符合严格契约",
     "extra_parameters": "销售查询参数不符合严格契约",
-    "incomplete": "报告未完成",
-    "missing_report": "报告未完成或尚未生成",
+    "incomplete": "已取得部分结果（缺少依据：销售汇总）",
+    "missing_report": "报告尚未生成",
     "wrong_task_kind": "任务类型不是销售或业务概览",
     "missing_task_day": "任务缺少有效销售日期或地区",
-    "current_incomplete": "当前记录：报告未完成",
+    "current_incomplete": "当前记录：已取得部分结果（缺少依据：销售汇总）",
 }
 
 
@@ -418,8 +418,8 @@ def test_sales_comparison_rejects_anomalies_without_difference(case, expected):
         ("missing_evidence", "未找到成功绑定的销售证据"),
         ("ambiguous_sql", "多条 SQL 证据"),
         ("invalid_negative", "销售数据不符合严格契约"),
-        ("incomplete", "报告未完成"),
-        ("missing_report", "报告未完成或尚未生成"),
+        ("incomplete", "已取得部分结果（缺少依据：销售汇总）"),
+        ("missing_report", "报告尚未生成"),
     ],
 )
 def test_apptest_anomalies_show_reason_and_never_a_difference(monkeypatch, case, expected):
