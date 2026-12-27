@@ -1,0 +1,136 @@
+{
+  "run_id": "ea-042-e2-timing-20261227",
+  "created_at": "2026-12-27T05:18:42.074645+00:00",
+  "scope": "offline synthetic same-run staged timing of the real E2 CoordinatedRun path; no real model, database, network, or holdout",
+  "dataset": "EA-040 synthetic overview task with fixed input and deterministic doubles",
+  "task": {
+    "kind": "overview",
+    "question": "合成 E2 分段计时核查",
+    "day": "2026-06-01",
+    "region": "华东",
+    "sku": "A100"
+  },
+  "groups": {
+    "normal": {
+      "label": "正常",
+      "injected_failures": [],
+      "expected_status": "completed",
+      "expected_stop_reason": "done",
+      "expected_sections": 3,
+      "expected_evidence": 3,
+      "expected_missing_tools": [],
+      "expected_retries": 0,
+      "expected_reused_results": 0,
+      "expected_planner_calls": 2,
+      "expected_tool_calls": 3,
+      "expected_tool_calls_total": 3
+    },
+    "transient": {
+      "label": "库存瞬态重试成功",
+      "injected_failures": [
+        "inventory_timeout"
+      ],
+      "expected_status": "completed",
+      "expected_stop_reason": "done",
+      "expected_sections": 3,
+      "expected_evidence": 3,
+      "expected_missing_tools": [],
+      "expected_retries": 1,
+      "expected_reused_results": 0,
+      "expected_planner_calls": 2,
+      "expected_tool_calls": 4,
+      "expected_tool_calls_total": 4
+    },
+    "permanent": {
+      "label": "库存永久失败部分报告",
+      "injected_failures": [
+        "inventory_invalid"
+      ],
+      "expected_status": "partial",
+      "expected_stop_reason": "missing_evidence",
+      "expected_sections": 2,
+      "expected_evidence": 2,
+      "expected_missing_tools": [
+        "inventory_status"
+      ],
+      "expected_retries": 0,
+      "expected_reused_results": 0,
+      "expected_planner_calls": 2,
+      "expected_tool_calls": 3,
+      "expected_tool_calls_total": 3
+    },
+    "resume": {
+      "label": "真正恢复（复用已成功证据）",
+      "injected_failures": [],
+      "expected_status": "completed",
+      "expected_stop_reason": "done",
+      "expected_sections": 3,
+      "expected_evidence": 3,
+      "expected_missing_tools": [],
+      "expected_retries": 0,
+      "expected_reused_results": 1,
+      "expected_planner_calls": 1,
+      "expected_tool_calls": 2,
+      "expected_tool_calls_total": 3
+    }
+  },
+  "resume_contract": "resume is measured separately: the first start is interrupted after the first tool evidence is persisted to the store and before the graph checkpoint is saved; the timed resume call must reuse that evidence without re-executing the tool and without a retry wait",
+  "retry_contract": "transient retry is a same-run tool retry inside _journaled: inventory_timeout fails once, sleep(RETRY_DELAY) is requested, and the second attempt succeeds with retries=1 and reused_results=0",
+  "budgets": {
+    "model_calls": 3,
+    "tool_calls": 6,
+    "wall_seconds": 90
+  },
+  "retry": {
+    "delay_seconds": 0.15,
+    "transient_codes": [
+      "interrupted",
+      "inventory_timeout",
+      "inventory_unavailable",
+      "sql_timeout"
+    ]
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before SessionService.start or SessionService.resume",
+    "end": "immediately after SessionService.start or SessionService.resume returns",
+    "covered_top_level_stages": [
+      "plan",
+      "execute",
+      "report"
+    ],
+    "covered_nested_stages": [
+      "planner",
+      "tool",
+      "retry_wait"
+    ],
+    "uncovered": [
+      "supervisor node",
+      "LangGraph scheduling and checkpoint writes",
+      "store prepare and save_report outside timed nodes",
+      "fixture construction before the timed window",
+      "Python GC and OS scheduling"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "tolerance_ms": 1.0,
+    "wall_clock_tolerance_ms": 100.0,
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "partition": "mutually exclusive top-level plan + execute + report + remainder = total; nested planner inside plan and tool/retry_wait inside execute are unioned, never added twice"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "langgraph": "1.2.23",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache uv sync --locked --offline --extra agent",
+    "network": false,
+    "base_short_sha": "e5e5de3"
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync python scripts/e2_timing.py --output docs/evaluation_runs/enterprise/ea-042-e2-timing-20261227 --samples 30 --warmup 3"
+}
