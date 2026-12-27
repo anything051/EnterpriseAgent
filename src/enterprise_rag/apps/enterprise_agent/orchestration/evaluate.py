@@ -49,6 +49,20 @@ def _outcomes(outcomes: list[ToolOutcome]) -> dict[str, list[ToolOutcome]]:
     return grouped
 
 
+def _matched_sql_outcome(case: dict[str, Any], outcomes: list[ToolOutcome]) -> ToolOutcome | None:
+    expected_rows = case.get("expected_rows")
+    if expected_rows is None:
+        return None
+    for outcome in outcomes:
+        if outcome.tool_name != "business_sql" or outcome.status != "ok":
+            continue
+        if not isinstance(outcome.data, dict):
+            continue
+        if _rows_match(outcome.data.get("rows"), expected_rows):
+            return outcome
+    return None
+
+
 def _evidence_checks(case: dict[str, Any], selected_tools: list[str],
                      outcomes: list[ToolOutcome]) -> dict[str, Any]:
     grouped = _outcomes(outcomes)
@@ -57,14 +71,7 @@ def _evidence_checks(case: dict[str, Any], selected_tools: list[str],
 
     sql_correct: bool | None = None
     if case.get("expected_rows") is not None:
-        business = grouped.get("business_sql", [])
-        sql_correct = False
-        for outcome in business:
-            if outcome.status != "ok" or not isinstance(outcome.data, dict):
-                continue
-            if _rows_match(outcome.data.get("rows"), case["expected_rows"]):
-                sql_correct = True
-                break
+        sql_correct = _matched_sql_outcome(case, outcomes) is not None
 
     knowledge_correct: bool | None = None
     if case.get("knowledge_terms"):
@@ -106,7 +113,9 @@ def _score_case(case: dict[str, Any], *, selected_tools: list[str], outcomes: li
                 refused: bool, refusal_reason: str | None, duration_ms: float,
                 model_calls: int, tool_calls: int) -> dict[str, Any]:
     checks = _evidence_checks(case, selected_tools, outcomes)
-    business = next((item for item in outcomes if item.tool_name == "business_sql"), None)
+    business = _matched_sql_outcome(case, outcomes)
+    if business is None:
+        business = next((item for item in outcomes if item.tool_name == "business_sql"), None)
     business_data = business.data if business is not None and isinstance(business.data, dict) else {}
     if case["answerable"]:
         end_to_end = bool(

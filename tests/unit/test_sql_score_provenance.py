@@ -91,7 +91,7 @@ def _result(sql: str, rows, *, attempts: int = 1, repair_count: int = 0) -> Text
     )
 
 
-def test_first_wrong_then_right_scores_correct_but_records_first_outcome():
+def test_first_wrong_then_right_scores_correct_and_records_matching_outcome():
     case = _case(expected_rows=[{"count": 3}])
     outcomes = [
         _sql_outcome("SELECT wrong", [{"count": 2}], call_id="call-a"),
@@ -102,12 +102,12 @@ def test_first_wrong_then_right_scores_correct_but_records_first_outcome():
 
     assert score["sql_execution_correct"] is True
     assert score["end_to_end_correct"] is True
-    assert score["sql"] == "SELECT wrong"
-    assert score["actual_rows"] == [{"count": 2}]
+    assert score["sql"] == "SELECT right"
+    assert score["actual_rows"] == [{"count": 3}]
     assert score["sql_attempts"] == 3
 
 
-def test_first_failed_then_right_scores_correct_and_records_failed_outcome():
+def test_first_failed_then_right_scores_correct_and_records_matching_outcome():
     case = _case(expected_rows=[{"count": 3}])
     outcomes = [
         _sql_outcome("SELECT broken", None, status="failed", error="sql_failed", call_id="call-a"),
@@ -118,8 +118,8 @@ def test_first_failed_then_right_scores_correct_and_records_failed_outcome():
 
     assert score["sql_execution_correct"] is True
     assert score["end_to_end_correct"] is True
-    assert score["sql"] == "SELECT broken"
-    assert score["actual_rows"] is None
+    assert score["sql"] == "SELECT right"
+    assert score["actual_rows"] == [{"count": 3}]
     assert score["error_codes"] == ["sql_failed"]
 
 
@@ -211,7 +211,7 @@ def test_internal_repair_stays_in_one_outcome():
     assert score["sql_attempts"] == 2
 
 
-def test_baseline_agent_can_produce_multiple_business_sql_outcomes():
+def test_baseline_agent_can_produce_multiple_business_sql_outcomes_and_records_match():
     registry = ToolRegistry(
         KnowledgeSearchTool(_EmptyKnowledge()),
         _QueueText2SQL([
@@ -233,8 +233,8 @@ def test_baseline_agent_can_produce_multiple_business_sql_outcomes():
     assert response.selected_tools == ["business_sql"]
     score = _score(response.results, _case(expected_rows=[{"count": 3}]))
     assert score["sql_execution_correct"] is True
-    assert score["sql"] == "SELECT wrong"
-    assert score["actual_rows"] == [{"count": 2}]
+    assert score["sql"] == "SELECT right"
+    assert score["actual_rows"] == [{"count": 3}]
 
 
 def test_multi_agent_execution_path_emits_at_most_one_business_sql_outcome():
