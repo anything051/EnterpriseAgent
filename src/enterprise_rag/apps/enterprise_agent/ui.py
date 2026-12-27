@@ -164,6 +164,8 @@ PENDING_SUBMIT_KEY = "enterprise_pending_submit"
 SALES_COMPARISON_PREFIX = "sales-comparison-"
 SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
 SALES_COMPARISON_SCOPE_KEY = f"{SALES_COMPARISON_PREFIX}scope"
+HISTORY_WINDOW_LIMIT = 25
+HISTORY_EVICTED_PREFIX = "enterprise-history-evicted-"
 PENDING_UNRESOLVED_PHASES = frozenset({"uncertain", "not_found", "mismatch", "reconcile_failed"})
 PENDING_BLOCKING_PHASES = PENDING_UNRESOLVED_PHASES | {"incomplete"}
 PENDING_REPORT_PHASES = frozenset({"completed", "partial", "denied", "report_incomplete"})
@@ -1420,7 +1422,8 @@ def _clear_identity_state() -> None:
     for key in ("enterprise_report", "enterprise_thread", "pending_thread", "pending_run", "report_token"):
         st.session_state.pop(key, None)
     _clear_state_with_prefixes(
-        "enterprise_run-", "source-", "trace-call-", "section-focus-", SALES_COMPARISON_PREFIX,
+        "enterprise_run-", HISTORY_EVICTED_PREFIX, "source-", "trace-call-", "section-focus-",
+        SALES_COMPARISON_PREFIX,
     )
 
 
@@ -1430,7 +1433,8 @@ def _clear_thread_state(keep: str | None = None) -> None:
     if not (keep is not None and isinstance(pending, dict) and pending.get("thread") == keep):
         _clear_pending_submit()
     _clear_state_with_prefixes(
-        "enterprise_run-", "source-", "trace-call-", "section-focus-", SALES_COMPARISON_PREFIX,
+        "enterprise_run-", HISTORY_EVICTED_PREFIX, "source-", "trace-call-", "section-focus-",
+        SALES_COMPARISON_PREFIX,
     )
 
 
@@ -1819,18 +1823,36 @@ def _sales_side_caption(label: str, side: dict) -> str:
     )
 
 
+def _history_window_caption(count: int) -> str:
+    caption = f"已加载 {count} 条会话记录 · 仅显示最近 {HISTORY_WINDOW_LIMIT} 条"
+    if count >= HISTORY_WINDOW_LIMIT:
+        return caption + "（达到上限不代表一定有更早记录，也不代表记录已删除）。"
+    return caption + "。"
+
+
+def _history_evicted_key(thread_id: str) -> str:
+    return f"{HISTORY_EVICTED_PREFIX}{thread_id}"
+
+
 def show_sales_comparison(
     identity: str, thread_id: str, current_run_id: str, runs: list[dict],
 ) -> None:
     st.subheader("销售报告只读比较")
-    scope = _sales_comparison_scope(identity, thread_id, current_run_id, runs)
-    if st.session_state.get(SALES_COMPARISON_SCOPE_KEY) != scope:
-        _clear_sales_comparison_state()
-        st.session_state[SALES_COMPARISON_SCOPE_KEY] = scope
     by_id = {
         run["run_id"]: run for run in runs
         if isinstance(run, dict) and _nonempty_str(run.get("run_id"))
     }
+    scope = _sales_comparison_scope(identity, thread_id, current_run_id, runs)
+    previous_selection = st.session_state.get(SALES_COMPARISON_SELECTION_KEY)
+    if st.session_state.get(SALES_COMPARISON_SCOPE_KEY) != scope:
+        _clear_sales_comparison_state()
+        st.session_state[SALES_COMPARISON_SCOPE_KEY] = scope
+        if (isinstance(previous_selection, str) and previous_selection
+                and previous_selection not in by_id):
+            st.warning(
+                f"已选比较记录已移出最近 {HISTORY_WINDOW_LIMIT} 条加载窗口；已清除比较选择，"
+                "未自动替换为其他记录，也不显示旧差额。移出窗口不代表记录已删除。"
+            )
     if current_run_id not in by_id:
         return
     options = [run_id for run_id in by_id if run_id != current_run_id]
@@ -1918,11 +1940,32 @@ def show_thread_runs(
             st.session_state[key] = pending_run
         if pending.get("phase") in PENDING_REPORT_PHASES:
             _clear_pending_submit()
+    evicted_key = _history_evicted_key(thread_id)
+    previous = st.session_state.get(key, _MISSING)
+    if previous is not _MISSING and previous not in by_id:
+        st.session_state[evicted_key] = True
+        st.session_state.pop(key, None)
+        _clear_evidence_state()
+    elif isinstance(previous, str) and previous in by_id:
+        st.session_state.pop(evicted_key, None)
+    evicted = bool(st.session_state.get(evicted_key))
+    if evicted:
+        st.warning(
+            f"原当前记录已移出最近 {HISTORY_WINDOW_LIMIT} 条加载窗口；已清除旧证据定位和比较状态，"
+            "未自动切换到其他记录，请从会话记录中明确重新选择。移出窗口不代表记录已删除。"
+        )
+    st.caption(_history_window_caption(len(runs)))
+    selectbox_options = {
+        "format_func": lambda identifier: _thread_run_label(by_id[identifier], runs),
+        "on_change": _clear_run_selection,
+    }
+    if evicted or previous is None:
+        selectbox_options.update(index=None, placeholder="请选择已加载的会话记录")
     chosen = st.selectbox(
-        "会话记录", list(by_id), key=key,
-        format_func=lambda identifier: _thread_run_label(by_id[identifier], runs),
-        on_change=_clear_run_selection,
+        "会话记录", list(by_id), key=key, **selectbox_options,
     )
+    if chosen is None:
+        return
     if report := by_id[chosen]["report"]:
         show_report(token, report, scope=f"{thread_id}:{chosen}")
         if role == "analyst" and identity:
