@@ -10,7 +10,12 @@ from dotenv import load_dotenv
 import httpx
 import streamlit as st
 
-from enterprise_rag.apps.enterprise_agent.contracts import InventoryData, SNAPSHOT
+from enterprise_rag.apps.enterprise_agent.contracts import (
+    InventoryData,
+    SNAPSHOT,
+    SalesData,
+    sales_summary,
+)
 
 load_dotenv()
 API = os.environ.get("ENTERPRISE_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
@@ -155,6 +160,9 @@ MEMORY_KINDS = {"fact": "事实", "preference": "偏好"}
 MEMORY_STATE_KEY = "enterprise_memory"
 MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
 PENDING_SUBMIT_KEY = "enterprise_pending_submit"
+SALES_COMPARISON_PREFIX = "sales-comparison-"
+SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
+SALES_COMPARISON_SCOPE_KEY = f"{SALES_COMPARISON_PREFIX}scope"
 PENDING_UNRESOLVED_PHASES = frozenset({"uncertain", "not_found", "mismatch", "reconcile_failed"})
 PENDING_BLOCKING_PHASES = PENDING_UNRESOLVED_PHASES | {"incomplete"}
 PENDING_REPORT_PHASES = frozenset({"completed", "partial", "denied", "report_incomplete"})
@@ -818,6 +826,143 @@ def evidence_links(audit, evidence, sections) -> dict:
     return {"calls": calls, "sections": section_links}
 
 
+def _strict_sales_evidence(item: dict) -> tuple[tuple[sales_summary, SalesData] | None, str | None]:
+    if not isinstance(item, dict) or item.get("source_type") != "sql":
+        return None, "销售证据来源不是 SQL"
+    if item.get("snapshot") != SNAPSHOT:
+        return None, "销售证据固定快照不一致或缺失"
+    if item.get("query_id") != "daily_sales_v1":
+        return None, "销售证据查询版本不是 daily_sales_v1"
+    parameters = item.get("parameters")
+    data = item.get("data")
+    if not isinstance(parameters, dict) or set(parameters) != {"day", "region"}:
+        return None, "销售查询参数不符合严格契约"
+    if not isinstance(data, dict) or set(data) != {"order_count", "units", "revenue_cents"}:
+        return None, "销售数据不符合严格契约"
+    if any(type(data[key]) is not int for key in ("order_count", "units", "revenue_cents")):
+        return None, "销售数据不符合严格契约"
+    try:
+        params = sales_summary.model_validate(parameters)
+    except Exception:
+        return None, "销售查询参数不符合严格契约"
+    try:
+        values = SalesData.model_validate(data)
+    except Exception:
+        return None, "销售数据不符合严格契约"
+    return (params, values), None
+
+
+def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
+    if not isinstance(run, dict):
+        return None, "运行记录无效"
+    run_id = run.get("run_id")
+    if not _nonempty_str(run_id):
+        return None, "运行标识无效"
+    task = run.get("task")
+    report = run.get("report")
+    if not isinstance(report, dict):
+        return None, "报告未完成或尚未生成"
+    if report.get("task_id") != run_id:
+        return None, "运行与报告的任务标识不一致"
+    if report.get("status") != "completed":
+        return None, "报告未完成"
+    missing_tools = report.get("missing_tools")
+    if missing_tools is not None and not isinstance(missing_tools, list):
+        return None, "报告结构无效"
+    if missing_tools:
+        return None, "报告未完成（缺少工具结果）"
+    if not isinstance(task, dict) or task.get("kind") not in {"sales", "overview"}:
+        return None, "任务类型不是销售或业务概览"
+    day = task.get("day")
+    region = task.get("region")
+    if day not in {"2026-06-01", "2026-06-02"} or region not in {"华东", "华南"}:
+        return None, "任务缺少有效销售日期或地区"
+    audit = report.get("audit")
+    evidence = report.get("evidence")
+    sections = report.get("sections")
+    if not all(isinstance(value, list) for value in (audit, evidence, sections)):
+        return None, "报告证据结构无效"
+    successful_sales = [
+        index for index, step in enumerate(audit)
+        if isinstance(step, dict)
+        and step.get("tool") == "sales_summary"
+        and step.get("status") == "ok"
+    ]
+    if not successful_sales:
+        return None, "未找到成功绑定的销售证据"
+    if len(successful_sales) != 1:
+        return None, "销售证据存在歧义（多次成功调用）"
+    sql_items = [
+        item for item in evidence
+        if isinstance(item, dict) and item.get("source_type") == "sql"
+    ]
+    if not sql_items:
+        return None, "未找到销售 SQL 证据"
+    if len(sql_items) != 1:
+        return None, "销售证据存在歧义（多条 SQL 证据）"
+    link = evidence_links(audit, evidence, sections)["calls"][successful_sales[0]]
+    if not link.get("matched"):
+        return None, "销售证据未成功唯一绑定"
+    section_index = link.get("section_index")
+    if (isinstance(section_index, bool) or not isinstance(section_index, int)
+            or not 0 <= section_index < len(sections)):
+        return None, "销售证据未成功唯一绑定"
+    contract, reason = _strict_sales_evidence(sql_items[0])
+    if contract is None:
+        return None, reason
+    params, values = contract
+    if params.day != day or params.region != region:
+        return None, "任务日期或地区与销售证据不一致"
+    return {
+        "run_id": run_id,
+        "day": params.day,
+        "region": params.region,
+        "order_count": values.order_count,
+        "units": values.units,
+        "revenue_cents": values.revenue_cents,
+        "section_number": section_index + 1,
+        "section_title": _section_title(sections[section_index]),
+        "call_number": link["order"],
+    }, None
+
+
+def _sales_comparison(current_run: dict, other_run: dict) -> dict:
+    current, reason = _sales_record_from_run(current_run)
+    if current is None:
+        return {"status": "unavailable", "reason": f"当前记录：{reason}"}
+    other, reason = _sales_record_from_run(other_run)
+    if other is None:
+        return {"status": "unavailable", "reason": f"另一条记录：{reason}"}
+    if current["region"] != other["region"]:
+        return {
+            "status": "unavailable",
+            "reason": f"地区不同（{current['region']} / {other['region']}），只能比较同地区",
+        }
+    if current["day"] == other["day"]:
+        return {
+            "status": "unavailable",
+            "reason": f"销售日期相同（{current['day']}），只能比较不同日期",
+        }
+    if current["day"] < other["day"]:
+        earlier, later = current, other
+    else:
+        earlier, later = other, current
+    revenue_cents = later["revenue_cents"] - earlier["revenue_cents"]
+    difference = {
+        "order_count": later["order_count"] - earlier["order_count"],
+        "units": later["units"] - earlier["units"],
+        "revenue_cents": revenue_cents,
+        "revenue_yuan": _format_cents_as_yuan(revenue_cents),
+    }
+    return {
+        "status": "ready",
+        "region": current["region"],
+        "earlier": earlier,
+        "later": later,
+        "difference": difference,
+    }
+
+
 def _tool_summary(step: dict, match_reason: str) -> str:
     status = step.get("status")
     code = str(step.get("code") or "")
@@ -1185,8 +1330,13 @@ def _clear_state_with_prefixes(*prefixes: str) -> None:
             st.session_state.pop(key, None)
 
 
+def _clear_sales_comparison_state() -> None:
+    _clear_state_with_prefixes(SALES_COMPARISON_PREFIX)
+
+
 def _clear_evidence_state() -> None:
     _clear_state_with_prefixes("source-", "trace-call-", "section-focus-")
+    _clear_sales_comparison_state()
 
 
 def _clear_memory_state() -> None:
@@ -1199,7 +1349,9 @@ def _clear_identity_state() -> None:
     _clear_pending_submit()
     for key in ("enterprise_report", "enterprise_thread", "pending_thread", "pending_run", "report_token"):
         st.session_state.pop(key, None)
-    _clear_state_with_prefixes("enterprise_run-", "source-", "trace-call-", "section-focus-")
+    _clear_state_with_prefixes(
+        "enterprise_run-", "source-", "trace-call-", "section-focus-", SALES_COMPARISON_PREFIX,
+    )
 
 
 def _clear_thread_state(keep: str | None = None) -> None:
@@ -1207,7 +1359,9 @@ def _clear_thread_state(keep: str | None = None) -> None:
     pending = st.session_state.get(PENDING_SUBMIT_KEY)
     if not (keep is not None and isinstance(pending, dict) and pending.get("thread") == keep):
         _clear_pending_submit()
-    _clear_state_with_prefixes("enterprise_run-", "source-", "trace-call-", "section-focus-")
+    _clear_state_with_prefixes(
+        "enterprise_run-", "source-", "trace-call-", "section-focus-", SALES_COMPARISON_PREFIX,
+    )
 
 
 def _clear_pending_submit() -> None:
@@ -1545,6 +1699,104 @@ def show_memory(
                     st.caption(f"失效原因：{row['reason']}")
 
 
+def _sales_comparison_scope(identity: str, thread_id: str, current_run_id: str, runs: list[dict]) -> str:
+    material = repr((identity, thread_id, current_run_id, runs))
+    return sha256(material.encode("utf-8")).hexdigest()
+
+
+def _sales_comparison_option_label(run: dict) -> str:
+    run_id = run.get("run_id") if isinstance(run, dict) else None
+    task = run.get("task") if isinstance(run, dict) and isinstance(run.get("task"), dict) else {}
+    report = run.get("report") if isinstance(run, dict) else None
+    kind = MODES.get(task.get("kind"), "未知任务")
+    day = task.get("day")
+    region = task.get("region")
+    scope = f"{day} {region}" if isinstance(day, str) and isinstance(region, str) else "范围未知"
+    state = "已完成" if isinstance(report, dict) and report.get("status") == "completed" else "未完成"
+    short_id = run_id[:8] if isinstance(run_id, str) and run_id else "未知"
+    return f"{kind} · {scope} · {short_id} · {state}"
+
+
+def _thread_run_label(run: dict, runs: list[dict]) -> str:
+    run_id = run.get("run_id") if isinstance(run, dict) else None
+    identifier = run_id if isinstance(run_id, str) else "未知"
+    short_id = identifier[:8]
+    same_prefix = sum(
+        1 for other in runs
+        if isinstance(other, dict)
+        and isinstance(other.get("run_id"), str)
+        and other["run_id"][:8] == short_id
+    )
+    if same_prefix > 1:
+        short_id = f"{identifier[:8]}…{identifier[-4:]}" if len(identifier) > 12 else identifier
+    task = run.get("task") if isinstance(run, dict) and isinstance(run.get("task"), dict) else {}
+    kind = MODES.get(task.get("kind"), "未知任务")
+    return f"{kind} · {short_id}"
+
+
+def _signed_integer(value: int) -> str:
+    return f"{value:+d}" if value else "0"
+
+
+def _sales_side_caption(label: str, side: dict) -> str:
+    return (
+        f"{label} {side['day']} {side['region']}：{side['order_count']} 笔订单，"
+        f"{side['units']} 件，销售额 {_format_cents_as_yuan(side['revenue_cents'])} · "
+        f"对应第 {side['section_number']} 节「{side['section_title']}」"
+        f" / 第 {side['call_number']} 条调用（sales_summary）"
+    )
+
+
+def show_sales_comparison(
+    identity: str, thread_id: str, current_run_id: str, runs: list[dict],
+) -> None:
+    st.subheader("销售报告只读比较")
+    scope = _sales_comparison_scope(identity, thread_id, current_run_id, runs)
+    if st.session_state.get(SALES_COMPARISON_SCOPE_KEY) != scope:
+        _clear_sales_comparison_state()
+        st.session_state[SALES_COMPARISON_SCOPE_KEY] = scope
+    by_id = {
+        run["run_id"]: run for run in runs
+        if isinstance(run, dict) and _nonempty_str(run.get("run_id"))
+    }
+    if current_run_id not in by_id:
+        return
+    options = [run_id for run_id in by_id if run_id != current_run_id]
+    if not options:
+        st.caption("当前会话没有另一条已加载记录可供比较。")
+        return
+    selected_state = st.session_state.get(SALES_COMPARISON_SELECTION_KEY)
+    if selected_state is not None and selected_state not in options:
+        st.session_state.pop(SALES_COMPARISON_SELECTION_KEY, None)
+    selectbox_options = {
+        "format_func": lambda run_id: _sales_comparison_option_label(by_id[run_id]),
+        "key": SALES_COMPARISON_SELECTION_KEY,
+    }
+    if SALES_COMPARISON_SELECTION_KEY not in st.session_state:
+        selectbox_options.update(index=None, placeholder="请选择另一条本线程已加载记录")
+    selected = st.selectbox("选择另一条历史记录", options, **selectbox_options)
+    if selected is None:
+        st.caption("请显式选择另一条历史记录；未选择时不生成差额，不自动换基准。")
+        return
+    summary = _sales_comparison(by_id[current_run_id], by_id[selected])
+    if summary["status"] != "ready":
+        st.warning(f"销售报告比较：不出差额（{summary['reason']}）。")
+        return
+    earlier = summary["earlier"]
+    later = summary["later"]
+    difference = summary["difference"]
+    st.caption(
+        f"比较口径：同地区 {summary['region']} · {earlier['day']} → {later['day']}（后日减前日）。"
+    )
+    st.caption(_sales_side_caption("前日", earlier))
+    st.caption(_sales_side_caption("后日", later))
+    st.caption(
+        f"差额（后日−前日）：订单笔数 {_signed_integer(difference['order_count'])} 笔 · "
+        f"件数 {_signed_integer(difference['units'])} 件 · 金额 {difference['revenue_yuan']}"
+    )
+    st.caption("仅比较同地区日销售汇总（不按 SKU）；不推断趋势、库存变化或因果关系，不发起业务请求。")
+
+
 def select_thread(token: str) -> str | None:
     threads = {row["thread_id"]: row for row in request(token, "GET", "/agent/threads")}
     if st.button("新建会话"):
@@ -1564,6 +1816,7 @@ def select_thread(token: str) -> str | None:
 
 def show_thread_runs(
     token: str, thread_id: str, runs: list[dict], pending: dict | None = None,
+    *, identity: str = "", role: str = "",
 ) -> None:
     if not runs:
         st.info("提交任务后查看报告、引用与工具调用记录。")
@@ -1592,11 +1845,13 @@ def show_thread_runs(
             _clear_pending_submit()
     chosen = st.selectbox(
         "会话记录", list(by_id), key=key,
-        format_func=lambda identifier: f"{MODES[by_id[identifier]['task']['kind']]} · {identifier[:8]}",
+        format_func=lambda identifier: _thread_run_label(by_id[identifier], runs),
         on_change=_clear_run_selection,
     )
     if report := by_id[chosen]["report"]:
         show_report(token, report, scope=f"{thread_id}:{chosen}")
+        if role == "analyst" and identity:
+            show_sales_comparison(identity, thread_id, chosen, runs)
     else:
         st.info("这次任务尚未生成报告。继续时会复用已保存的工具结果。")
         if st.button("继续任务", key=f"resume-{chosen}"):
@@ -1728,7 +1983,9 @@ def main() -> None:
                 if pending is not None:
                     _show_pending_submit(pending)
                 if pending is None or pending.get("phase") in PENDING_REPORT_PHASES | {"incomplete"}:
-                    show_thread_runs(token, thread, runs, pending=pending)
+                    show_thread_runs(
+                        token, thread, runs, pending=pending, identity=identity, role=role,
+                    )
             elif result := st.session_state.get("enterprise_report"):
                 show_report(token, result, scope="single")
             else:
