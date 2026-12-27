@@ -16,6 +16,7 @@ from enterprise_rag.apps.enterprise_agent.contracts import (
     SalesData,
     sales_summary,
 )
+from enterprise_rag.apps.enterprise_agent.tools import content_digest
 
 load_dotenv()
 API = os.environ.get("ENTERPRISE_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
@@ -167,6 +168,10 @@ PENDING_UNRESOLVED_PHASES = frozenset({"uncertain", "not_found", "mismatch", "re
 PENDING_BLOCKING_PHASES = PENDING_UNRESOLVED_PHASES | {"incomplete"}
 PENDING_REPORT_PHASES = frozenset({"completed", "partial", "denied", "report_incomplete"})
 _MISSING = object()
+CONTENT_HASH_DISCLAIMER = (
+    "摘要校验仅核对业务数据与原始摘要的一致性；不能证明来源真实，"
+    "不覆盖查询参数，也不替代严格契约与唯一绑定。"
+)
 
 
 class UIError(Exception):
@@ -349,19 +354,38 @@ def _available_quantity(on_hand, reserved):
 _INVENTORY_DATA_KEYS = frozenset({"sku", "on_hand", "reserved", "safety_stock"})
 
 
-def _inventory_threshold_summary(item: dict, *, verified: bool = False) -> dict | None:
-    """Return a fixed-snapshot comparison only for a uniquely verified API item."""
-    if not verified or not isinstance(item, dict) or item.get("source_type") != "api":
-        return None
+def _content_hash_error(item: dict, data) -> str | None:
+    value = item.get("content_hash", _MISSING)
+    if value is _MISSING or value is None:
+        return "证据摘要缺失"
+    if (not isinstance(value, str) or len(value) != 64
+            or any(character not in "0123456789abcdef" for character in value)):
+        return "证据摘要格式无效"
+    if value != content_digest(data):
+        return "证据摘要与数据不一致"
+    return None
+
+
+def _inventory_threshold_result(item: dict, *, verified: bool = False) -> tuple[dict | None, str | None]:
+    """Return a fixed-snapshot comparison and a safe failure reason."""
+    if not verified:
+        return None, "依据未唯一绑定"
+    if not isinstance(item, dict) or item.get("source_type") != "api":
+        return None, "库存证据结构无效"
+    snapshot = item.get("snapshot")
+    if snapshot != SNAPSHOT:
+        return None, "固定快照不一致或缺失"
     try:
-        snapshot = item.get("snapshot")
-        if snapshot != SNAPSHOT:
-            return None
         data = InventoryData.model_validate(item.get("data"))
-        if data.snapshot != SNAPSHOT or item.get("endpoint") != f"/inventory/{data.sku}":
-            return None
     except Exception:
-        return None
+        return None, "库存数据不符合严格契约"
+    if data.snapshot != SNAPSHOT:
+        return None, "固定快照不一致或缺失"
+    if item.get("endpoint") != f"/inventory/{data.sku}":
+        return None, "库存接口不匹配"
+    digest_error = _content_hash_error(item, data)
+    if digest_error is not None:
+        return None, digest_error
     available = max(data.on_hand - data.reserved, 0)
     difference = available - data.safety_stock
     comparison = "低于" if difference < 0 else "高于" if difference > 0 else "等于"
@@ -372,7 +396,12 @@ def _inventory_threshold_summary(item: dict, *, verified: bool = False) -> dict 
         "安全库存": data.safety_stock,
         "安全库存差额（可用量−安全库存）": difference,
         "阈值对比": comparison,
-    }
+    }, None
+
+
+def _inventory_threshold_summary(item: dict, *, verified: bool = False) -> dict | None:
+    """Return a fixed-snapshot comparison only for a uniquely verified API item."""
+    return _inventory_threshold_result(item, verified=verified)[0]
 
 
 def _suspected_inventory_api(item: dict) -> bool:
@@ -849,6 +878,9 @@ def _strict_sales_evidence(item: dict) -> tuple[tuple[sales_summary, SalesData] 
         values = SalesData.model_validate(data)
     except Exception:
         return None, "销售数据不符合严格契约"
+    digest_error = _content_hash_error(item, values)
+    if digest_error is not None:
+        return None, digest_error
     return (params, values), None
 
 
@@ -1135,7 +1167,7 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
         source = dict(item)
         source["endpoint"] = item["endpoint"].split("?", 1)[0].split("#", 1)[0]
     fields = _add_derived_evidence_fields(kind, item, _pick_fields(source, spec))
-    inventory_summary = _inventory_threshold_summary(item, verified=verified)
+    inventory_summary, inventory_reason = _inventory_threshold_result(item, verified=verified)
     if inventory_summary is not None:
         business = fields.get("业务数据")
         business = dict(business) if isinstance(business, dict) else {}
@@ -1148,9 +1180,13 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
     if kind == "api":
         if inventory_summary is None:
             if _suspected_inventory_api(item):
-                st.caption("安全库存对比：未形成肯定结论（依据未唯一绑定，或库存字段、数量、SKU、快照或接口不匹配）。")
+                reason = f"（{inventory_reason}）" if inventory_reason else ""
+                st.caption(f"安全库存对比：未形成肯定结论{reason}。")
+                if inventory_reason and inventory_reason.startswith("证据摘要"):
+                    st.caption(CONTENT_HASH_DISCLAIMER)
         else:
             st.caption(_inventory_threshold_caption(inventory_summary))
+            st.caption(CONTENT_HASH_DISCLAIMER)
             st.caption("安全库存对比仅比较当前固定快照；不预测缺货、不生成采购量、不发起业务操作。")
             st.caption("销售按日及地区汇总，库存按商品独立查询；低于阈值不等于账实不符，也不触发 24 小时差异登记制度。")
 
@@ -1781,6 +1817,8 @@ def show_sales_comparison(
     summary = _sales_comparison(by_id[current_run_id], by_id[selected])
     if summary["status"] != "ready":
         st.warning(f"销售报告比较：不出差额（{summary['reason']}）。")
+        if "证据摘要" in summary["reason"]:
+            st.caption(CONTENT_HASH_DISCLAIMER)
         return
     earlier = summary["earlier"]
     later = summary["later"]
@@ -1795,6 +1833,7 @@ def show_sales_comparison(
         f"件数 {_signed_integer(difference['units'])} 件 · 金额 {difference['revenue_yuan']}"
     )
     st.caption("仅比较同地区日销售汇总（不按 SKU）；不推断趋势、库存变化或因果关系，不发起业务请求。")
+    st.caption(CONTENT_HASH_DISCLAIMER)
 
 
 def select_thread(token: str) -> str | None:

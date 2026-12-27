@@ -9,7 +9,8 @@ import re
 import pytest
 
 from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
-from enterprise_rag.apps.enterprise_agent.contracts import SNAPSHOT
+from enterprise_rag.apps.enterprise_agent.contracts import SNAPSHOT, SalesData
+from enterprise_rag.apps.enterprise_agent.tools import content_digest
 
 from test_workbench_evidence import (
     ANALYST_TOKEN,
@@ -66,17 +67,19 @@ def _sales_item(
     units: int = 12,
     revenue_cents: int = 145000,
 ) -> dict:
+    values = SalesData(
+        order_count=order_count,
+        units=units,
+        revenue_cents=revenue_cents,
+    )
     return {
         "source_type": "sql",
         "evidence_id": evidence_id,
         "snapshot": SNAPSHOT,
         "query_id": "daily_sales_v1",
         "parameters": {"day": day, "region": region},
-        "data": {
-            "order_count": order_count,
-            "units": units,
-            "revenue_cents": revenue_cents,
-        },
+        "data": values.model_dump(mode="json"),
+        "content_hash": content_digest(values),
     }
 
 
@@ -477,6 +480,23 @@ def test_apptest_identity_thread_run_and_data_changes_clear_selection(monkeypatc
     for row in fake.runs["thread-a"]:
         if row["run_id"] == "run-east-0601":
             row["report"]["evidence"][0]["data"]["revenue_cents"] = 145100
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert "差额（后日−前日）" not in _rendered_text(app)
+    assert _comparison_box(app).value is None
+
+    _select_comparison(app, "run-east-0601")
+    assert not app.exception
+    assert not app.error
+    assert "销售报告比较：不出差额" in _rendered_text(app)
+    assert "证据摘要与数据不一致" in _rendered_text(app)
+    assert "差额（后日−前日）" not in _rendered_text(app)
+
+    for row in fake.runs["thread-a"]:
+        if row["run_id"] == "run-east-0601":
+            item = row["report"]["evidence"][0]
+            item["content_hash"] = content_digest(SalesData.model_validate(item["data"]))
     app.run()
     assert not app.exception
     assert not app.error

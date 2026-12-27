@@ -9,6 +9,8 @@ import re
 import pytest
 
 from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
+from enterprise_rag.apps.enterprise_agent.contracts import InventoryData
+from enterprise_rag.apps.enterprise_agent.tools import content_digest
 
 from test_workbench_evidence import (
     ANALYST_TOKEN,
@@ -43,6 +45,7 @@ def _api_item(
     outer_snapshot: str | None = None,
     endpoint: str | None = None,
     data=_UNSET,
+    content_hash=_UNSET,
 ) -> dict:
     if data is _UNSET:
         data = {
@@ -52,13 +55,21 @@ def _api_item(
             "reserved": reserved,
             "safety_stock": safety_stock,
         }
-    return {
+    item = {
         "source_type": "api",
         "evidence_id": evidence_id,
         "snapshot": snapshot if outer_snapshot is None else outer_snapshot,
         "endpoint": f"/inventory/{sku}" if endpoint is None else endpoint,
         "data": data,
     }
+    if content_hash is not _UNSET:
+        item["content_hash"] = content_hash
+    else:
+        try:
+            item["content_hash"] = content_digest(InventoryData.model_validate(data))
+        except Exception:
+            pass
+    return item
 
 
 def _sales_item(
