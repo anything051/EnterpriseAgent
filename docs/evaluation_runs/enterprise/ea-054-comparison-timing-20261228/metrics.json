@@ -1,0 +1,254 @@
+{
+  "schema": "ea-054-comparison-timing-v1",
+  "run_id": "ea-054-comparison-timing-20261228",
+  "created_at": "2026-12-27T21:22:26.527102+00:00",
+  "base_short_sha": "f31f2ac5",
+  "groups": {
+    "h3-success": {
+      "group": "h3-success",
+      "history_records": 3,
+      "history_payload_bytes": 3040,
+      "interaction": "success",
+      "attempts": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 40.35,
+        "p95": 53.69,
+        "min": 39.61,
+        "max": 53.92
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "expected_result": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30
+    },
+    "h3-partial": {
+      "group": "h3-partial",
+      "history_records": 3,
+      "history_payload_bytes": 3040,
+      "interaction": "partial",
+      "attempts": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 40.25,
+        "p95": 52.92,
+        "min": 39.79,
+        "max": 53.22
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "expected_result": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30
+    },
+    "h25-success": {
+      "group": "h25-success",
+      "history_records": 25,
+      "history_payload_bytes": 25106,
+      "interaction": "success",
+      "attempts": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 39.92,
+        "p95": 53.4,
+        "min": 39.79,
+        "max": 53.72
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "expected_result": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30
+    },
+    "h25-partial": {
+      "group": "h25-partial",
+      "history_records": 25,
+      "history_payload_bytes": 25106,
+      "interaction": "partial",
+      "attempts": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 40.03,
+        "p95": 52.93,
+        "min": 39.64,
+        "max": 53.02
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "expected_result": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30
+    }
+  },
+  "warmup": {
+    "per_group": 3,
+    "total": 12,
+    "included_in_stats": false,
+    "groups": {
+      "h3-success": {
+        "group": "h3-success",
+        "history_records": 3,
+        "history_payload_bytes": 3040,
+        "interaction": "success",
+        "attempts": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 52.01,
+          "p95": 53.19,
+          "min": 39.59,
+          "max": 53.19
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "expected_result": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3
+      },
+      "h3-partial": {
+        "group": "h3-partial",
+        "history_records": 3,
+        "history_payload_bytes": 3040,
+        "interaction": "partial",
+        "attempts": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 39.91,
+          "p95": 52.81,
+          "min": 39.71,
+          "max": 52.81
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "expected_result": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3
+      },
+      "h25-success": {
+        "group": "h25-success",
+        "history_records": 25,
+        "history_payload_bytes": 25106,
+        "interaction": "success",
+        "attempts": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 40.03,
+          "p95": 51.73,
+          "min": 39.95,
+          "max": 51.73
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "expected_result": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3
+      },
+      "h25-partial": {
+        "group": "h25-partial",
+        "history_records": 25,
+        "history_payload_bytes": 25106,
+        "interaction": "partial",
+        "attempts": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 39.96,
+          "p95": 52.44,
+          "min": 39.84,
+          "max": 52.44
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "expected_result": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3
+      }
+    },
+    "failures": []
+  },
+  "failures": [],
+  "quantile_algorithm": {
+    "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+    "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+    "empty": "null"
+  },
+  "history_payload_bytes_definition": "byte length of the fake GET /agent/threads/thread-demo/runs response body: compact UTF-8 JSON (json.dumps(..., ensure_ascii=False, separators=(',', ':'))), including the complete 3- or 25-record history list",
+  "timed_requests_definition": "requests made from immediately before selectbox.select(target).run() through the AppTest rerun return; validation, selection clearing, and setup are excluded",
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache2 uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory FakeWorkbenchAPI)",
+    "base_short_sha": "f31f2ac5"
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache2 uv run --offline --no-sync python scripts/comparison_timing.py --output docs/evaluation_runs/enterprise/ea-054-comparison-timing-20261228 --samples 30 --warmup 3"
+}

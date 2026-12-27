@@ -1,0 +1,80 @@
+{
+  "run_id": "ea-054-comparison-timing-20261228",
+  "base_short_sha": "f31f2ac5",
+  "branch": "sol/ea-054-comparison-timing",
+  "groups": {
+    "h3-success": {
+      "history_records": 3,
+      "history_payload_bytes": 3040,
+      "setup_request_count": 3,
+      "interaction": "success",
+      "target": "same-region later completed report"
+    },
+    "h3-partial": {
+      "history_records": 3,
+      "history_payload_bytes": 3040,
+      "setup_request_count": 3,
+      "interaction": "partial",
+      "target": "same-region partial report"
+    },
+    "h25-success": {
+      "history_records": 25,
+      "history_payload_bytes": 25106,
+      "setup_request_count": 3,
+      "interaction": "success",
+      "target": "same-region later completed report"
+    },
+    "h25-partial": {
+      "history_records": 25,
+      "history_payload_bytes": 25106,
+      "setup_request_count": 3,
+      "interaction": "partial",
+      "target": "same-region partial report"
+    }
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before comparison selectbox.select(target).run()",
+    "end": "immediately after that AppTest rerun returns",
+    "preparation_excluded": [
+      "AppTest startup and token login",
+      "history load and fixed current-report selection",
+      "selection clearing by switching current run away and back",
+      "validation and result inspection"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "order": "balanced rotation across four groups; each round rotates the starting group",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "no_machine_duration_threshold": true,
+    "history_payload_bytes_definition": "byte length of the fake GET /agent/threads/thread-demo/runs response body: compact UTF-8 JSON (json.dumps(..., ensure_ascii=False, separators=(',', ':'))), including the complete 3- or 25-record history list",
+    "timed_requests_definition": "requests made from immediately before selectbox.select(target).run() through the AppTest rerun return; validation, selection clearing, and setup are excluded",
+    "expected_timed_requests": [
+      "GET /agent/session",
+      "GET /agent/threads",
+      "GET /agent/threads/thread-demo/runs"
+    ],
+    "timed_request_contract": "read-only GETs; no task submission, resume, memory write, or source fetch"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache2 uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory FakeWorkbenchAPI)",
+    "base_short_sha": "f31f2ac5"
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache2 uv run --offline --no-sync python scripts/comparison_timing.py --output docs/evaluation_runs/enterprise/ea-054-comparison-timing-20261228 --samples 30 --warmup 3",
+  "output": "docs/evaluation_runs/enterprise/ea-054-comparison-timing-20261228"
+}
