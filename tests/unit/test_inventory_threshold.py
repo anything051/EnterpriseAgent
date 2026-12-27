@@ -18,6 +18,7 @@ from test_workbench_evidence import (
     _open_app,
     _rendered_text,
     _report,
+    _select_call,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,6 +167,34 @@ def _threshold_payload(app, sku: str) -> dict | None:
     return None
 
 
+def _block_text(block) -> str:
+    chunks = []
+    for attribute in ("caption", "markdown", "text", "warning", "info", "error", "json"):
+        for element in getattr(block, attribute, []):
+            value = getattr(element, "value", None)
+            if value is not None:
+                chunks.append(str(value))
+    return "\n".join(chunks)
+
+
+def _section_blocks(app) -> list:
+    return [
+        block for block in app.container
+        if any(
+            caption.value.startswith("关联工具调用：")
+            or caption.value.startswith("未匹配到唯一工具调用：")
+            for caption in block.caption
+        )
+    ]
+
+
+def _call_entry_block(app):
+    return next(
+        block for block in app.container
+        if any(markdown.value.startswith("**第 ") for markdown in block.markdown)
+    )
+
+
 def _select_history(app, run_id: str):
     next(box for box in app.selectbox if box.label == "会话记录").select(run_id).run()
 
@@ -246,12 +275,70 @@ def test_equal_and_over_reserved_quantities_use_floored_availability(
         {"endpoint": "not-an-inventory-endpoint"},
         {"snapshot": "other-snapshot"},
         {"data": {"sku": "C300", "snapshot": "other-snapshot", "on_hand": 10, "reserved": 1, "safety_stock": 9}},
+        {
+            "snapshot": "other-snapshot",
+            "data": {"sku": "C300", "snapshot": "other-snapshot", "on_hand": 11, "reserved": 1, "safety_stock": 9},
+        },
+        {
+            "endpoint": "/inventory/Z999",
+            "data": {"sku": "Z999", "snapshot": SNAPSHOT, "on_hand": 11, "reserved": 1, "safety_stock": 9},
+        },
+        {"endpoint": "https://evil.example/inventory/C300"},
+        {"endpoint": "//evil.example/inventory/C300"},
+        {"endpoint": "/inventory/C300?token=hidden"},
+        {"endpoint": "/inventory/C300#fragment"},
+        {"endpoint": "/inventory/C300/"},
+        {"endpoint": "inventory/C300"},
+        {"endpoint": "/Inventory/C300"},
+        {"endpoint": None},
+        {"endpoint": 123},
+        {"data": {"sku": "a100", "snapshot": SNAPSHOT, "on_hand": 11, "reserved": 1, "safety_stock": 9}},
+        {
+            "data": {
+                "sku": "C300", "snapshot": SNAPSHOT, "on_hand": 11, "reserved": 1,
+                "safety_stock": 9, "extra": 1,
+            },
+        },
+        {"data": []},
+        {"data": "not-a-dict"},
     ],
 )
 def test_invalid_or_mismatched_inventory_has_no_affirmative_summary(change):
     item = _api_item()
     item.update(change)
     assert workbench_ui._inventory_threshold_summary(item, verified=True) is None
+
+
+@pytest.mark.parametrize("sku", ["A100", "B200", "C300"])
+def test_contract_skus_are_accepted(sku):
+    summary = workbench_ui._inventory_threshold_summary(_api_item(sku), verified=True)
+    assert summary is not None
+    assert summary["SKU"] == sku
+
+
+@pytest.mark.parametrize("item", [None, [], "api", 1, {"source_type": "api", "data": object()}])
+def test_inventory_summary_degrades_safely_on_malformed_items(item):
+    assert workbench_ui._inventory_threshold_summary(item, verified=True) is None
+
+
+def test_non_inventory_api_is_not_forced_into_inventory_conclusion():
+    non_inventory = {
+        "source_type": "api",
+        "evidence_id": "ev-orders",
+        "snapshot": SNAPSHOT,
+        "endpoint": "/orders/2026-06-01",
+        "data": {"order_count": 3, "units": 6},
+    }
+    assert workbench_ui._inventory_threshold_summary(non_inventory, verified=True) is None
+    assert workbench_ui._suspected_inventory_api(non_inventory) is False
+
+    for item in (
+        _api_item(snapshot="other-snapshot"),
+        _api_item(sku="Z999"),
+        _api_item(endpoint="https://evil.example/inventory/C300"),
+        {"source_type": "api", "evidence_id": "ev-empty", "snapshot": SNAPSHOT, "data": {}},
+    ):
+        assert workbench_ui._suspected_inventory_api(item) is True
 
 
 def test_inventory_summary_requires_unique_038_binding():
@@ -420,3 +507,88 @@ def test_apptest_history_switch_and_failure_do_not_reuse_inventory_values(monkey
     assert "B200" not in failed_text
     assert "A100" not in failed_text
     assert "结果摘要：库存服务超时，未取得有效结果" in failed_text
+
+
+def test_apptest_non_inventory_api_omits_inventory_hint(monkeypatch):
+    orders = {
+        "source_type": "api",
+        "evidence_id": "ev-orders",
+        "snapshot": SNAPSHOT,
+        "endpoint": "/orders/2026-06-01",
+        "data": {"order_count": 3, "units": 6},
+    }
+    report = _report(
+        task_id="run-orders",
+        sections=[_section("订单查询", "ev-orders", "订单 3 笔。")],
+        evidence=[orders],
+        audit=[_audit(evidence_id="ev-orders")],
+    )
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={"thread-demo": [{"run_id": "run-orders", "task": {"kind": "overview"}, "report": report}]},
+    )
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+
+    assert not app.exception
+    assert not app.error
+    assert "/orders/2026-06-01" in _visible_text(app)
+    assert "安全库存对比" not in _visible_text(app)
+    assert not [
+        item for item in _all_json_objects(app)
+        if "安全库存对比" in (item.get("业务数据") or {})
+    ]
+
+
+def test_apptest_counterexamples_show_no_affirmative_difference_in_section_and_call(monkeypatch):
+    items = [
+        _api_item("C300", evidence_id="ev-snap", snapshot="other-snapshot"),
+        _api_item("Z999", evidence_id="ev-z999"),
+        _api_item("C300", evidence_id="ev-url", endpoint="https://evil.example/inventory/C300"),
+    ]
+    report = _report(
+        task_id="run-counterexamples",
+        sections=[
+            _section("快照不一致", "ev-snap"),
+            _section("非契约 SKU", "ev-z999"),
+            _section("外站接口", "ev-url"),
+        ],
+        evidence=items,
+        audit=[
+            _audit(evidence_id="ev-snap"),
+            _audit(evidence_id="ev-z999"),
+            _audit(evidence_id="ev-url"),
+        ],
+    )
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={"thread-demo": [{"run_id": "run-counterexamples", "task": {"kind": "inventory"}, "report": report}]},
+    )
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+
+    assert not app.exception
+    assert not app.error
+    assert _threshold_payload(app, "C300") is None
+    assert _threshold_payload(app, "Z999") is None
+    assert not [
+        item for item in _all_json_objects(app)
+        if "安全库存对比" in (item.get("业务数据") or {})
+    ]
+
+    affirmative = ("高于安全库存", "低于安全库存", "等于安全库存")
+    section_blocks = _section_blocks(app)
+    assert len(section_blocks) == 3
+    for block in section_blocks:
+        text = _block_text(block)
+        assert "安全库存对比：未形成肯定结论" in text
+        assert not any(phrase in text for phrase in affirmative)
+
+    for index in range(3):
+        _select_call(app, index)
+        assert not app.exception
+        assert not app.error
+        call_text = _block_text(_call_entry_block(app))
+        assert "对应依据：库存 HTTP API" in call_text
+        assert "安全库存对比：未形成肯定结论" in call_text
+        assert not any(phrase in call_text for phrase in affirmative)

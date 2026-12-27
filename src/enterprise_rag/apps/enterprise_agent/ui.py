@@ -10,6 +10,8 @@ from dotenv import load_dotenv
 import httpx
 import streamlit as st
 
+from enterprise_rag.apps.enterprise_agent.contracts import InventoryData, SNAPSHOT
+
 load_dotenv()
 API = os.environ.get("ENTERPRISE_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
 MODES = {"overview": "业务概览", "sales": "销售汇总", "inventory": "库存快照", "policy": "仓库制度"}
@@ -336,60 +338,50 @@ def _available_quantity(on_hand, reserved):
     return max(on_hand - reserved, 0)
 
 
-def _valid_inventory_quantity(value) -> bool:
-    return (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and 0 <= value <= 100000
-    )
-
-
-def _inventory_endpoint_sku(endpoint) -> str | None:
-    if not isinstance(endpoint, str) or not endpoint.strip():
-        return None
-    try:
-        path = urlsplit(endpoint).path.rstrip("/")
-    except ValueError:
-        return None
-    prefix = "/inventory/"
-    if not path.startswith(prefix):
-        return None
-    sku = path[len(prefix):]
-    return sku if sku and "/" not in sku else None
+_INVENTORY_DATA_KEYS = frozenset({"sku", "on_hand", "reserved", "safety_stock"})
 
 
 def _inventory_threshold_summary(item: dict, *, verified: bool = False) -> dict | None:
     """Return a fixed-snapshot comparison only for a uniquely verified API item."""
     if not verified or not isinstance(item, dict) or item.get("source_type") != "api":
         return None
-    data = item.get("data")
-    if not isinstance(data, dict):
+    try:
+        snapshot = item.get("snapshot")
+        if snapshot != SNAPSHOT:
+            return None
+        data = InventoryData.model_validate(item.get("data"))
+        if data.snapshot != SNAPSHOT or item.get("endpoint") != f"/inventory/{data.sku}":
+            return None
+    except Exception:
         return None
-    sku = data.get("sku")
-    snapshot = item.get("snapshot")
-    if (
-        not _nonempty_str(sku)
-        or _inventory_endpoint_sku(item.get("endpoint")) != sku
-        or not _nonempty_str(snapshot)
-        or data.get("snapshot") != snapshot
-    ):
-        return None
-    on_hand = data.get("on_hand")
-    reserved = data.get("reserved")
-    safety_stock = data.get("safety_stock")
-    if not all(_valid_inventory_quantity(value) for value in (on_hand, reserved, safety_stock)):
-        return None
-    available = max(on_hand - reserved, 0)
-    difference = available - safety_stock
+    available = max(data.on_hand - data.reserved, 0)
+    difference = available - data.safety_stock
     comparison = "低于" if difference < 0 else "高于" if difference > 0 else "等于"
     return {
-        "SKU": sku,
+        "SKU": data.sku,
         "固定快照": snapshot,
         "可用量": available,
-        "安全库存": safety_stock,
+        "安全库存": data.safety_stock,
         "安全库存差额（可用量−安全库存）": difference,
         "阈值对比": comparison,
     }
+
+
+def _suspected_inventory_api(item: dict) -> bool:
+    """Return False only when an API item is clearly another resource."""
+    endpoint = item.get("endpoint")
+    data = item.get("data")
+    if isinstance(endpoint, str) and endpoint.strip():
+        try:
+            path = urlsplit(endpoint).path
+        except ValueError:
+            path = endpoint
+        if "inventory" in path.lower():
+            return True
+        return isinstance(data, dict) and bool(_INVENTORY_DATA_KEYS.intersection(data))
+    if isinstance(data, dict):
+        return bool(_INVENTORY_DATA_KEYS.intersection(data)) or not data
+    return True
 
 
 def _inventory_threshold_caption(summary: dict) -> str:
@@ -1010,7 +1002,8 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
         st.caption("业务字段缺失。")
     if kind == "api":
         if inventory_summary is None:
-            st.caption("安全库存对比：未形成肯定结论（依据未唯一绑定，或库存字段、数量、SKU、快照或接口不匹配）。")
+            if _suspected_inventory_api(item):
+                st.caption("安全库存对比：未形成肯定结论（依据未唯一绑定，或库存字段、数量、SKU、快照或接口不匹配）。")
         else:
             st.caption(_inventory_threshold_caption(inventory_summary))
             st.caption("安全库存对比仅比较当前固定快照；不预测缺货、不生成采购量、不发起业务操作。")
