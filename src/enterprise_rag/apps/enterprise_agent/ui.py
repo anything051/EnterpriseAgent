@@ -183,7 +183,27 @@ def request(token: str, method: str, path: str, **kwargs) -> dict:
             status=reply.status_code,
             uncertain=reply.status_code >= 500,
         )
-    return reply.json()
+    if not reply.content:
+        raise UIError(
+            f"服务端返回了空响应（HTTP {reply.status_code}），结果未确认。",
+            status=reply.status_code,
+            uncertain=True,
+        )
+    try:
+        payload = reply.json()
+    except ValueError as error:
+        raise UIError(
+            f"服务端返回了无法解析的响应（HTTP {reply.status_code}），结果未确认。",
+            status=reply.status_code,
+            uncertain=True,
+        ) from error
+    if payload is None:
+        raise UIError(
+            f"服务端返回了无效响应（HTTP {reply.status_code}），结果未确认。",
+            status=reply.status_code,
+            uncertain=True,
+        )
+    return payload
 
 
 def _as_list(value) -> list:
@@ -222,6 +242,20 @@ def _safe_attempt(value) -> int | None:
 
 def _nonempty_str(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _valid_run_rows(runs) -> list[dict] | None:
+    if not isinstance(runs, list):
+        return None
+    for row in runs:
+        if not isinstance(row, dict) or not _nonempty_str(row.get("run_id")):
+            return None
+        if not isinstance(row.get("task"), dict):
+            return None
+        report = row.get("report")
+        if report is not None and not isinstance(report, dict):
+            return None
+    return runs
 
 
 def _format_cents_as_yuan(value) -> str:
@@ -1096,6 +1130,10 @@ def _reconcile_pending_submit(identity: str, thread: str | None, runs: list[dict
         return None
     if thread is None or state.get("thread") != thread:
         return state
+    if _valid_run_rows(runs) is None:
+        state["phase"] = "reconcile_failed"
+        st.session_state[PENDING_SUBMIT_KEY] = state
+        return state
     run_id = state.get("run_id")
     match = next(
         (row for row in _as_list(runs) if isinstance(row, dict) and row.get("run_id") == run_id),
@@ -1157,6 +1195,11 @@ def _show_pending_submit(pending: dict) -> None:
                 _clear_pending_submit()
                 _clear_evidence_state()
                 st.rerun()
+    if phase in PENDING_UNRESOLVED_PHASES:
+        st.caption(
+            "放弃本次提交仅停止本地核对，不能取消服务端可能已开始的执行；"
+            "若服务端实际已创建运行，之后重新提交可能产生重复任务。"
+        )
     if phase in {"not_found", "mismatch", "reconcile_failed"}:
         st.caption("可点击侧栏“新建会话”另开路径；放弃本次提交前不会开放新提交。")
 
@@ -1379,16 +1422,21 @@ def show_thread_runs(
             _clear_evidence_state()
             _clear_memory_state()
             st.session_state[key] = new
+    located_memory = False
     if pending_memory := st.session_state.pop(MEMORY_PENDING_RUN_KEY, None):
         if (isinstance(pending_memory, dict)
                 and pending_memory.get("thread") == thread_id
                 and pending_memory.get("run_id") in by_id):
             _clear_evidence_state()
             st.session_state[key] = pending_memory["run_id"]
-    if (pending is not None and pending.get("run_id") in by_id
-            and st.session_state.get(key) != pending["run_id"]):
-        _clear_evidence_state()
-        st.session_state[key] = pending["run_id"]
+            located_memory = True
+    if pending is not None and pending.get("run_id") in by_id:
+        pending_run = pending["run_id"]
+        if not located_memory and st.session_state.get(key) != pending_run:
+            _clear_evidence_state()
+            st.session_state[key] = pending_run
+        if pending.get("phase") == "completed":
+            _clear_pending_submit()
     chosen = st.selectbox(
         "会话记录", list(by_id), key=key,
         format_func=lambda identifier: f"{MODES[by_id[identifier]['task']['kind']]} · {identifier[:8]}",
@@ -1455,6 +1503,22 @@ def main() -> None:
             st.session_state[PENDING_SUBMIT_KEY] = pending
             _show_pending_submit(pending)
         return
+    if threaded and thread is not None:
+        valid_runs = _valid_run_rows(runs)
+        if valid_runs is None:
+            message = "服务端运行记录格式无法确认，提交结果仍不确定。"
+            st.error(message)
+            pending = _pending_submit_for(identity, thread)
+            if pending is not None and pending.get("thread") == thread:
+                pending["phase"] = "reconcile_failed"
+                pending["error"] = message
+                st.session_state[PENDING_SUBMIT_KEY] = pending
+                _show_pending_submit(pending)
+            return
+        runs = valid_runs
+    pending_existed = (
+        _pending_submit_for(identity, thread) if threaded and thread is not None else None
+    )
     pending = _reconcile_pending_submit(identity, thread, runs) if threaded else None
     blocked = pending is not None and pending.get("phase") in PENDING_BLOCKING_PHASES
     busy = any(run["report"] is None for run in runs) or blocked
@@ -1474,7 +1538,9 @@ def main() -> None:
                 payload["sku"] = st.selectbox("商品", ["A100", "B200", "C300"])
             if st.form_submit_button("生成报告", type="primary", disabled=busy):
                 st.session_state.pop("enterprise_report", None)
-                if not question.strip():
+                if threaded and pending_existed is not None:
+                    st.caption("已忽略核对前触发的旧提交事件，未重复提交；请在核对结果确认后再明确发起新任务。")
+                elif not question.strip():
                     st.warning("请输入问题。")
                 else:
                     try:
