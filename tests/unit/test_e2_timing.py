@@ -87,6 +87,53 @@ def _read_jsonl(path: Path) -> list[dict]:
     ]
 
 
+def _normal_timing_observation(
+    *,
+    group: str = "normal",
+    report_elapsed_ms: float = 16.0,
+    total_ms: float = 16.0,
+    started: float | None = 0.0,
+    ended: float | None = 0.016,
+    run_started: float | None = 0.0,
+    report_at: float | None = 0.016,
+) -> timing.Observation:
+    spans = [
+        timing.Span("plan", 0.000, 0.010),
+        timing.Span("planner", 0.000, 0.010),
+        timing.Span("execute", 0.010, 0.016),
+        timing.Span("tool", 0.010, 0.016),
+        timing.Span("report", 0.016, 0.016),
+    ]
+    report = SimpleNamespace(
+        status="completed",
+        stop_reason="done",
+        sections=_expected_sections("normal"),
+        evidence=_expected_evidence("normal"),
+        missing_tools=[],
+        audit=[],
+        retries=0,
+        reused_results=0,
+        model_calls=2,
+        elapsed_ms=report_elapsed_ms,
+    )
+    return timing.Observation(
+        group=group,
+        total_ms=total_ms,
+        spans=spans,
+        sleep_requests=[],
+        started=started,
+        ended=ended,
+        report=report,
+        tool_calls=3,
+        tool_calls_total=3,
+        planner_calls=2,
+        setup_tool_calls=[],
+        setup_planner_calls=0,
+        run_started=run_started,
+        report_at=report_at,
+    )
+
+
 def test_quantile_boundaries_follow_e2_reliability_definition():
     assert timing.percentile_p50([]) is None
     assert timing.percentile_p95([]) is None
@@ -363,6 +410,92 @@ def test_virtual_clock_validates_wrapper_algorithm_not_performance(monkeypatch, 
     assert permanent_record["retry_wait_ms"] == pytest.approx(0.0, abs=0.01)
 
 
+def test_resume_pre_call_gap_over_100ms_reconciles_on_full_run_boundary(
+    monkeypatch, virtual_clock,
+):
+    original_planner_call = timing.SyntheticPlanner.__call__
+    original_tool_execute = timing.SyntheticTools.execute
+    original_begin = timing.Recorder.begin
+
+    def planner_call(self, messages, tools):
+        virtual_clock.advance(0.005)
+        return original_planner_call(self, messages, tools)
+
+    def tool_execute(self, params):
+        virtual_clock.advance(0.002)
+        return original_tool_execute(self, params)
+
+    def begin_after_gap(self):
+        virtual_clock.advance(0.150)
+        return original_begin(self)
+
+    monkeypatch.setattr(timing.SyntheticPlanner, "__call__", planner_call)
+    monkeypatch.setattr(timing.SyntheticTools, "execute", tool_execute)
+    monkeypatch.setattr(timing.Recorder, "begin", begin_after_gap)
+
+    observation = timing.run_observation(
+        "resume",
+        clock=virtual_clock.read,
+        sleep_fn=virtual_clock.sleep,
+        wall_clock=virtual_clock.wall,
+    )
+    record = timing.evaluate_observation(1, observation)
+
+    assert record["valid"] is True, record["exclusion_reason"]
+    assert record["pre_resume_ms"] == pytest.approx(157.0, abs=0.01)
+    assert record["resume_call_ms"] == pytest.approx(9.0, abs=0.01)
+    assert record["total_ms"] == pytest.approx(record["resume_call_ms"], abs=0.01)
+    assert record["full_run_ms"] == pytest.approx(166.0, abs=0.01)
+    assert record["post_report_ms"] == pytest.approx(0.0, abs=0.01)
+    assert record["report_window_ms"] == pytest.approx(166.0, abs=0.01)
+    assert record["report_elapsed_ms"] == pytest.approx(166.0, abs=0.01)
+    assert record["wall_clock_delta_ms"] == pytest.approx(0.0, abs=0.01)
+    assert record["wall_clock_reconciled"] is True
+
+
+def test_same_boundary_wall_clock_tolerance_is_still_100ms():
+    assert timing.WALL_CLOCK_TOLERANCE_MS == 100.0
+
+    at_boundary = timing.evaluate_observation(
+        1, _normal_timing_observation(report_elapsed_ms=116.0),
+    )
+    assert at_boundary["valid"] is True, at_boundary["exclusion_reason"]
+    assert at_boundary["report_window_ms"] == pytest.approx(16.0, abs=0.001)
+    assert at_boundary["wall_clock_delta_ms"] == pytest.approx(100.0, abs=0.001)
+
+    over_boundary = timing.evaluate_observation(
+        1, _normal_timing_observation(report_elapsed_ms=116.1),
+    )
+    assert over_boundary["valid"] is False
+    assert over_boundary["wall_clock_delta_ms"] == pytest.approx(100.1, abs=0.001)
+    assert "wall_clock_delta_exceeded" in over_boundary["exclusion_reason"]
+
+
+@pytest.mark.parametrize(
+    "changes, expected_reason",
+    [
+        ({"run_started": None}, "missing timing: run_started"),
+        ({"report_at": None}, "missing timing: report_at"),
+        ({"report_at": 0.017}, "report follows the call end"),
+        ({"report_elapsed_ms": math.nan}, "report elapsed_ms must be finite"),
+        ({"total_ms": 17.1}, "total_ms disagrees with recorder boundaries"),
+        (
+            {"group": "resume", "run_started": 0.002, "started": 0.0},
+            "resume call precedes the original run start",
+        ),
+    ],
+)
+def test_missing_or_anomalous_wall_clock_timing_is_rejected(changes, expected_reason):
+    observation = _normal_timing_observation(**changes)
+
+    record = timing.evaluate_observation(1, observation)
+
+    assert record["valid"] is False
+    assert expected_reason in record["exclusion_reason"]
+    assert record["wall_clock_reconciled"] is False
+    assert record["wall_clock_delta_ms"] is None
+
+
 def test_real_monotonic_path_covers_groups_and_reconciles():
     pytest.importorskip("langgraph.graph")
     for group in timing.GROUPS:
@@ -377,6 +510,11 @@ def test_real_monotonic_path_covers_groups_and_reconciles():
         assert record["reconciled"] is True
         assert record["evidence_consistent"] is True
         assert record["duplicate_success_calls"] == 0
+        assert record["full_run_ms"] is not None and record["full_run_ms"] > 0
+        assert record["report_window_ms"] == pytest.approx(
+            record["full_run_ms"] - record["post_report_ms"], abs=0.01,
+        )
+        assert record["wall_clock_reconciled"] is True
 
     transient = timing.evaluate_observation(1, timing.run_observation("transient"))
     assert transient["retries"] == 1
@@ -399,6 +537,11 @@ def test_real_monotonic_path_covers_groups_and_reconciles():
     assert resume["tool_calls_total"] == 3
     assert resume["planner_calls"] == 1
     assert resume["sections"] == 3
+    assert resume["pre_resume_ms"] is not None and resume["pre_resume_ms"] > 0
+    assert resume["resume_call_ms"] == pytest.approx(resume["total_ms"], abs=0.01)
+    assert resume["full_run_ms"] == pytest.approx(
+        resume["pre_resume_ms"] + resume["resume_call_ms"], abs=0.01,
+    )
 
 
 def test_archived_measurement_has_thirty_valid_samples_and_consistent_metrics():

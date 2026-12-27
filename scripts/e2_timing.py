@@ -190,6 +190,20 @@ class Observation:
     planner_calls: int
     setup_tool_calls: list[str]
     setup_planner_calls: int
+    run_started: float | None = None
+    report_at: float | None = None
+
+
+@dataclass(frozen=True)
+class WallClockReconciliation:
+    full_run_ms: float
+    resume_call_ms: float | None
+    pre_resume_ms: float | None
+    post_report_ms: float
+    report_window_ms: float
+    delta_ms: float
+    tolerance_ms: float
+    reconciled: bool
 
 
 class Recorder:
@@ -202,12 +216,18 @@ class Recorder:
         self._lock = threading.Lock()
         self.started: float | None = None
         self.ended: float | None = None
+        self.report_at: float | None = None
 
     def begin(self) -> None:
         self.started = self.clock()
 
     def finish(self) -> None:
         self.ended = self.clock()
+
+    def mark_report(self) -> None:
+        with self._lock:
+            if self.report_at is None:
+                self.report_at = self.clock()
 
     @property
     def total_ms(self) -> float:
@@ -481,11 +501,18 @@ class TimedTools:
 class MemoryStore:
     """In-memory SessionStore double with a real LangGraph checkpointer."""
 
-    def __init__(self, saver, wall_clock: Callable[[], datetime] | None = None):
+    def __init__(
+        self,
+        saver,
+        wall_clock: Callable[[], datetime] | None = None,
+        clock: Callable[[], float] = time.perf_counter,
+    ):
         self.saver = saver
         self.wall_clock = wall_clock or (lambda: datetime.now(timezone.utc))
+        self.clock = clock
         self.conn = object()
         self.runs: dict[tuple, dict] = {}
+        self.run_started_monotonic: dict[tuple, float] = {}
         self.attempt_rows: list[dict] = []
         self.crash_after_finish = False
         self.crashes = 0
@@ -501,16 +528,22 @@ class MemoryStore:
         key = (thread, run)
         if key not in self.runs:
             assert task is not None
+            started_at = self.wall_clock()
+            started_monotonic = self.clock()
             self.runs[key] = {
                 "run_id": run,
                 "task": task.model_dump(mode="json"),
-                "started_at": self.wall_clock(),
+                "started_at": started_at,
                 "report": None,
                 "state_version": STATE_VERSION,
                 "retry_enabled": retry,
                 "model_calls": 0,
             }
+            self.run_started_monotonic[key] = started_monotonic
         return dict(self.runs[key])
+
+    def run_started_at(self, thread, run) -> float | None:
+        return self.run_started_monotonic.get((thread, run))
 
     def memory(self, _conn, _thread):
         return []
@@ -574,7 +607,9 @@ def timed_runtime(recorder: Recorder, *, sleep_fn: Callable[[float], None] = tim
 
         def report_agent(self, state):
             with recorder.span("report"):
-                return super().report_agent(state)
+                result = super().report_agent(state)
+                recorder.mark_report()
+                return result
 
     def timed_sleep(seconds):
         recorder.record_sleep_request(seconds)
@@ -603,7 +638,7 @@ def run_observation(
 
     spec = GROUP_SPECS[group]
     task = TaskInput(kind="overview", question=TASK_QUESTION)
-    store = MemoryStore(InMemorySaver(), wall_clock=wall_clock)
+    store = MemoryStore(InMemorySaver(), wall_clock=wall_clock, clock=clock)
     planner_double = SyntheticPlanner(task)
     tools_double = SyntheticTools(spec["failures"])
     thread, run = uuid4(), uuid4()
@@ -653,6 +688,8 @@ def run_observation(
         planner_calls=planner_double.calls - setup_planner_calls,
         setup_tool_calls=setup_tool_calls,
         setup_planner_calls=setup_planner_calls,
+        run_started=store.run_started_at(thread, run),
+        report_at=recorder.report_at,
     )
 
 
@@ -668,8 +705,105 @@ def _expected_sources(group: str) -> list[str]:
     return ["sql", "api", "document"]
 
 
-def _round_ms(value: float | None) -> float | None:
-    return None if value is None else round(value, 3)
+def _round_ms(value: object) -> float | None:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+    ):
+        return None
+    return round(float(value), 3)
+
+
+def _finite_clock_value(value: object, label: str) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not isfinite(value)
+    ):
+        raise TimingAnomaly(f"{label} must be finite")
+    return float(value)
+
+
+def _duration_ms(start: float, end: float, label: str) -> float:
+    duration = (end - start) * 1000.0
+    if not isfinite(duration) or duration < 0:
+        raise TimingAnomaly(f"negative or non-finite {label}")
+    return duration
+
+
+def reconcile_wall_clock(
+    observation: Observation,
+    *,
+    tolerance_ms: float = WALL_CLOCK_TOLERANCE_MS,
+) -> WallClockReconciliation:
+    """Reconcile report elapsed_ms against an independent same-boundary window."""
+
+    endpoints = {
+        "run_started": observation.run_started,
+        "call_started": observation.started,
+        "call_ended": observation.ended,
+        "report_at": observation.report_at,
+    }
+    missing = [name for name, value in endpoints.items() if value is None]
+    if missing:
+        raise TimingAnomaly("missing timing: " + ",".join(missing))
+
+    values = {
+        name: _finite_clock_value(value, name)
+        for name, value in endpoints.items()
+    }
+    run_started = values["run_started"]
+    call_started = values["call_started"]
+    call_ended = values["call_ended"]
+    report_at = values["report_at"]
+
+    if call_ended < call_started:
+        raise TimingAnomaly("call ended before it started")
+    if report_at < run_started:
+        raise TimingAnomaly("report precedes the original run start")
+    if report_at > call_ended:
+        raise TimingAnomaly("report follows the call end")
+    if observation.group == "resume" and call_started < run_started:
+        raise TimingAnomaly("resume call precedes the original run start")
+
+    call_ms = _duration_ms(call_started, call_ended, "call window")
+    full_run_ms = _duration_ms(run_started, call_ended, "full run window")
+    post_report_ms = _duration_ms(report_at, call_ended, "post-report window")
+    report_window_ms = _duration_ms(run_started, report_at, "report window")
+    recorded_total_ms = _finite_clock_value(observation.total_ms, "total_ms")
+    if recorded_total_ms < 0:
+        raise TimingAnomaly("total_ms must be non-negative")
+    if abs(recorded_total_ms - call_ms) > TOLERANCE_MS:
+        raise TimingAnomaly("total_ms disagrees with recorder boundaries")
+
+    if observation.group == "resume":
+        pre_resume_ms: float | None = _duration_ms(
+            run_started, call_started, "pre-resume window",
+        )
+        resume_call_ms: float | None = call_ms
+        closure_error_ms = full_run_ms - pre_resume_ms - resume_call_ms
+        if abs(closure_error_ms) > TOLERANCE_MS:
+            raise TimingAnomaly("resume timing decomposition does not close")
+    else:
+        pre_resume_ms = None
+        resume_call_ms = None
+
+    report_elapsed_ms = _finite_clock_value(observation.report.elapsed_ms, "report elapsed_ms")
+    if report_elapsed_ms < 0:
+        raise TimingAnomaly("report elapsed_ms must be non-negative")
+    delta_ms = report_elapsed_ms - report_window_ms
+    reconciled = abs(delta_ms) <= tolerance_ms
+    return WallClockReconciliation(
+        full_run_ms=full_run_ms,
+        resume_call_ms=resume_call_ms,
+        pre_resume_ms=pre_resume_ms,
+        post_report_ms=post_report_ms,
+        report_window_ms=report_window_ms,
+        delta_ms=delta_ms,
+        tolerance_ms=tolerance_ms,
+        reconciled=reconciled,
+    )
 
 
 def evaluate_observation(index: int, observation: Observation) -> dict:
@@ -746,9 +880,14 @@ def evaluate_observation(index: int, observation: Observation) -> dict:
     if not spec["expected_retry_wait"] and observation.sleep_requests:
         reasons.append("unexpected_sleep_request")
 
-    wall_delta_ms = round(report.elapsed_ms - observation.total_ms, 3)
-    if abs(wall_delta_ms) > WALL_CLOCK_TOLERANCE_MS:
-        reasons.append("wall_clock_delta_exceeded")
+    wall_clock: WallClockReconciliation | None = None
+    try:
+        wall_clock = reconcile_wall_clock(observation)
+    except TimingAnomaly as error:
+        reasons.append(f"wall_clock_anomaly:{error}")
+    else:
+        if not wall_clock.reconciled:
+            reasons.append("wall_clock_delta_exceeded")
 
     valid = not reasons
     record = {
@@ -771,8 +910,14 @@ def evaluate_observation(index: int, observation: Observation) -> dict:
         "evidence_consistent": evidence_consistent,
         "quality_ok": not reasons,
         "total_ms": _round_ms(observation.total_ms),
-        "report_elapsed_ms": round(report.elapsed_ms, 3),
-        "wall_clock_delta_ms": wall_delta_ms,
+        "report_elapsed_ms": _round_ms(report.elapsed_ms),
+        "full_run_ms": _round_ms(wall_clock.full_run_ms) if wall_clock is not None else None,
+        "resume_call_ms": _round_ms(wall_clock.resume_call_ms) if wall_clock is not None else None,
+        "pre_resume_ms": _round_ms(wall_clock.pre_resume_ms) if wall_clock is not None else None,
+        "post_report_ms": _round_ms(wall_clock.post_report_ms) if wall_clock is not None else None,
+        "report_window_ms": _round_ms(wall_clock.report_window_ms) if wall_clock is not None else None,
+        "wall_clock_delta_ms": _round_ms(wall_clock.delta_ms) if wall_clock is not None else None,
+        "wall_clock_reconciled": wall_clock.reconciled if wall_clock is not None else False,
         "sleep_requested_ms": round(sum(observation.sleep_requests) * 1000.0, 3),
         "tolerance_ms": TOLERANCE_MS,
     }
@@ -835,7 +980,13 @@ def failure_record(group: str, index: int, reason: str) -> dict:
         "quality_ok": False,
         "total_ms": None,
         "report_elapsed_ms": None,
+        "full_run_ms": None,
+        "resume_call_ms": None,
+        "pre_resume_ms": None,
+        "post_report_ms": None,
+        "report_window_ms": None,
         "wall_clock_delta_ms": None,
+        "wall_clock_reconciled": False,
         "sleep_requested_ms": None,
         "tolerance_ms": TOLERANCE_MS,
         "plan_ms": None,
@@ -918,6 +1069,17 @@ def summarize_group(records: Sequence[dict], group: str) -> dict:
     for key in numeric_keys:
         values = [record[key] for record in valid if record.get(key) is not None]
         timings[key] = summarize_values(values)
+    boundary_keys = (
+        "full_run_ms",
+        "resume_call_ms",
+        "pre_resume_ms",
+        "post_report_ms",
+        "report_window_ms",
+    )
+    for key in boundary_keys:
+        if any(key in record for record in valid):
+            values = [record[key] for record in valid if record.get(key) is not None]
+            timings[key] = summarize_values(values)
     reconciliation_errors = [abs(record["reconciliation_error_ms"]) for record in valid
                              if record.get("reconciliation_error_ms") is not None]
     wall_deltas = [abs(record["wall_clock_delta_ms"]) for record in valid
@@ -1019,6 +1181,14 @@ def build_config(samples: int, warmup: int, command: str) -> dict:
             "clock": "time.perf_counter (monotonic)",
             "start": "immediately before SessionService.start or SessionService.resume",
             "end": "immediately after SessionService.start or SessionService.resume returns",
+            "report_window": (
+                "independent monotonic window from the original run row start (store.prepare) "
+                "to the report boundary; compared with report.elapsed_ms"
+            ),
+            "resume_reconciliation": (
+                "full_run_ms = pre_resume_ms + resume_call_ms; report_window_ms = "
+                "full_run_ms - post_report_ms; report.elapsed_ms is reconciled only against report_window_ms"
+            ),
             "covered_top_level_stages": list(TOP_STAGES),
             "covered_nested_stages": list(NESTED_STAGES),
             "uncovered": [
@@ -1102,14 +1272,17 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "- 真实路径：`SessionService.start/resume` → 真实 `CoordinatedRun` LangGraph 节点 → "
         "`InMemorySaver` 检查点；只在测试侧包裹节点与 `sleep`，未修改 `src/`。",
         "- 计时起点：调用 `SessionService.start` 或 `SessionService.resume` 之前；"
-        "终点：调用返回之后。",
+        "终点：调用返回之后，得到当前调用窗口 `total_ms`。",
+        "- 报告对账使用同边界独立单调窗：从原始运行行创建（`store.prepare`）到报告生成边界，"
+        "即 `full_run_ms - post_report_ms`；恢复组另拆为 `pre_resume_ms + resume_call_ms = full_run_ms`，"
+        "不把报告 `elapsed_ms` 与仅计 `resume` 调用的 `total_ms` 直接相减。",
         "- 顶层互斥切分：`plan`、`execute`、`report` 与 `remainder` 之和等于总墙钟；"
         "`planner` 嵌套在 `plan` 内，`tool`/`retry_wait` 嵌套在 `execute` 内，按区间并集计算，不重复相加。",
         "- 未覆盖并计入 `remainder`：`supervisor`、LangGraph 调度与检查点写入、"
         "`prepare`/`save_report` 等节点外存储操作、夹具构造与 OS/GC 调度。",
         "- 时钟：`time.perf_counter()`（单调时钟）逐次实测；虚拟时钟只用于测试计时算法，不作性能样本。",
         f"- 对账容差：内部区间对账 {config['measurement']['tolerance_ms']} ms；"
-        f"单调总墙钟与报告 `elapsed_ms` 的墙钟差容差 {config['measurement']['wall_clock_tolerance_ms']} ms。",
+        f"同边界单调报告窗与报告 `elapsed_ms` 的墙钟差容差 {config['measurement']['wall_clock_tolerance_ms']} ms。",
         "",
         "## 分组与恢复语义",
         "",
@@ -1163,6 +1336,22 @@ def build_report_md(config: dict, metrics: dict) -> str:
             f"{_format_p50_p95(timings['retry_wait_ms'])} | {_format_p50_p95(timings['report_ms'])} | "
             f"{_format_p50_p95(timings['remainder_ms'])} |"
         )
+    lines.extend([
+        "",
+        "### 报告边界拆解（ms，P50 / P95）",
+        "",
+        "| 组别 | 全程 full_run | 恢复调用 resume_call | 恢复前 pre_resume | 报告后 post_report | 报告窗 report_window |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ])
+    for group in GROUPS:
+        timings = metrics["groups"][group]["timings"]
+        lines.append(
+            f"| {group} | {_format_p50_p95(timings.get('full_run_ms'))} | "
+            f"{_format_p50_p95(timings.get('resume_call_ms'))} | "
+            f"{_format_p50_p95(timings.get('pre_resume_ms'))} | "
+            f"{_format_p50_p95(timings.get('post_report_ms'))} | "
+            f"{_format_p50_p95(timings.get('report_window_ms'))} |"
+        )
     transient_timings = metrics["groups"]["transient"]["timings"]
     lines.extend([
         "",
@@ -1188,7 +1377,7 @@ def build_report_md(config: dict, metrics: dict) -> str:
         lines.append(
             f"- `{group}`：区间对账最大绝对误差 {reconciliation['max_abs_error_ms']} ms，"
             f"在 {config['measurement']['tolerance_ms']} ms 容差内 {reconciliation['within_tolerance']}/"
-            f"{reconciliation['total']}；单调总墙钟与报告墙钟最大绝对差 {wall['max_abs_delta_ms']} ms，"
+            f"{reconciliation['total']}；同边界单调报告窗与报告墙钟最大绝对差 {wall['max_abs_delta_ms']} ms，"
             f"在 {config['measurement']['wall_clock_tolerance_ms']} ms 容差内 {wall['within_tolerance']}/{wall['total']}；"
             f"证据一致 {item['evidence_consistent']['passed']}/{item['evidence_consistent']['total']}，"
             f"重复成功调用 {item['duplicate_success_calls']}。"
