@@ -10,6 +10,16 @@ ROOT = Path(__file__).resolve().parents[2]
 README = ROOT / "README.md"
 DEMO = ROOT / "docs" / "enterprise_agent_demo.md"
 UI = ROOT / "src" / "enterprise_rag" / "apps" / "enterprise_agent" / "ui.py"
+API = ROOT / "src" / "enterprise_rag" / "apps" / "enterprise_agent" / "api.py"
+MEMORY_STORE = ROOT / "src" / "enterprise_rag" / "apps" / "enterprise_agent" / "memory" / "store.py"
+HISTORICAL_RELIABILITY_REPORT = (
+    ROOT
+    / "docs"
+    / "evaluation_runs"
+    / "enterprise"
+    / "enterprise-reliability-20261120"
+    / "report.md"
+)
 
 
 def _read(path: Path) -> str:
@@ -42,6 +52,28 @@ def _relative_links(path: Path) -> list[str]:
         for link in links
         if not link.strip().startswith(("http://", "https://", "mailto:"))
     ]
+
+
+def _section(text: str, heading: str) -> str:
+    match = re.search(rf"^(#{{1,6}})\s+{re.escape(heading)}\s*$", text, flags=re.MULTILINE)
+    assert match is not None, f"missing section: {heading}"
+    level = len(match.group(1))
+    rest = text[match.end():]
+    end = re.search(rf"^#{{1,{level}}}\s+", rest, flags=re.MULTILINE)
+    return rest[:end.start()] if end else rest
+
+
+def _numbered_items(section: str) -> list[str]:
+    matches = list(re.finditer(r"(?ms)^\d+\.\s+(.*?)(?=^\d+\.\s+|\Z)", section))
+    return [match.group(1).strip() for match in matches]
+
+
+def _bash_blocks(text: str) -> list[str]:
+    return re.findall(r"(?:```|~~~)bash\s*\n(.*?)\n(?:```|~~~)", text, flags=re.DOTALL)
+
+
+def _normalize_command(command: str) -> str:
+    return re.sub(r"\s+", " ", command.replace("\\\n", " ")).strip()
 
 
 def test_readme_enterprise_entry_links_resolve_to_demo_anchors():
@@ -87,6 +119,64 @@ def test_demo_uses_real_workbench_button_labels():
     assert "查看单次调用依据" in demo
 
 
+def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
+    demo = _read(DEMO)
+    section = _section(demo, "三分钟演示")
+    items = _numbered_items(section)
+    assert len(items) >= 6
+    first, second, permission, evidence, memory, closing = items[:6]
+
+    assert "三分钟排练预算" in section
+    assert "不是实跑时长承诺" in section
+    assert "新建会话" in section
+    assert "若沿用已有会话" in section
+
+    assert "任务类型" in first and "销售汇总" in first
+    assert "2026-06-01" in first and "华东" in first
+    assert "首轮不展示库存" in first
+    assert "独立库存快照参考" in first
+    assert "订单数 2 笔（匹配 2 笔 / 快照分母 2 笔）" in first
+
+    assert "业务概览" in second and "2026-06-02" in second and "华南" in second
+    assert "商品" in second and "C300" in second
+    assert "实际订单商品为 C300" in second
+    assert "B200 不属于这笔华南销售订单" in second
+    assert "独立库存查询" in second
+
+    assert "制度查阅令牌" in permission and "制度查阅" in permission
+    assert "原分析员会话、报告与调用记录不可见" in permission
+    assert "销售汇总、业务概览和库存快照入口不可见" in permission
+    assert "重新输入分析员令牌" in permission
+    assert "原会话和两条报告重新可见" in permission
+
+    assert "查看单次调用依据" in evidence
+    assert "定位对应调用" in evidence and "定位对应章节" in evidence
+    assert "读取完整原文单元" in evidence
+
+    assert "加载记忆" in memory
+    assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in memory
+    assert "定位来源运行" in memory
+    assert "不触发新提交、恢复或记忆写入" in memory
+    assert "其他历史会话的记忆即使可列出，也不能跨会话定位" in memory
+
+    assert "合成固定快照" in closing
+    assert "不是订单明细" in closing
+    assert "评测比率" in closing
+    assert "正常演示不停止服务、不注入故障" in closing
+
+
+def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
+    demo = _read(DEMO)
+    assert "销售汇总是按销售日期和地区聚合的字段" in demo
+    assert "本页只给出固定查询的计数分母" in demo
+    assert "不计算评测比率" in demo
+    assert "订单数 2 笔（匹配 2 笔 / 快照分母 2 笔）" in demo
+    assert "订单数 1 笔（匹配 1 笔 / 快照分母 1 笔）" in demo
+    assert "2026-06-02 华南实际订单商品为 C300" in demo
+    assert "销售数字是聚合结果，不是界面返回的订单明细，也不是评测比率。" in demo
+    assert "B200 不属于这笔华南销售订单" in demo
+
+
 def test_demo_matches_idempotency_reconcile_and_manual_resume_contract():
     demo = _read(DEMO)
     ui = _read(UI)
@@ -100,40 +190,143 @@ def test_demo_matches_idempotency_reconcile_and_manual_resume_contract():
     assert "POST /agent/threads/{thread_id}/runs/{run_id}/resume" in demo
     assert "放弃本次提交" in demo
     assert "可能产生重复任务" in demo
+    assert "已有报告（含 `report.status=incomplete`）" in demo
+    assert "不重新规划或执行业务工具" in demo
+    assert "_record_memory" in demo
+    assert "记忆已存在时不重复写" in demo
+    assert "episodic 摘要缺失" in demo and "补记一次" in demo
+    assert "不是同一个原子事务" in demo and "不宣称恰好一次" in demo
+    assert "`report.status=incomplete` 是已生成报告，不算 `report=null` 的未完成运行" in demo
     assert "仅只读核对，不自动重新提交或恢复。" in ui
     assert "如需继续，请手动点击“继续任务”。" in ui
     assert "放弃本次提交仅停止本地核对，不能取消服务端可能已开始的执行；" in ui
 
 
-def test_demo_numbers_include_denominator_source_level_and_unverified_boundary():
+def test_demo_distinguishes_missing_report_from_incomplete_report_status():
     demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "重复提交、只读核对与手动继续")
+    assert "核对到 `incomplete`：禁止新提交" not in demo
+    assert "| `report=null` | `incomplete` |" in section
+    assert "只有这种情况由用户手动点击“继续任务”恢复" in section
+    assert "| `report.status=incomplete` | `report_incomplete` |" in section
+    assert "不能据此手动继续" in section
+    assert 'if report is None:\n            phase = "incomplete"' in ui
+    assert '"incomplete": "report_incomplete"' in ui
+    assert 'PENDING_REPORT_PHASES = frozenset({"completed", "partial", "denied", "report_incomplete"})' in ui
+
+
+def test_demo_memory_contract_matches_api_ui_and_four_boundaries():
+    demo = _read(DEMO)
+    api = _read(API)
+    ui = _read(UI)
+    store = _read(MEMORY_STORE)
+    section = _section(demo, "记忆：显式展示与服务端读取")
+
+    assert "enable_memory: bool = True" in api
+    assert 'os.environ.get("ENTERPRISE_MEMORY_DB_PATH")' in api
+    assert 'Path("runs/enterprise-memory") / f"{settings.app_id}.sqlite3"' in api
+    assert "Path(self.path).parent.mkdir(parents=True, exist_ok=True)" in store
+
+    assert "`enable_memory` 默认为 `True`" in section
+    assert "`ENTERPRISE_MEMORY_DB_PATH`" in section
+    assert "`runs/enterprise-memory/<app_id>.sqlite3`" in section
+    assert "自动创建父目录并启用 WAL" in section
+    assert "创建并读写该目录及 SQLite 文件" in section
+    assert "`enable_memory=False` 时不注册 `/agent/memories` 路由" in section
+
+    assert "只有点击“加载记忆”才请求" in section
+    assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in section
+    assert "页面重绘、切换历史运行或普通交互不会自动请求" in section
+    assert "任务执行中服务端读取" in section
+    assert "`SessionService._memory_context`" in section
+    assert "`memory.context`" in section
+    assert "最多 8 条" in section
+    assert "工作记忆只对应当前会话" in section
+    assert "情景记忆和语义记忆仍属于当前身份的全部历史会话" in section
+    assert "跨会话来源没有“定位来源运行”入口" in section
+
     for phrase in (
-        "分母",
-        "来源",
-        "等级",
-        "未验证边界",
-        "合成固定样例",
-        "未核实",
-        "A–D",
-        "2/2 条匹配订单",
-        "1/1 条匹配订单",
-        "¥1,450.00",
-        "¥480.00",
-        "13 = 18 - 5",
-        "24 小时",
-        "migrations/enterprise_agent/005_business_snapshot.sql",
-        "data/enterprise_agent/demo/inventory.json",
-        "data/samples/enterprise_inventory.md",
+        "记忆功能未启用或不可用。",
+        "工作记忆：暂无与当前会话匹配的记录",
+        "情景记忆：暂无记录",
+        "语义记忆：暂无记录",
+        "记忆读取失败：当前角色无权查看记忆。",
+        "重试读取",
+        "记忆读取失败：访问令牌无效。",
+        "记忆读取失败：记忆服务暂不可用。",
     ):
-        assert phrase in demo
+        assert phrase in section
+    for fragment in (
+        "记忆功能未启用或不可用。",
+        "暂无与当前会话匹配的记录",
+        "暂无记录",
+        "当前角色无权查看记忆",
+        "重试读取",
+        "访问令牌无效",
+        "记忆服务暂不可用",
+    ):
+        assert fragment in ui
+
+    for boundary in ("**可列出**", "**实际选入**", "**传入规划器**", "**真实模型是否采纳**"):
+        assert boundary in section
+    assert "工作 1 条、情景 8 条、语义 5 条" in section
+    assert "实际选入 6 条" in section
+    assert "真实模型是否采纳**：未核实" in section
+    assert "[EA-044 记忆上下文真实路径交接](handoff/044-memory-context.md)" in section
+    assert "按“三分钟演示”第 3 步切换为制度查阅令牌" in section
+    assert "PUT、resume、记忆写入计数均不增加" in section
 
 
-def test_offline_synthetic_verification_command_is_documented():
+def test_demo_separates_normal_demo_from_offline_fault_injection():
+    demo = _read(DEMO)
+    normal = _section(demo, "三分钟演示")
+    faults = _section(demo, "正常演示与离线故障对照")
+    report = _read(HISTORICAL_RELIABILITY_REPORT)
+
+    assert "正常演示使用健康服务，不注入故障" in normal
+    assert "不在真实环境制造超时、坏 JSON、权限拒绝或进程故障" in faults
+    assert "不应在真实演示环境执行这类故障注入" in faults
+    assert "evaluate_reliability" in faults
+    assert "[V0.6.0 faults.json](../data/enterprise_agent/evaluation/v0.6.0/faults.json)" in faults
+    assert (
+        "[EnterpriseAgent E1/E2 可靠性开发集（enterprise-reliability-20261120）]"
+        "(evaluation_runs/enterprise/enterprise-reliability-20261120/report.md)"
+    ) in faults
+    assert "V0.6.0 / 数据集 `enterprise-reliability-dev-v0.6.0`" in faults
+    assert "归档代码短 SHA 为 `b2f2452`" in faults
+    assert "历史归档" in faults
+    assert "不代表当前候选提交的重跑结果" in faults
+    assert "enterprise-reliability-20261120" in report
+    assert "b2f2452" in report
+
+
+def test_offline_synthetic_verification_commands_match_readme_and_demo():
     readme = _read(README)
     demo = _read(DEMO)
-    command = "UV_CACHE_DIR=/tmp/uv-cache uv run --offline --locked --extra agent pytest -q"
-    assert command in readme
-    assert command in demo
+    expected_focused = _normalize_command(
+        "uv run --offline --locked --extra agent pytest -q "
+        "tests/unit/test_demo_docs_contract.py "
+        "tests/unit/test_workbench_reconcile.py "
+        "tests/unit/test_workbench_resume.py "
+        "tests/unit/test_workbench_scenarios.py"
+    )
+    expected_non_live = _normalize_command(
+        "uv run --offline --locked --extra course --extra agent pytest -q -m 'not live'"
+    )
+
+    readme_commands = {_normalize_command(block) for block in _bash_blocks(readme)}
+    demo_commands = {_normalize_command(block) for block in _bash_blocks(demo)}
+    assert expected_focused in readme_commands
+    assert expected_focused in demo_commands
+    assert expected_non_live in readme_commands
+    assert expected_non_live in demo_commands
+    readme_demo = _section(readme, "EnterpriseAgent 三分钟演示")
+    demo_offline = _section(demo, "断网合成验证")
+    assert "/tmp/uv-cache" not in readme_demo
+    assert "/tmp/uv-cache" not in demo_offline
+    assert "不要求固定缓存目录" in readme_demo
+    assert "不要求固定缓存目录" in demo_offline
     for path in (
         "tests/unit/test_demo_docs_contract.py",
         "tests/unit/test_workbench_reconcile.py",
@@ -144,4 +337,5 @@ def test_offline_synthetic_verification_command_is_documented():
         assert path in readme
         assert path in demo
     assert "RAG_RUN_LIVE=1" not in demo
+    assert "skip 不计为通过" in readme
     assert "skip 不计为通过" in demo
