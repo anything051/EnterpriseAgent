@@ -151,11 +151,17 @@ MEMORY_TIERS = {"working": "工作记忆", "episodic": "情景记忆", "semantic
 MEMORY_KINDS = {"fact": "事实", "preference": "偏好"}
 MEMORY_STATE_KEY = "enterprise_memory"
 MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
+PENDING_SUBMIT_KEY = "enterprise_pending_submit"
+PENDING_UNRESOLVED_PHASES = frozenset({"uncertain", "not_found", "mismatch", "reconcile_failed"})
+PENDING_BLOCKING_PHASES = PENDING_UNRESOLVED_PHASES | {"incomplete"}
 _MISSING = object()
 
 
 class UIError(Exception):
-    pass
+    def __init__(self, message: str, *, status: int | None = None, uncertain: bool = False):
+        super().__init__(message)
+        self.status = status
+        self.uncertain = uncertain
 
 
 def request(token: str, method: str, path: str, **kwargs) -> dict:
@@ -163,16 +169,20 @@ def request(token: str, method: str, path: str, **kwargs) -> dict:
         with httpx.Client(timeout=165, trust_env=False, follow_redirects=False) as client:
             reply = client.request(method, API + path, headers={"Authorization": f"Bearer {token}"}, **kwargs)
     except httpx.HTTPError as error:
-        raise UIError("暂时无法连接 EnterpriseAgent API。") from error
+        raise UIError("暂时无法连接 EnterpriseAgent API。", uncertain=True) from error
     if not reply.is_success:
         if reply.status_code == 401:
-            raise UIError("访问令牌无效。")
+            raise UIError("访问令牌无效。", status=reply.status_code)
         if reply.status_code == 403:
-            raise UIError("当前角色无权执行此操作。")
+            raise UIError("当前角色无权执行此操作。", status=reply.status_code)
         if reply.status_code == 409:
-            raise UIError("会话中已有执行中的任务。刷新页面后可查看或继续。")
+            raise UIError("会话中已有执行中的任务。刷新页面后可查看或继续。", status=reply.status_code)
         identifier = reply.headers.get("X-Request-ID")
-        raise UIError(f"请求失败（HTTP {reply.status_code}）。" + (f"请求 ID {identifier}" if identifier else ""))
+        raise UIError(
+            f"请求失败（HTTP {reply.status_code}）。" + (f"请求 ID {identifier}" if identifier else ""),
+            status=reply.status_code,
+            uncertain=reply.status_code >= 500,
+        )
     return reply.json()
 
 
@@ -1012,14 +1022,143 @@ def _clear_memory_state() -> None:
 
 def _clear_identity_state() -> None:
     _clear_memory_state()
+    _clear_pending_submit()
     for key in ("enterprise_report", "enterprise_thread", "pending_thread", "pending_run", "report_token"):
         st.session_state.pop(key, None)
     _clear_state_with_prefixes("enterprise_run-", "source-", "trace-call-", "section-focus-")
 
 
-def _clear_thread_state() -> None:
+def _clear_thread_state(keep: str | None = None) -> None:
     _clear_memory_state()
+    pending = st.session_state.get(PENDING_SUBMIT_KEY)
+    if not (keep is not None and isinstance(pending, dict) and pending.get("thread") == keep):
+        _clear_pending_submit()
     _clear_state_with_prefixes("enterprise_run-", "source-", "trace-call-", "section-focus-")
+
+
+def _clear_pending_submit() -> None:
+    st.session_state.pop(PENDING_SUBMIT_KEY, None)
+
+
+def _clear_run_selection() -> None:
+    _clear_evidence_state()
+    _clear_pending_submit()
+
+
+def _pending_submit_for(identity: str, thread: str | None) -> dict | None:
+    state = st.session_state.get(PENDING_SUBMIT_KEY)
+    if not isinstance(state, dict):
+        if state is not None:
+            _clear_pending_submit()
+        return None
+    if state.get("identity") != identity:
+        _clear_pending_submit()
+        return None
+    if thread is not None and state.get("thread") != thread:
+        _clear_pending_submit()
+        return None
+    return state
+
+
+def _task_matches_payload(task, payload) -> bool:
+    if not isinstance(task, dict) or not isinstance(payload, dict):
+        return False
+    for key, expected in payload.items():
+        if key not in task:
+            return False
+        actual = task[key]
+        if isinstance(expected, str) and isinstance(actual, str):
+            if actual.strip() != expected.strip():
+                return False
+        elif actual != expected:
+            return False
+    return True
+
+
+def _start_pending_submit(
+    identity: str, thread: str, run_id: str, payload: dict, error: str,
+) -> dict:
+    state = {
+        "identity": identity,
+        "thread": thread,
+        "run_id": run_id,
+        "payload": dict(payload),
+        "phase": "uncertain",
+        "error": error,
+    }
+    st.session_state[PENDING_SUBMIT_KEY] = state
+    return state
+
+
+def _reconcile_pending_submit(identity: str, thread: str | None, runs: list[dict]) -> dict | None:
+    state = _pending_submit_for(identity, thread)
+    if state is None:
+        return None
+    if thread is None or state.get("thread") != thread:
+        return state
+    run_id = state.get("run_id")
+    match = next(
+        (row for row in _as_list(runs) if isinstance(row, dict) and row.get("run_id") == run_id),
+        None,
+    )
+    if match is None:
+        phase = "not_found"
+    elif not _task_matches_payload(match.get("task"), state.get("payload")):
+        phase = "mismatch"
+    elif match.get("report") is None:
+        phase = "incomplete"
+    else:
+        phase = "completed"
+    state["phase"] = phase
+    st.session_state[PENDING_SUBMIT_KEY] = state
+    return state
+
+
+def _pending_kind_label(pending: dict) -> str:
+    payload = pending.get("payload")
+    kind = payload.get("kind") if isinstance(payload, dict) else None
+    return MODES.get(kind, "未知任务")
+
+
+def _pending_short_run(pending: dict) -> str:
+    run_id = pending.get("run_id")
+    return run_id[:8] if isinstance(run_id, str) and run_id else "未知"
+
+
+def _show_pending_submit(pending: dict) -> None:
+    phase = pending.get("phase")
+    run_short = _pending_short_run(pending)
+    st.subheader("本次提交核对")
+    st.caption(
+        f"任务类型：{_pending_kind_label(pending)} · 运行 {run_short} · "
+        "仅只读核对，不自动重新提交或恢复。"
+    )
+    if phase == "completed":
+        st.success("已核对到本次提交在服务端生成的报告，未新建运行。")
+    elif phase == "incomplete":
+        st.warning("本次提交已在服务端创建但尚未完成。已禁止新提交；如需继续，请手动点击“继续任务”。")
+    elif phase == "not_found":
+        st.warning("尚未在服务端找到本次提交记录，结果仍不确定。未自动重新提交，也未展示历史报告。")
+    elif phase == "mismatch":
+        st.warning("服务端该运行标识对应的任务与本次提交不一致，未关联，也未展示历史报告。")
+    elif phase == "reconcile_failed":
+        st.warning("读取服务端运行记录失败，提交结果仍不确定。未自动重新提交或恢复。")
+    else:
+        st.warning("提交结果未确认。未自动重新提交或恢复，请手动刷新核对。")
+    error = pending.get("error")
+    if phase != "completed" and isinstance(error, str) and error:
+        st.caption(f"最近一次错误：{error}")
+    if phase != "completed":
+        refresh_col, exit_col = st.columns(2)
+        if refresh_col.button("刷新核对", key=f"pending-refresh-{run_short}"):
+            st.rerun()
+        if phase in PENDING_UNRESOLVED_PHASES:
+            if exit_col.button("放弃本次提交", key=f"pending-abandon-{run_short}"):
+                _clear_pending_submit()
+                _clear_evidence_state()
+                st.rerun()
+    if phase in {"not_found", "mismatch", "reconcile_failed"}:
+        st.caption("可点击侧栏“新建会话”另开路径；放弃本次提交前不会开放新提交。")
 
 
 def _sync_evidence_focus(key_hash: str, audit, evidence, sections) -> None:
@@ -1218,7 +1357,7 @@ def select_thread(token: str) -> str | None:
         st.rerun()
     key = "enterprise_thread"
     if new := st.session_state.pop("pending_thread", None):
-        _clear_thread_state()
+        _clear_thread_state(keep=new)
         st.session_state[key] = new
     return st.selectbox(
         "当前会话", list(threads), key=key,
@@ -1227,7 +1366,9 @@ def select_thread(token: str) -> str | None:
     ) if threads else None
 
 
-def show_thread_runs(token: str, thread_id: str, runs: list[dict]) -> None:
+def show_thread_runs(
+    token: str, thread_id: str, runs: list[dict], pending: dict | None = None,
+) -> None:
     if not runs:
         st.info("提交任务后查看报告、引用与工具调用记录。")
         return
@@ -1244,10 +1385,14 @@ def show_thread_runs(token: str, thread_id: str, runs: list[dict]) -> None:
                 and pending_memory.get("run_id") in by_id):
             _clear_evidence_state()
             st.session_state[key] = pending_memory["run_id"]
+    if (pending is not None and pending.get("run_id") in by_id
+            and st.session_state.get(key) != pending["run_id"]):
+        _clear_evidence_state()
+        st.session_state[key] = pending["run_id"]
     chosen = st.selectbox(
         "会话记录", list(by_id), key=key,
         format_func=lambda identifier: f"{MODES[by_id[identifier]['task']['kind']]} · {identifier[:8]}",
-        on_change=_clear_evidence_state,
+        on_change=_clear_run_selection,
     )
     if report := by_id[chosen]["report"]:
         show_report(token, report, scope=f"{thread_id}:{chosen}")
@@ -1303,8 +1448,16 @@ def main() -> None:
         else:
             _clear_memory_state()
         st.error(message)
+        pending = _pending_submit_for(identity, thread) if threaded else None
+        if pending is not None and pending.get("thread") == thread:
+            pending["phase"] = "reconcile_failed"
+            pending["error"] = message
+            st.session_state[PENDING_SUBMIT_KEY] = pending
+            _show_pending_submit(pending)
         return
-    busy = any(run["report"] is None for run in runs)
+    pending = _reconcile_pending_submit(identity, thread, runs) if threaded else None
+    blocked = pending is not None and pending.get("phase") in PENDING_BLOCKING_PHASES
+    busy = any(run["report"] is None for run in runs) or blocked
     left, right = st.columns([1, 1.3], gap="large")
     with left:
         st.subheader("分析任务")
@@ -1330,9 +1483,17 @@ def main() -> None:
                                 if thread is None:
                                     thread = request(token, "POST", "/agent/threads")["thread_id"]
                                     st.session_state["pending_thread"] = thread
+                                _clear_pending_submit()
                                 run = str(uuid4())
+                                try:
+                                    request(token, "PUT", f"/agent/threads/{thread}/runs/{run}", json=payload)
+                                except UIError as error:
+                                    if error.uncertain:
+                                        pending = _start_pending_submit(
+                                            identity, thread, run, payload, str(error),
+                                        )
+                                    raise
                                 st.session_state["pending_run"] = run
-                                request(token, "PUT", f"/agent/threads/{thread}/runs/{run}", json=payload)
                                 st.rerun()
                             else:
                                 result = request(token, "POST", "/agent/tasks", json=payload)
@@ -1344,7 +1505,10 @@ def main() -> None:
     with right:
         try:
             if threaded and thread:
-                show_thread_runs(token, thread, runs)
+                if pending is not None:
+                    _show_pending_submit(pending)
+                if pending is None or pending.get("phase") in {"incomplete", "completed"}:
+                    show_thread_runs(token, thread, runs, pending=pending)
             elif result := st.session_state.get("enterprise_report"):
                 show_report(token, result, scope="single")
             else:
