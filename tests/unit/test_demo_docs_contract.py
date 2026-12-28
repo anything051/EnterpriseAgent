@@ -219,6 +219,10 @@ def test_demo_optional_sales_breakdown_encore_locks_east_numbers_and_boundaries(
     assert "零笔边界" in section
     assert "不拆分、不补零" in section
     assert "销售报告比较：不出差额（地区不同（华南 / 华东），只能比较同地区）。" in section
+    assert "按“当前 / 另一条”的顺序列出地区" in section
+    assert "销售报告比较：不出差额（地区不同（华东 / 华南），只能比较同地区）。" in section
+    assert "断网合成演练中“模型只负责触发工具调用”指测试替身 `DemoPlanner`" in section
+    assert "不是真实模型，演练不调用模型服务" in section
     assert "切换运行或身份会清空比较选择" in section
     assert "不新增 PUT、resume、工具执行或记忆写入" in section
 
@@ -226,6 +230,47 @@ def test_demo_optional_sales_breakdown_encore_locks_east_numbers_and_boundaries(
     assert "拆分按订单（不按客户或 SKU）" in ui
     assert "仅为算术拆分，不推断因果关系、趋势或库存变化" in ui
     assert "任一日订单笔数为零，无法计算平均每单金额，不拆分，不补零" in ui
+    assert "class DemoPlanner" in _read(ROOT / "tests/unit/test_demo_rehearsal.py")
+
+
+def test_demo_optional_memory_rehearsal_encore_locks_three_paths_and_preview_boundary():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "可选加演：记忆显式列表、固定题预览与规划器上下文")
+    memory_section = _section(demo, "记忆：显式展示与服务端读取")
+
+    assert "不改变“三分钟演示”及其余加演的既有步骤" in section
+    assert "deepseek-v4.1-flash" in section
+    assert "第二轮点击“生成报告”前不需要界面加载记忆" in section
+    assert "`memory_context`" in section and "`thread_history`" in section
+    assert "可以为空" in section
+    assert "不把真实空结果补成非空" in section
+    assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in section
+    assert (
+        "GET /agent/memories/context?query=<固定示例问题>&thread_id=<当前会话>&limit=8"
+    ) in section
+    assert "按实际返回顺序展示" in section
+    assert "不假设预览返回与列表相同" in section
+    assert "本次示例问题未召回记忆。" in section
+    assert "不触发新提交、恢复、工具执行、模型调用或记忆写入" in section
+    assert "刷新记忆" in section and "清除旧预览" in section
+    assert "切换身份或线程会清除已加载列表与预览" in section
+    assert "不代表本次或历史任务的实际载荷，也不证明真实模型采纳" in section
+    assert "tests/unit/test_memory_rehearsal.py" in section
+    assert "不重复已有单点测试" in section
+
+    assert "**三条读取路径必须区分**" in memory_section
+    assert "**工作台普通加载与刷新**" in memory_section
+    assert "**工作台固定题预览 GET**" in memory_section
+    assert "**任务执行中服务端读取**" in memory_section
+    assert "不证明本次或历史任务的实际载荷，也不证明模型采纳" in memory_section
+    assert "`thread_history`" in memory_section
+    assert "允许真实为空" in memory_section
+    assert "预览示例问题的记忆召回" in section
+    assert "MEMORY_PREVIEW_BUTTON" in ui
+    assert 'MEMORY_PREVIEW_BUTTON = "预览示例问题的记忆召回"' in ui
+    assert '"/agent/memories/context"' in ui
+    assert "刷新记忆" in ui
 
 
 def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
@@ -376,6 +421,9 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
         "uv run --offline --locked --extra agent pytest -q "
         "tests/unit/test_demo_docs_contract.py "
         "tests/unit/test_demo_rehearsal.py "
+        "tests/unit/test_comparison_rehearsal.py "
+        "tests/unit/test_breakdown_rehearsal.py "
+        "tests/unit/test_memory_rehearsal.py "
         "tests/unit/test_workbench_reconcile.py "
         "tests/unit/test_workbench_resume.py "
         "tests/unit/test_workbench_scenarios.py"
@@ -399,6 +447,9 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     for path in (
         "tests/unit/test_demo_docs_contract.py",
         "tests/unit/test_demo_rehearsal.py",
+        "tests/unit/test_comparison_rehearsal.py",
+        "tests/unit/test_breakdown_rehearsal.py",
+        "tests/unit/test_memory_rehearsal.py",
         "tests/unit/test_workbench_reconcile.py",
         "tests/unit/test_workbench_resume.py",
         "tests/unit/test_workbench_scenarios.py",
@@ -412,6 +463,8 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     assert "不包含令牌、UUID 或长哈希" in demo_offline
     assert "不当作浏览器、真实服务或时长实测" in demo_offline
     assert "tests/unit/test_breakdown_rehearsal.py" in demo
+    assert "tests/unit/test_comparison_rehearsal.py" in demo
+    assert "tests/unit/test_memory_rehearsal.py" in demo
     assert "RAG_RUN_LIVE=1" not in demo
     assert "skip 不计为通过" in readme
     assert "skip 不计为通过" in demo
