@@ -776,6 +776,14 @@ def _memory_relations(raw_items, rows) -> list[dict]:
                 else:
                     edges[(target_index, index)] = "bidirectional"
 
+    blocked_indices = {
+        index for index, relation in enumerate(result)
+        if relation["relation_note"] is not None
+    }
+    for old_index, new_index in list(edges):
+        if old_index in blocked_indices or new_index in blocked_indices:
+            del edges[(old_index, new_index)]
+
     adjacency: dict[int, list[int]] = {}
     for old_index, new_index in edges:
         adjacency.setdefault(old_index, []).append(new_index)

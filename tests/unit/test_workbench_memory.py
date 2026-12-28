@@ -105,6 +105,73 @@ def _semantic_item(
     )
 
 
+def _composite_relation_payload() -> dict:
+    return {
+        "working": [],
+        "episodic": [],
+        "semantic": [
+            _semantic_item(
+                "sem-conflict-a-old", "冲突旧甲", fact_key="fact:conflict-a",
+                active=False, reason="superseded", superseded_by="sem-conflict-a-new",
+            ),
+            _semantic_item(
+                "sem-conflict-a-new", "冲突新甲", fact_key="fact:conflict-a",
+                occurred_at="2026-06-02T09:00:00+00:00",
+                supersedes="sem-conflict-a-old", superseded_by="sem-conflict-a-old",
+            ),
+            _semantic_item(
+                "sem-conflict-b-new", "冲突新乙", fact_key="fact:conflict-b",
+                occurred_at="2026-06-02T09:00:00+00:00",
+                supersedes="sem-conflict-b-old", superseded_by="sem-conflict-b-old",
+            ),
+            _semantic_item(
+                "sem-conflict-b-old", "冲突旧乙", fact_key="fact:conflict-b",
+                active=False, reason="superseded", superseded_by="sem-conflict-b-new",
+            ),
+            _semantic_item(
+                "sem-self-old", "自指旧", fact_key="fact:self",
+                active=False, reason="superseded", superseded_by="sem-self-new",
+            ),
+            _semantic_item(
+                "sem-self-new", "自指新", fact_key="fact:self",
+                occurred_at="2026-06-02T09:00:00+00:00",
+                supersedes="sem-self-old", superseded_by="sem-self-new",
+            ),
+            _semantic_item(
+                "sem-active-old", "有效却声明被替代", fact_key="fact:active",
+                superseded_by="sem-active-new",
+            ),
+            _semantic_item(
+                "sem-active-new", "有效却声明替代", fact_key="fact:active",
+                occurred_at="2026-06-02T09:00:00+00:00", supersedes="sem-active-old",
+            ),
+            _semantic_item(
+                "sem-cycle-a", "回指循环甲", fact_key="fact:cycle",
+                active=False, reason="superseded",
+                supersedes="sem-cycle-c", superseded_by="sem-cycle-b",
+            ),
+            _semantic_item(
+                "sem-cycle-b", "回指循环乙", fact_key="fact:cycle",
+                active=False, reason="superseded",
+                supersedes="sem-cycle-a", superseded_by="sem-cycle-c",
+            ),
+            _semantic_item(
+                "sem-cycle-c", "回指循环丙", fact_key="fact:cycle",
+                active=False, reason="superseded",
+                supersedes="sem-cycle-b", superseded_by="sem-cycle-a",
+            ),
+            _semantic_item(
+                "sem-legal-old", "合法旧链", fact_key="fact:legal",
+                active=False, reason="superseded", superseded_by="sem-legal-new",
+            ),
+            _semantic_item(
+                "sem-legal-new", "合法新链", fact_key="fact:legal",
+                occurred_at="2026-06-02T09:00:00+00:00", supersedes="sem-legal-old",
+            ),
+        ],
+    }
+
+
 def _report(task_id: str = "report-memory-one") -> dict:
     return {
         "task_id": task_id,
@@ -1098,6 +1165,56 @@ def test_memory_sections_relation_degradation_matrix():
         assert row["relation_note"] is None
 
 
+def test_memory_sections_composite_relation_conflicts_are_hidden_on_both_ends():
+    now = datetime(2026, 6, 10, tzinfo=timezone.utc)
+    items = workbench_ui.memory_sections(
+        _composite_relation_payload(), now=now,
+    )["semantic"]["items"]
+    by_content = {item["content"]: item for item in items}
+
+    hidden_contents = (
+        "冲突旧甲", "冲突新甲", "冲突旧乙", "冲突新乙",
+        "自指旧", "自指新", "有效却声明被替代", "有效却声明替代",
+        "回指循环甲", "回指循环乙", "回指循环丙",
+    )
+    for content in hidden_contents:
+        item = by_content[content]
+        assert item["replaces"] is None
+        assert item["replaced_by"] is None
+
+    for content in ("冲突新甲", "冲突新乙", "有效却声明被替代", "有效却声明替代"):
+        assert by_content[content]["relation_note"] == workbench_ui.MEMORY_RELATION_CONFLICT
+    assert by_content["冲突旧甲"]["relation_note"] is None
+    assert by_content["冲突旧乙"]["relation_note"] is None
+    assert by_content["自指新"]["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+    assert by_content["自指旧"]["relation_note"] is None
+    for content in ("回指循环甲", "回指循环乙", "回指循环丙"):
+        assert by_content[content]["relation_note"] == workbench_ui.MEMORY_RELATION_CYCLE
+
+    assert by_content["合法旧链"]["replaced_by"] == {
+        "index": 13, "status": "有效", "mode": "bidirectional",
+    }
+    assert by_content["合法旧链"]["replaces"] is None
+    assert by_content["合法新链"]["replaces"] == {
+        "index": 12, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert by_content["合法新链"]["replaced_by"] is None
+    assert by_content["合法旧链"]["relation_note"] is None
+    assert by_content["合法新链"]["relation_note"] is None
+
+    values = "\n".join(str(item) for item in items)
+    for hidden in (
+        "sem-conflict-a-old", "sem-conflict-a-new",
+        "sem-conflict-b-old", "sem-conflict-b-new",
+        "sem-self-old", "sem-self-new", "sem-active-old", "sem-active-new",
+        "sem-cycle-a", "sem-cycle-b", "sem-cycle-c",
+        "sem-legal-old", "sem-legal-new",
+        "fact:conflict-a", "fact:conflict-b", "fact:self",
+        "fact:active", "fact:cycle", "fact:legal",
+    ):
+        assert hidden not in values
+
+
 def test_apptest_memory_relations_from_sqlite_service_and_refresh_identity_isolation(monkeypatch, tmp_path):
     store = SQLiteMemoryStore(tmp_path / "memory-relations.sqlite3")
     service = MemoryService(store)
@@ -1277,5 +1394,48 @@ def test_apptest_memory_relation_degradation_is_isolated(monkeypatch):
     assert hidden_target not in text
     assert "sem-cycle-a" not in text
     assert "not-a-dict" not in text
+    assert len(fake.memory_requests) == 1
+    _assert_no_memory_writes(fake)
+
+
+def test_apptest_composite_memory_relations_hide_both_ends_and_keep_legal_chain(monkeypatch):
+    payload = _composite_relation_payload()
+    fake = FakeWorkbenchAPI(threads_enabled=False, memories={ANALYST_TOKEN: payload})
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, ANALYST_TOKEN)
+    _click(app, "加载记忆")
+
+    assert not app.exception
+    assert not app.error
+    text = _all_text(app)
+    for content in (
+        "冲突旧甲", "冲突新甲", "冲突旧乙", "冲突新乙",
+        "自指旧", "自指新", "有效却声明被替代", "有效却声明替代",
+        "回指循环甲", "回指循环乙", "回指循环丙", "合法旧链", "合法新链",
+    ):
+        assert content in text
+    assert text.count("替代关系：本行直接替代") == 1
+    assert text.count("替代关系：本行已被") == 1
+    assert text.count("双向关系") == 2
+    assert (
+        "替代关系：本行直接替代第 12 条（该条状态：已失效（被新事实替代）；双向关系）。"
+    ) in text
+    assert (
+        "替代关系：本行已被第 13 条直接替代（该条状态：有效；双向关系）。"
+    ) in text
+    assert text.count(workbench_ui.MEMORY_RELATION_CONFLICT) == 4
+    assert text.count(workbench_ui.MEMORY_RELATION_UNVERIFIED) == 1
+    assert text.count(workbench_ui.MEMORY_RELATION_CYCLE) == 3
+    for hidden in (
+        "sem-conflict-a-old", "sem-conflict-a-new",
+        "sem-conflict-b-old", "sem-conflict-b-new",
+        "sem-self-old", "sem-self-new", "sem-active-old", "sem-active-new",
+        "sem-cycle-a", "sem-cycle-b", "sem-cycle-c",
+        "sem-legal-old", "sem-legal-new",
+        "fact:conflict-a", "fact:conflict-b", "fact:self",
+        "fact:active", "fact:cycle", "fact:legal",
+        HIDDEN_MEMORY_ID, HIDDEN_FACT_KEY, HIDDEN_SUPERSEDES, HIDDEN_SUPERSEDED_BY,
+    ):
+        assert hidden not in text
     assert len(fake.memory_requests) == 1
     _assert_no_memory_writes(fake)
