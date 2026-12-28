@@ -191,7 +191,7 @@ class FakeWorkbenchAPI:
                 "thread-demo": [{
                     "run_id": "run-demo",
                     "task": {"kind": "overview"},
-                    "report": _report(task_id="report-demo"),
+                    "report": _report(task_id="run-demo"),
                 }],
             }
         self.runs = runs
@@ -244,10 +244,12 @@ class FakeWorkbenchAPI:
                 return httpx.Response(200, json=self.runs.get(thread_id, []))
             if method == "PUT" and len(parts) == 5:
                 run_id = parts[4]
+                report = dict(self.next_report)
+                report["task_id"] = run_id
                 self.runs.setdefault(thread_id, []).insert(0, {
                     "run_id": run_id,
                     "task": {"kind": "overview"},
-                    "report": self.next_report,
+                    "report": report,
                 })
                 return httpx.Response(200, json={})
         if path == "/agent/tasks" and method == "POST":
@@ -817,7 +819,7 @@ def test_apptest_legacy_report_and_missing_fields(monkeypatch):
 
 def test_apptest_thread_switch_resets_selection_without_cross_use(monkeypatch):
     report_b = _report(
-        task_id="report-thread-b",
+        task_id="run-b",
         sections=[{"title": "制度章节", "text": "线程乙制度正文", "evidence_id": "ev-b-policy"}],
         evidence=[{
             "source_type": "document",
@@ -844,7 +846,7 @@ def test_apptest_thread_switch_resets_selection_without_cross_use(monkeypatch):
         }],
     )
     runs = {
-        "thread-a": [{"run_id": "run-a", "task": {"kind": "overview"}, "report": _report(task_id="report-a")}],
+        "thread-a": [{"run_id": "run-a", "task": {"kind": "overview"}, "report": _report(task_id="run-a")}],
         "thread-b": [{"run_id": "run-b", "task": {"kind": "policy"}, "report": report_b}],
     }
     fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
@@ -1134,15 +1136,15 @@ def test_apptest_focus_sync_clears_when_reversing_from_different_section(monkeyp
 
 
 def test_apptest_run_thread_and_identity_switch_reset_evidence_state(monkeypatch):
-    report_a1 = _report(task_id="report-run-a1")
+    report_a1 = _report(task_id="run-a1")
     report_a2 = _report(
-        task_id="report-run-a2",
+        task_id="run-a2",
         sections=[{"title": "销售二", "text": "运行二正文", "evidence_id": "ev-sales"}],
         evidence=[_evidence()[0]],
         audit=[_audit()[0]],
     )
     report_b = _report(
-        task_id="report-run-b",
+        task_id="run-b1",
         sections=[{"title": "制度二", "text": "线程二正文", "evidence_id": "ev-policy"}],
         evidence=[_evidence()[2]],
         audit=[_audit()[3]],

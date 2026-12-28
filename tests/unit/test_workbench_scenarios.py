@@ -664,7 +664,7 @@ def test_apptest_permission_denied_does_not_leak_prior_data(monkeypatch):
     analyst_run = {
         "run_id": "run-analyst",
         "task": {"kind": "overview"},
-        "report": _report("report-analyst"),
+        "report": _report("run-analyst"),
     }
     fake = ScenarioAPI(runs={"thread-a": [analyst_run]}, deny_viewer=True)
     app = _open_app(monkeypatch, fake)
@@ -953,7 +953,7 @@ def test_apptest_inventory_timeout_recovery_contract_and_resume(monkeypatch, ser
     assert report.reused_results == 0
     assert store.model_calls == 2
 
-    run_id = "run-recovery"
+    run_id = str(report.task_id)
     fake = ScenarioAPI(
         runs={"thread-a": [{"run_id": run_id, "task": {"kind": "overview"}, "report": None}]},
         resume_reports={run_id: report.model_dump(mode="json")},
@@ -1042,7 +1042,7 @@ def test_apptest_permanent_inventory_failure_keeps_partial_and_missing(monkeypat
     assert report.retries == 0
 
     fake = ScenarioAPI(runs={"thread-a": [{
-        "run_id": "run-partial",
+        "run_id": str(report.task_id),
         "task": {"kind": "overview"},
         "report": report.model_dump(mode="json"),
     }]})

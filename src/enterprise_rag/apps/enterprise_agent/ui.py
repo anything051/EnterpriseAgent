@@ -189,6 +189,11 @@ SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
 SALES_COMPARISON_SCOPE_KEY = f"{SALES_COMPARISON_PREFIX}scope"
 HISTORY_WINDOW_LIMIT = 25
 HISTORY_EVICTED_PREFIX = "enterprise-history-evicted-"
+REPORT_BINDING_UNVERIFIED_WARNING = (
+    "报告归属无法核实：该会话记录与报告的任务标识不一致，"
+    "未展示报告正文、工具调用、依据或比较；未自动切换到其他记录，"
+    "也未自动补查、重试或写入。"
+)
 PENDING_UNRESOLVED_PHASES = frozenset({"uncertain", "not_found", "mismatch", "reconcile_failed"})
 PENDING_BLOCKING_PHASES = PENDING_UNRESOLVED_PHASES | {"incomplete"}
 PENDING_REPORT_PHASES = frozenset({"completed", "partial", "denied", "report_incomplete"})
@@ -2589,6 +2594,24 @@ def _remember_history_selection(thread_id: str | None) -> None:
         st.session_state[_history_saved_run_key(thread_id)] = selected
 
 
+def _report_matches_run(run) -> bool:
+    if not isinstance(run, dict):
+        return False
+    report = run.get("report")
+    run_id = run.get("run_id")
+    return (
+        isinstance(report, dict)
+        and _nonempty_str(run_id)
+        and report.get("task_id") == run_id
+    )
+
+
+def _report_binding_mismatch(run) -> bool:
+    if not isinstance(run, dict):
+        return False
+    return run.get("report") is not None and not _report_matches_run(run)
+
+
 def show_sales_comparison(
     identity: str, thread_id: str, current_run_id: str, runs: list[dict],
 ) -> None:
@@ -2610,7 +2633,10 @@ def show_sales_comparison(
             )
     if current_run_id not in by_id:
         return
-    options = [run_id for run_id in by_id if run_id != current_run_id]
+    options = [
+        run_id for run_id, run in by_id.items()
+        if run_id != current_run_id and not _report_binding_mismatch(run)
+    ]
     if not options:
         st.caption("当前会话没有另一条已加载记录可供比较。")
         return
@@ -2788,17 +2814,23 @@ def show_thread_runs(
     )
     if chosen is None:
         return
-    if report := by_id[chosen]["report"]:
-        show_report(token, report, scope=f"{thread_id}:{chosen}")
-        if role == "analyst" and identity:
-            show_sales_comparison(identity, thread_id, chosen, runs)
-    else:
+    chosen_run = by_id[chosen]
+    if chosen_run["report"] is None:
         st.info("这次任务尚未生成报告。继续时会复用已保存的工具结果。")
         if st.button("继续任务", key=f"resume-{chosen}"):
             with st.spinner("正在恢复任务…"):
                 request(token, "POST", f"/agent/threads/{thread_id}/runs/{chosen}/resume")
             _clear_memory_state()
             st.rerun()
+        return
+    if _report_binding_mismatch(chosen_run):
+        _clear_evidence_state()
+        st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
+        st.warning(REPORT_BINDING_UNVERIFIED_WARNING)
+        return
+    show_report(token, chosen_run["report"], scope=f"{thread_id}:{chosen}")
+    if role == "analyst" and identity:
+        show_sales_comparison(identity, thread_id, chosen, runs)
 
 
 def main() -> None:

@@ -278,7 +278,7 @@ class FakeWorkbenchAPI:
                 "thread-a": [{
                     "run_id": "run-a1",
                     "task": {"kind": "overview"},
-                    "report": _report("report-a1"),
+                    "report": _report("run-a1"),
                 }],
             }
         self.runs = runs
@@ -370,10 +370,12 @@ class FakeWorkbenchAPI:
                 return httpx.Response(200, json=self.runs.get(thread_id, []))
             if method == "PUT" and len(parts) == 5:
                 run_id = parts[4]
+                report = dict(self.next_report)
+                report["task_id"] = run_id
                 self.runs.setdefault(thread_id, []).insert(0, {
                     "run_id": run_id,
                     "task": {"kind": "overview"},
-                    "report": self.next_report,
+                    "report": report,
                 })
                 return httpx.Response(200, json={})
             if method == "POST" and len(parts) == 6 and parts[5] == "resume":
@@ -588,10 +590,10 @@ def test_apptest_memory_requires_explicit_click_and_thread_switch_clears(monkeyp
 
     runs = {
         "thread-a": [{
-            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("run-a1"),
         }],
         "thread-b": [{
-            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("report-b1"),
+            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("run-b1"),
         }],
     }
     fake = FakeWorkbenchAPI(
@@ -789,10 +791,10 @@ def test_apptest_memory_working_filter_cross_thread_sources_and_plain_text(monke
     }
     runs = {
         "thread-a": [{
-            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("run-a1"),
         }],
         "thread-b": [{
-            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("report-b1"),
+            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("run-b1"),
         }],
     }
     fake = FakeWorkbenchAPI(
@@ -831,9 +833,9 @@ def test_apptest_memory_working_filter_cross_thread_sources_and_plain_text(monke
 
 
 def test_apptest_memory_source_locate_same_thread_and_037_038_linkage(monkeypatch):
-    report_a1 = _linked_report("report-a1", "甲报告标题", "甲报告正文", "ev-a1")
-    report_a2 = _linked_report("report-a2", "乙报告标题", "乙报告正文", "ev-a2")
-    report_b = _linked_report("report-b", "跨线程报告标题", "跨线程报告正文", "ev-b")
+    report_a1 = _linked_report("run-a1", "甲报告标题", "甲报告正文", "ev-a1")
+    report_a2 = _linked_report("run-a2", "乙报告标题", "乙报告正文", "ev-a2")
+    report_b = _linked_report("run-b1", "跨线程报告标题", "跨线程报告正文", "ev-b")
     runs = {
         "thread-a": [
             {"run_id": "run-a1", "task": {"kind": "overview"}, "report": report_a1},
@@ -1363,7 +1365,7 @@ def test_apptest_memory_relations_from_sqlite_service_and_refresh_identity_isola
     }
     runs = {
         "thread-a": [{
-            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("run-a1"),
         }],
     }
     fake = FakeWorkbenchAPI(
@@ -1687,10 +1689,10 @@ def test_apptest_memory_preview_explicit_click_order_limit_and_invalidation(monk
     }
     runs = {
         "thread-a": [{
-            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("run-a1"),
         }],
         "thread-b": [{
-            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("report-b1"),
+            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("run-b1"),
         }],
     }
     fake = FakeWorkbenchAPI(
@@ -1954,7 +1956,7 @@ def test_apptest_memory_preview_cleared_on_submit_and_resume(monkeypatch):
     }
     runs = {
         "thread-a": [{
-            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("run-a1"),
         }],
         "thread-b": [{
             "run_id": "run-b1", "task": {"kind": "overview"}, "report": None,

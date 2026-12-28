@@ -162,7 +162,7 @@ class FakeWorkbenchAPI:
                     "run_id": "run-old",
                     "task": {"kind": "overview"},
                     "report": _report(
-                        task_id="report-old",
+                        task_id="run-old",
                         audit=[{
                             "call_id": "call-old",
                             "tool": "sales_summary",
@@ -220,10 +220,12 @@ class FakeWorkbenchAPI:
                 return httpx.Response(200, json=self.runs.get(thread_id, []))
             if method == "PUT" and len(parts) == 5:
                 run_id = parts[4]
+                report = dict(self.next_report)
+                report["task_id"] = run_id
                 self.runs.setdefault(thread_id, []).insert(0, {
                     "run_id": run_id,
                     "task": {"kind": "overview"},
-                    "report": self.next_report,
+                    "report": report,
                 })
                 return httpx.Response(200, json={})
         if path == "/agent/tasks" and method == "POST":
@@ -853,7 +855,7 @@ def test_apptest_missing_audit_is_reported_as_unknown(monkeypatch):
 
 def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkeypatch):
     thread_b_report = _report(
-        task_id="report-thread-b",
+        task_id="run-b",
         audit=[{
             "call_id": "call-b",
             "tool": "sales_summary",
@@ -870,7 +872,7 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
             "run_id": "run-old",
             "task": {"kind": "overview"},
             "report": _report(
-                task_id="report-old",
+                task_id="run-old",
                 audit=[{
                     "call_id": "call-old",
                     "tool": "sales_summary",
@@ -1282,14 +1284,14 @@ def test_apptest_agent_steps_duplicate_and_malformed_entries_degrade(monkeypatch
 
 
 def test_apptest_agent_steps_history_switch_and_legacy_reports(monkeypatch):
-    legacy_report = _report(task_id="report-legacy")
+    legacy_report = _report(task_id="run-c")
     legacy_report.pop("agent_steps")
     runs = {
         "thread-demo": [{
             "run_id": "run-a",
             "task": {"kind": "overview"},
             "report": _report(
-                task_id="report-a",
+                task_id="run-a",
                 agent_steps=[
                     {"name": "supervisor", "elapsed_ms": 12.5},
                     {"name": "data_agent", "elapsed_ms": 30.0},
@@ -1300,7 +1302,7 @@ def test_apptest_agent_steps_history_switch_and_legacy_reports(monkeypatch):
             "run_id": "run-b",
             "task": {"kind": "overview"},
             "report": _report(
-                task_id="report-b",
+                task_id="run-b",
                 status="partial",
                 stop_reason="missing_evidence",
                 agent_steps=[
@@ -1317,12 +1319,12 @@ def test_apptest_agent_steps_history_switch_and_legacy_reports(monkeypatch):
         "thread-empty": [{
             "run_id": "run-d",
             "task": {"kind": "overview"},
-            "report": _report(task_id="report-d", agent_steps=[]),
+            "report": _report(task_id="run-d", agent_steps=[]),
         }],
         "thread-bad": [{
             "run_id": "run-e",
             "task": {"kind": "overview"},
-            "report": _report(task_id="report-e", agent_steps="unexpected"),
+            "report": _report(task_id="run-e", agent_steps="unexpected"),
         }],
     }
     fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
