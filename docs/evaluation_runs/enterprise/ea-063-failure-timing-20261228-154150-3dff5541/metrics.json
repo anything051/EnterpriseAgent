@@ -1,0 +1,1224 @@
+{
+  "schema": "ea-063-failure-timing-v1",
+  "protocol_version": "ea-063-failure-timing-v1",
+  "run_id": "ea-063-failure-timing-20261228-154150-3dff5541",
+  "created_at": "2026-12-28T15:42:01.214652+00:00",
+  "base_short_sha": "1be3936f",
+  "branch": "sol/ea-063-failure-timing",
+  "output": "docs/evaluation_runs/enterprise/ea-063-failure-timing-20261228-154150-3dff5541",
+  "groups": {
+    "normal": {
+      "label": "正常",
+      "attempted": 30,
+      "n": 30,
+      "excluded": 0,
+      "measurement_failure_rate": 0.0,
+      "task_failure_rate": 0.0,
+      "retry_rate": 0.0,
+      "quality": {
+        "passed": 30,
+        "total": 30
+      },
+      "retries": {
+        "total": 0,
+        "samples_with_retry": 0
+      },
+      "reused_results": {
+        "total": 0,
+        "samples_with_reuse": 0
+      },
+      "duplicate_success_calls": 0,
+      "evidence_consistent": {
+        "passed": 30,
+        "total": 30
+      },
+      "status_counts": {
+        "completed": 30
+      },
+      "missing_tools_counts": {
+        "none": 30
+      },
+      "reconciliation": {
+        "max_abs_error_ms": 0.0,
+        "within_tolerance": 30,
+        "total": 30
+      },
+      "wall_clock": {
+        "max_abs_delta_ms": 0.077,
+        "within_tolerance": 30,
+        "total": 30
+      },
+      "timings": {
+        "total_ms": {
+          "n": 30,
+          "p50": 7.98,
+          "p95": 12.14,
+          "min": 5.06,
+          "max": 54.13
+        },
+        "plan_ms": {
+          "n": 30,
+          "p50": 0.24,
+          "p95": 0.39,
+          "min": 0.14,
+          "max": 3.09
+        },
+        "planner_ms": {
+          "n": 30,
+          "p50": 0.05,
+          "p95": 0.09,
+          "min": 0.03,
+          "max": 0.13
+        },
+        "plan_other_ms": {
+          "n": 30,
+          "p50": 0.18,
+          "p95": 0.3,
+          "min": 0.11,
+          "max": 3.02
+        },
+        "execute_ms": {
+          "n": 30,
+          "p50": 0.38,
+          "p95": 0.57,
+          "min": 0.21,
+          "max": 2.48
+        },
+        "tool_ms": {
+          "n": 30,
+          "p50": 0.09,
+          "p95": 0.12,
+          "min": 0.05,
+          "max": 0.13
+        },
+        "retry_wait_ms": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "execute_other_ms": {
+          "n": 30,
+          "p50": 0.29,
+          "p95": 0.44,
+          "min": 0.16,
+          "max": 2.39
+        },
+        "report_ms": {
+          "n": 30,
+          "p50": 0.1,
+          "p95": 0.15,
+          "min": 0.05,
+          "max": 0.15
+        },
+        "known_union_ms": {
+          "n": 30,
+          "p50": 0.71,
+          "p95": 2.79,
+          "min": 0.41,
+          "max": 3.66
+        },
+        "remainder_ms": {
+          "n": 30,
+          "p50": 6.8,
+          "p95": 10.3,
+          "min": 4.51,
+          "max": 53.73
+        },
+        "nested_overlap_ms": {
+          "n": 30,
+          "p50": 0.14,
+          "p95": 0.2,
+          "min": 0.07,
+          "max": 0.2
+        },
+        "reconciliation_error_ms": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": -0.0,
+          "max": -0.0
+        },
+        "report_elapsed_ms": {
+          "n": 30,
+          "p50": 7.45,
+          "p95": 11.57,
+          "min": 4.68,
+          "max": 53.89
+        },
+        "wall_clock_delta_ms": {
+          "n": 30,
+          "p50": -0.05,
+          "p95": -0.03,
+          "min": -0.08,
+          "max": -0.02
+        },
+        "sleep_requested_ms": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "full_run_ms": {
+          "n": 30,
+          "p50": 7.94,
+          "p95": 12.08,
+          "min": 5.05,
+          "max": 54.12
+        },
+        "resume_call_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "pre_resume_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "post_report_ms": {
+          "n": 30,
+          "p50": 0.4,
+          "p95": 0.55,
+          "min": 0.2,
+          "max": 0.56
+        },
+        "report_window_ms": {
+          "n": 30,
+          "p50": 7.5,
+          "p95": 11.63,
+          "min": 4.72,
+          "max": 53.91
+        }
+      }
+    },
+    "transient": {
+      "label": "库存瞬态重试成功",
+      "attempted": 30,
+      "n": 30,
+      "excluded": 0,
+      "measurement_failure_rate": 0.0,
+      "task_failure_rate": 0.0,
+      "retry_rate": 1.0,
+      "quality": {
+        "passed": 30,
+        "total": 30
+      },
+      "retries": {
+        "total": 30,
+        "samples_with_retry": 30
+      },
+      "reused_results": {
+        "total": 0,
+        "samples_with_reuse": 0
+      },
+      "duplicate_success_calls": 0,
+      "evidence_consistent": {
+        "passed": 30,
+        "total": 30
+      },
+      "status_counts": {
+        "completed": 30
+      },
+      "missing_tools_counts": {
+        "none": 30
+      },
+      "reconciliation": {
+        "max_abs_error_ms": 0.0,
+        "within_tolerance": 30,
+        "total": 30
+      },
+      "wall_clock": {
+        "max_abs_delta_ms": 0.167,
+        "within_tolerance": 30,
+        "total": 30
+      },
+      "timings": {
+        "total_ms": {
+          "n": 30,
+          "p50": 304.8,
+          "p95": 310.29,
+          "min": 195.19,
+          "max": 310.53
+        },
+        "plan_ms": {
+          "n": 30,
+          "p50": 0.44,
+          "p95": 0.55,
+          "min": 0.36,
+          "max": 0.56
+        },
+        "planner_ms": {
+          "n": 30,
+          "p50": 0.1,
+          "p95": 0.12,
+          "min": 0.07,
+          "max": 0.12
+        },
+        "plan_other_ms": {
+          "n": 30,
+          "p50": 0.34,
+          "p95": 0.43,
+          "min": 0.28,
+          "max": 0.44
+        },
+        "execute_ms": {
+          "n": 30,
+          "p50": 294.93,
+          "p95": 301.15,
+          "min": 185.85,
+          "max": 301.16
+        },
+        "tool_ms": {
+          "n": 30,
+          "p50": 0.25,
+          "p95": 0.3,
+          "min": 0.18,
+          "max": 0.32
+        },
+        "retry_wait_ms": {
+          "n": 30,
+          "p50": 293.95,
+          "p95": 300.04,
+          "min": 185.01,
+          "max": 300.09
+        },
+        "execute_other_ms": {
+          "n": 30,
+          "p50": 0.71,
+          "p95": 0.86,
+          "min": 0.61,
+          "max": 0.91
+        },
+        "report_ms": {
+          "n": 30,
+          "p50": 0.26,
+          "p95": 0.35,
+          "min": 0.21,
+          "max": 0.47
+        },
+        "known_union_ms": {
+          "n": 30,
+          "p50": 295.69,
+          "p95": 301.83,
+          "min": 186.52,
+          "max": 301.84
+        },
+        "remainder_ms": {
+          "n": 30,
+          "p50": 8.3,
+          "p95": 9.9,
+          "min": 6.16,
+          "max": 10.97
+        },
+        "nested_overlap_ms": {
+          "n": 30,
+          "p50": 294.29,
+          "p95": 300.42,
+          "min": 185.31,
+          "max": 300.45
+        },
+        "reconciliation_error_ms": {
+          "n": 30,
+          "p50": -0.0,
+          "p95": 0.0,
+          "min": -0.0,
+          "max": -0.0
+        },
+        "report_elapsed_ms": {
+          "n": 30,
+          "p50": 303.82,
+          "p95": 309.25,
+          "min": 194.31,
+          "max": 309.57
+        },
+        "wall_clock_delta_ms": {
+          "n": 30,
+          "p50": -0.13,
+          "p95": -0.11,
+          "min": -0.17,
+          "max": -0.1
+        },
+        "sleep_requested_ms": {
+          "n": 30,
+          "p50": 150.0,
+          "p95": 150.0,
+          "min": 150.0,
+          "max": 150.0
+        },
+        "full_run_ms": {
+          "n": 30,
+          "p50": 304.77,
+          "p95": 310.25,
+          "min": 195.16,
+          "max": 310.5
+        },
+        "resume_call_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "pre_resume_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "post_report_ms": {
+          "n": 30,
+          "p50": 0.79,
+          "p95": 0.88,
+          "min": 0.52,
+          "max": 0.88
+        },
+        "report_window_ms": {
+          "n": 30,
+          "p50": 303.96,
+          "p95": 309.4,
+          "min": 194.43,
+          "max": 309.69
+        }
+      }
+    },
+    "permanent": {
+      "label": "库存永久失败部分报告",
+      "attempted": 30,
+      "n": 30,
+      "excluded": 0,
+      "measurement_failure_rate": 0.0,
+      "task_failure_rate": 1.0,
+      "retry_rate": 0.0,
+      "quality": {
+        "passed": 30,
+        "total": 30
+      },
+      "retries": {
+        "total": 0,
+        "samples_with_retry": 0
+      },
+      "reused_results": {
+        "total": 0,
+        "samples_with_reuse": 0
+      },
+      "duplicate_success_calls": 0,
+      "evidence_consistent": {
+        "passed": 30,
+        "total": 30
+      },
+      "status_counts": {
+        "partial": 30
+      },
+      "missing_tools_counts": {
+        "inventory_status": 30
+      },
+      "reconciliation": {
+        "max_abs_error_ms": 0.0,
+        "within_tolerance": 30,
+        "total": 30
+      },
+      "wall_clock": {
+        "max_abs_delta_ms": 0.078,
+        "within_tolerance": 30,
+        "total": 30
+      },
+      "timings": {
+        "total_ms": {
+          "n": 30,
+          "p50": 9.38,
+          "p95": 11.26,
+          "min": 4.87,
+          "max": 11.67
+        },
+        "plan_ms": {
+          "n": 30,
+          "p50": 0.29,
+          "p95": 0.41,
+          "min": 0.15,
+          "max": 0.46
+        },
+        "planner_ms": {
+          "n": 30,
+          "p50": 0.06,
+          "p95": 0.08,
+          "min": 0.03,
+          "max": 0.09
+        },
+        "plan_other_ms": {
+          "n": 30,
+          "p50": 0.24,
+          "p95": 0.32,
+          "min": 0.12,
+          "max": 0.37
+        },
+        "execute_ms": {
+          "n": 30,
+          "p50": 0.42,
+          "p95": 0.54,
+          "min": 0.23,
+          "max": 0.55
+        },
+        "tool_ms": {
+          "n": 30,
+          "p50": 0.08,
+          "p95": 0.1,
+          "min": 0.04,
+          "max": 0.21
+        },
+        "retry_wait_ms": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "execute_other_ms": {
+          "n": 30,
+          "p50": 0.33,
+          "p95": 0.43,
+          "min": 0.19,
+          "max": 0.45
+        },
+        "report_ms": {
+          "n": 30,
+          "p50": 0.11,
+          "p95": 0.14,
+          "min": 0.06,
+          "max": 0.15
+        },
+        "known_union_ms": {
+          "n": 30,
+          "p50": 0.84,
+          "p95": 1.05,
+          "min": 0.44,
+          "max": 1.14
+        },
+        "remainder_ms": {
+          "n": 30,
+          "p50": 8.55,
+          "p95": 10.21,
+          "min": 4.42,
+          "max": 10.62
+        },
+        "nested_overlap_ms": {
+          "n": 30,
+          "p50": 0.13,
+          "p95": 0.19,
+          "min": 0.07,
+          "max": 0.27
+        },
+        "reconciliation_error_ms": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": -0.0,
+          "min": -0.0,
+          "max": -0.0
+        },
+        "report_elapsed_ms": {
+          "n": 30,
+          "p50": 8.82,
+          "p95": 10.62,
+          "min": 4.56,
+          "max": 11.06
+        },
+        "wall_clock_delta_ms": {
+          "n": 30,
+          "p50": -0.05,
+          "p95": -0.03,
+          "min": -0.08,
+          "max": -0.03
+        },
+        "sleep_requested_ms": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "full_run_ms": {
+          "n": 30,
+          "p50": 9.32,
+          "p95": 11.18,
+          "min": 4.86,
+          "max": 11.59
+        },
+        "resume_call_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "pre_resume_ms": {
+          "n": 0,
+          "p50": null,
+          "p95": null,
+          "min": null,
+          "max": null
+        },
+        "post_report_ms": {
+          "n": 30,
+          "p50": 0.45,
+          "p95": 0.52,
+          "min": 0.25,
+          "max": 0.52
+        },
+        "report_window_ms": {
+          "n": 30,
+          "p50": 8.87,
+          "p95": 10.68,
+          "min": 4.59,
+          "max": 11.12
+        }
+      }
+    }
+  },
+  "failures": [],
+  "warmup": {
+    "per_group": 3,
+    "total": 9,
+    "included_in_stats": false,
+    "groups": {
+      "normal": {
+        "label": "正常",
+        "attempted": 3,
+        "n": 3,
+        "excluded": 0,
+        "measurement_failure_rate": 0.0,
+        "task_failure_rate": 0.0,
+        "retry_rate": 0.0,
+        "quality": {
+          "passed": 3,
+          "total": 3
+        },
+        "retries": {
+          "total": 0,
+          "samples_with_retry": 0
+        },
+        "reused_results": {
+          "total": 0,
+          "samples_with_reuse": 0
+        },
+        "duplicate_success_calls": 0,
+        "evidence_consistent": {
+          "passed": 3,
+          "total": 3
+        },
+        "status_counts": {
+          "completed": 3
+        },
+        "missing_tools_counts": {
+          "none": 3
+        },
+        "reconciliation": {
+          "max_abs_error_ms": 0.0,
+          "within_tolerance": 3,
+          "total": 3
+        },
+        "wall_clock": {
+          "max_abs_delta_ms": 0.081,
+          "within_tolerance": 3,
+          "total": 3
+        },
+        "timings": {
+          "total_ms": {
+            "n": 3,
+            "p50": 5.37,
+            "p95": 6.84,
+            "min": 4.23,
+            "max": 6.84
+          },
+          "plan_ms": {
+            "n": 3,
+            "p50": 0.22,
+            "p95": 0.24,
+            "min": 0.18,
+            "max": 0.24
+          },
+          "planner_ms": {
+            "n": 3,
+            "p50": 0.04,
+            "p95": 0.05,
+            "min": 0.04,
+            "max": 0.05
+          },
+          "plan_other_ms": {
+            "n": 3,
+            "p50": 0.18,
+            "p95": 0.19,
+            "min": 0.14,
+            "max": 0.19
+          },
+          "execute_ms": {
+            "n": 3,
+            "p50": 0.34,
+            "p95": 0.35,
+            "min": 0.25,
+            "max": 0.35
+          },
+          "tool_ms": {
+            "n": 3,
+            "p50": 0.07,
+            "p95": 0.09,
+            "min": 0.07,
+            "max": 0.09
+          },
+          "retry_wait_ms": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "execute_other_ms": {
+            "n": 3,
+            "p50": 0.26,
+            "p95": 0.27,
+            "min": 0.19,
+            "max": 0.27
+          },
+          "report_ms": {
+            "n": 3,
+            "p50": 0.09,
+            "p95": 0.12,
+            "min": 0.09,
+            "max": 0.12
+          },
+          "known_union_ms": {
+            "n": 3,
+            "p50": 0.65,
+            "p95": 0.68,
+            "min": 0.55,
+            "max": 0.68
+          },
+          "remainder_ms": {
+            "n": 3,
+            "p50": 4.68,
+            "p95": 6.19,
+            "min": 3.68,
+            "max": 6.19
+          },
+          "nested_overlap_ms": {
+            "n": 3,
+            "p50": 0.11,
+            "p95": 0.14,
+            "min": 0.1,
+            "max": 0.14
+          },
+          "reconciliation_error_ms": {
+            "n": 3,
+            "p50": -0.0,
+            "p95": -0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "report_elapsed_ms": {
+            "n": 3,
+            "p50": 4.93,
+            "p95": 6.45,
+            "min": 3.9,
+            "max": 6.45
+          },
+          "wall_clock_delta_ms": {
+            "n": 3,
+            "p50": -0.04,
+            "p95": -0.04,
+            "min": -0.08,
+            "max": -0.04
+          },
+          "sleep_requested_ms": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "full_run_ms": {
+            "n": 3,
+            "p50": 5.34,
+            "p95": 6.8,
+            "min": 4.18,
+            "max": 6.8
+          },
+          "resume_call_ms": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "min": null,
+            "max": null
+          },
+          "pre_resume_ms": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "min": null,
+            "max": null
+          },
+          "post_report_ms": {
+            "n": 3,
+            "p50": 0.32,
+            "p95": 0.36,
+            "min": 0.2,
+            "max": 0.36
+          },
+          "report_window_ms": {
+            "n": 3,
+            "p50": 4.97,
+            "p95": 6.49,
+            "min": 3.98,
+            "max": 6.49
+          }
+        }
+      },
+      "transient": {
+        "label": "库存瞬态重试成功",
+        "attempted": 3,
+        "n": 3,
+        "excluded": 0,
+        "measurement_failure_rate": 0.0,
+        "task_failure_rate": 0.0,
+        "retry_rate": 1.0,
+        "quality": {
+          "passed": 3,
+          "total": 3
+        },
+        "retries": {
+          "total": 3,
+          "samples_with_retry": 3
+        },
+        "reused_results": {
+          "total": 0,
+          "samples_with_reuse": 0
+        },
+        "duplicate_success_calls": 0,
+        "evidence_consistent": {
+          "passed": 3,
+          "total": 3
+        },
+        "status_counts": {
+          "completed": 3
+        },
+        "missing_tools_counts": {
+          "none": 3
+        },
+        "reconciliation": {
+          "max_abs_error_ms": 0.0,
+          "within_tolerance": 3,
+          "total": 3
+        },
+        "wall_clock": {
+          "max_abs_delta_ms": 0.143,
+          "within_tolerance": 3,
+          "total": 3
+        },
+        "timings": {
+          "total_ms": {
+            "n": 3,
+            "p50": 308.7,
+            "p95": 309.32,
+            "min": 298.74,
+            "max": 309.32
+          },
+          "plan_ms": {
+            "n": 3,
+            "p50": 0.54,
+            "p95": 0.59,
+            "min": 0.45,
+            "max": 0.59
+          },
+          "planner_ms": {
+            "n": 3,
+            "p50": 0.14,
+            "p95": 0.17,
+            "min": 0.09,
+            "max": 0.17
+          },
+          "plan_other_ms": {
+            "n": 3,
+            "p50": 0.4,
+            "p95": 0.42,
+            "min": 0.36,
+            "max": 0.42
+          },
+          "execute_ms": {
+            "n": 3,
+            "p50": 301.05,
+            "p95": 301.15,
+            "min": 288.46,
+            "max": 301.15
+          },
+          "tool_ms": {
+            "n": 3,
+            "p50": 0.29,
+            "p95": 0.43,
+            "min": 0.28,
+            "max": 0.43
+          },
+          "retry_wait_ms": {
+            "n": 3,
+            "p50": 300.04,
+            "p95": 300.05,
+            "min": 287.11,
+            "max": 300.05
+          },
+          "execute_other_ms": {
+            "n": 3,
+            "p50": 0.8,
+            "p95": 0.93,
+            "min": 0.73,
+            "max": 0.93
+          },
+          "report_ms": {
+            "n": 3,
+            "p50": 0.32,
+            "p95": 0.59,
+            "min": 0.28,
+            "max": 0.59
+          },
+          "known_union_ms": {
+            "n": 3,
+            "p50": 301.79,
+            "p95": 302.27,
+            "min": 289.37,
+            "max": 302.27
+          },
+          "remainder_ms": {
+            "n": 3,
+            "p50": 7.54,
+            "p95": 9.37,
+            "min": 6.43,
+            "max": 9.37
+          },
+          "nested_overlap_ms": {
+            "n": 3,
+            "p50": 300.41,
+            "p95": 300.48,
+            "min": 287.7,
+            "max": 300.48
+          },
+          "reconciliation_error_ms": {
+            "n": 3,
+            "p50": -0.0,
+            "p95": 0.0,
+            "min": -0.0,
+            "max": -0.0
+          },
+          "report_elapsed_ms": {
+            "n": 3,
+            "p50": 307.64,
+            "p95": 308.26,
+            "min": 297.76,
+            "max": 308.26
+          },
+          "wall_clock_delta_ms": {
+            "n": 3,
+            "p50": -0.14,
+            "p95": -0.14,
+            "min": -0.14,
+            "max": -0.14
+          },
+          "sleep_requested_ms": {
+            "n": 3,
+            "p50": 150.0,
+            "p95": 150.0,
+            "min": 150.0,
+            "max": 150.0
+          },
+          "full_run_ms": {
+            "n": 3,
+            "p50": 308.69,
+            "p95": 309.3,
+            "min": 298.7,
+            "max": 309.3
+          },
+          "resume_call_ms": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "min": null,
+            "max": null
+          },
+          "pre_resume_ms": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "min": null,
+            "max": null
+          },
+          "post_report_ms": {
+            "n": 3,
+            "p50": 0.9,
+            "p95": 0.91,
+            "min": 0.8,
+            "max": 0.91
+          },
+          "report_window_ms": {
+            "n": 3,
+            "p50": 307.78,
+            "p95": 308.4,
+            "min": 297.9,
+            "max": 308.4
+          }
+        }
+      },
+      "permanent": {
+        "label": "库存永久失败部分报告",
+        "attempted": 3,
+        "n": 3,
+        "excluded": 0,
+        "measurement_failure_rate": 0.0,
+        "task_failure_rate": 1.0,
+        "retry_rate": 0.0,
+        "quality": {
+          "passed": 3,
+          "total": 3
+        },
+        "retries": {
+          "total": 0,
+          "samples_with_retry": 0
+        },
+        "reused_results": {
+          "total": 0,
+          "samples_with_reuse": 0
+        },
+        "duplicate_success_calls": 0,
+        "evidence_consistent": {
+          "passed": 3,
+          "total": 3
+        },
+        "status_counts": {
+          "partial": 3
+        },
+        "missing_tools_counts": {
+          "inventory_status": 3
+        },
+        "reconciliation": {
+          "max_abs_error_ms": 0.0,
+          "within_tolerance": 3,
+          "total": 3
+        },
+        "wall_clock": {
+          "max_abs_delta_ms": 0.063,
+          "within_tolerance": 3,
+          "total": 3
+        },
+        "timings": {
+          "total_ms": {
+            "n": 3,
+            "p50": 9.88,
+            "p95": 10.28,
+            "min": 5.75,
+            "max": 10.28
+          },
+          "plan_ms": {
+            "n": 3,
+            "p50": 0.3,
+            "p95": 0.33,
+            "min": 0.14,
+            "max": 0.33
+          },
+          "planner_ms": {
+            "n": 3,
+            "p50": 0.06,
+            "p95": 0.07,
+            "min": 0.03,
+            "max": 0.07
+          },
+          "plan_other_ms": {
+            "n": 3,
+            "p50": 0.24,
+            "p95": 0.26,
+            "min": 0.12,
+            "max": 0.26
+          },
+          "execute_ms": {
+            "n": 3,
+            "p50": 0.5,
+            "p95": 0.51,
+            "min": 0.22,
+            "max": 0.51
+          },
+          "tool_ms": {
+            "n": 3,
+            "p50": 0.09,
+            "p95": 0.1,
+            "min": 0.04,
+            "max": 0.1
+          },
+          "retry_wait_ms": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "execute_other_ms": {
+            "n": 3,
+            "p50": 0.41,
+            "p95": 0.41,
+            "min": 0.18,
+            "max": 0.41
+          },
+          "report_ms": {
+            "n": 3,
+            "p50": 0.14,
+            "p95": 0.14,
+            "min": 0.07,
+            "max": 0.14
+          },
+          "known_union_ms": {
+            "n": 3,
+            "p50": 0.94,
+            "p95": 0.97,
+            "min": 0.44,
+            "max": 0.97
+          },
+          "remainder_ms": {
+            "n": 3,
+            "p50": 8.94,
+            "p95": 9.31,
+            "min": 5.32,
+            "max": 9.31
+          },
+          "nested_overlap_ms": {
+            "n": 3,
+            "p50": 0.16,
+            "p95": 0.17,
+            "min": 0.07,
+            "max": 0.17
+          },
+          "reconciliation_error_ms": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": -0.0,
+            "min": -0.0,
+            "max": -0.0
+          },
+          "report_elapsed_ms": {
+            "n": 3,
+            "p50": 9.25,
+            "p95": 9.55,
+            "min": 5.44,
+            "max": 9.55
+          },
+          "wall_clock_delta_ms": {
+            "n": 3,
+            "p50": -0.06,
+            "p95": -0.03,
+            "min": -0.06,
+            "max": -0.03
+          },
+          "sleep_requested_ms": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "full_run_ms": {
+            "n": 3,
+            "p50": 9.79,
+            "p95": 10.11,
+            "min": 5.73,
+            "max": 10.11
+          },
+          "resume_call_ms": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "min": null,
+            "max": null
+          },
+          "pre_resume_ms": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "min": null,
+            "max": null
+          },
+          "post_report_ms": {
+            "n": 3,
+            "p50": 0.48,
+            "p95": 0.5,
+            "min": 0.26,
+            "max": 0.5
+          },
+          "report_window_ms": {
+            "n": 3,
+            "p50": 9.31,
+            "p95": 9.61,
+            "min": 5.47,
+            "max": 9.61
+          }
+        }
+      }
+    },
+    "failures": []
+  },
+  "quantile_algorithm": {
+    "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+    "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+    "empty": "null"
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before SessionService.start",
+    "end": "immediately after SessionService.start returns",
+    "report_window": "independent monotonic window from the original run row start (store.prepare) to the report boundary; compared with report.elapsed_ms",
+    "covered_top_level_stages": [
+      "plan",
+      "execute",
+      "report"
+    ],
+    "covered_nested_stages": [
+      "planner",
+      "tool",
+      "retry_wait"
+    ],
+    "uncovered": [
+      "supervisor node",
+      "LangGraph scheduling and checkpoint writes",
+      "store prepare and save_report outside timed nodes",
+      "fixture construction before the timed window",
+      "Python GC and OS scheduling"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "order": "balanced rotation across the three groups; each round rotates the starting group so every group occupies every position equally often",
+    "attempt_policy": "fixed attempts per group; invalid samples are excluded from stats and retained in failures",
+    "tolerance_ms": 1.0,
+    "wall_clock_tolerance_ms": 100.0,
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "partition": "mutually exclusive top-level plan + execute + report + remainder = total; nested planner inside plan and tool/retry_wait inside execute are unioned, never added twice",
+    "no_machine_duration_threshold": true,
+    "no_optimization_claim": true
+  },
+  "environment": {
+    "python": "3.11.15",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "langgraph": "1.2.23",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "base_short_sha": "1be3936f"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --no-sync python scripts/failure_timing.py --samples 30 --warmup 3",
+  "comparability": "本归档是断网合成替身在平衡交错顺序下的单调时钟测量；EA-042 使用顺序分组（含 resume 共四组），EA-034 使用真实 Ollama/PostgreSQL HTTP 且 n=6。三者口径不同，不可直接比较；不推断线上瓶颈、提速或优化收益。"
+}

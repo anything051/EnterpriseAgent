@@ -1,0 +1,139 @@
+{
+  "protocol_version": "ea-063-failure-timing-v1",
+  "run_id": "ea-063-failure-timing-20261228-154150-3dff5541",
+  "created_at": "2026-12-28T15:42:01.214652+00:00",
+  "branch": "sol/ea-063-failure-timing",
+  "base_short_sha": "1be3936f",
+  "output": "docs/evaluation_runs/enterprise/ea-063-failure-timing-20261228-154150-3dff5541",
+  "legacy_archives_read_only": [
+    "ea-042-e2-timing-20261227",
+    "ea-054-comparison-timing-20261228"
+  ],
+  "scope": "offline synthetic interleaved timing of the real E2 CoordinatedRun path for normal, transient inventory retry, and permanent inventory failure partial report; no real model, database, network, or holdout; independent archive that never overwrites legacy EA-042/EA-054 runs",
+  "dataset": "EA-040 synthetic overview task with fixed input and deterministic doubles",
+  "task": {
+    "kind": "overview",
+    "question": "合成 E2 分段计时核查",
+    "day": "2026-06-01",
+    "region": "华东",
+    "sku": "A100"
+  },
+  "groups": {
+    "normal": {
+      "label": "正常",
+      "injected_failures": [],
+      "expected_status": "completed",
+      "expected_stop_reason": "done",
+      "expected_sections": 3,
+      "expected_evidence": 3,
+      "expected_missing_tools": [],
+      "expected_retries": 0,
+      "expected_reused_results": 0,
+      "expected_planner_calls": 2,
+      "expected_tool_calls": 3,
+      "expected_tool_calls_total": 3
+    },
+    "transient": {
+      "label": "库存瞬态重试成功",
+      "injected_failures": [
+        "inventory_timeout"
+      ],
+      "expected_status": "completed",
+      "expected_stop_reason": "done",
+      "expected_sections": 3,
+      "expected_evidence": 3,
+      "expected_missing_tools": [],
+      "expected_retries": 1,
+      "expected_reused_results": 0,
+      "expected_planner_calls": 2,
+      "expected_tool_calls": 4,
+      "expected_tool_calls_total": 4
+    },
+    "permanent": {
+      "label": "库存永久失败部分报告",
+      "injected_failures": [
+        "inventory_invalid"
+      ],
+      "expected_status": "partial",
+      "expected_stop_reason": "missing_evidence",
+      "expected_sections": 2,
+      "expected_evidence": 2,
+      "expected_missing_tools": [
+        "inventory_status"
+      ],
+      "expected_retries": 0,
+      "expected_reused_results": 0,
+      "expected_planner_calls": 2,
+      "expected_tool_calls": 3,
+      "expected_tool_calls_total": 3
+    }
+  },
+  "retry_contract": "transient retry is a same-run tool retry inside _journaled: inventory_timeout fails once, sleep(RETRY_DELAY) is requested, and the second attempt succeeds with retries=1 and reused_results=0",
+  "permanent_contract": "permanent failure injects inventory_invalid, so the run ends as partial with missing_tools=['inventory_status'], two sections and two evidence items while keeping the valid sales and policy evidence",
+  "budgets": {
+    "model_calls": 3,
+    "tool_calls": 6,
+    "wall_seconds": 90
+  },
+  "retry": {
+    "delay_seconds": 0.15,
+    "transient_codes": [
+      "interrupted",
+      "inventory_timeout",
+      "inventory_unavailable",
+      "sql_timeout"
+    ]
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before SessionService.start",
+    "end": "immediately after SessionService.start returns",
+    "report_window": "independent monotonic window from the original run row start (store.prepare) to the report boundary; compared with report.elapsed_ms",
+    "covered_top_level_stages": [
+      "plan",
+      "execute",
+      "report"
+    ],
+    "covered_nested_stages": [
+      "planner",
+      "tool",
+      "retry_wait"
+    ],
+    "uncovered": [
+      "supervisor node",
+      "LangGraph scheduling and checkpoint writes",
+      "store prepare and save_report outside timed nodes",
+      "fixture construction before the timed window",
+      "Python GC and OS scheduling"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "order": "balanced rotation across the three groups; each round rotates the starting group so every group occupies every position equally often",
+    "attempt_policy": "fixed attempts per group; invalid samples are excluded from stats and retained in failures",
+    "tolerance_ms": 1.0,
+    "wall_clock_tolerance_ms": 100.0,
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "partition": "mutually exclusive top-level plan + execute + report + remainder = total; nested planner inside plan and tool/retry_wait inside execute are unioned, never added twice",
+    "no_machine_duration_threshold": true,
+    "no_optimization_claim": true
+  },
+  "environment": {
+    "python": "3.11.15",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "langgraph": "1.2.23",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "base_short_sha": "1be3936f"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --no-sync python scripts/failure_timing.py --samples 30 --warmup 3"
+}
