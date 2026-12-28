@@ -1,0 +1,137 @@
+{
+  "protocol_version": "ea-063f-failure-timing-v1",
+  "run_id": "ea-063f-failure-timing-20261228-165622-c3fce5e6",
+  "created_at": "2026-12-28T16:56:33.847489+00:00",
+  "base_short_sha": "1be3936f",
+  "branch": "sol/ea-063f-failure-timing",
+  "legacy_archives_read_only": [
+    "ea-042-e2-timing-20261227",
+    "ea-054-comparison-timing-20261228",
+    "ea-063-failure-timing-20261228-154150-3dff5541"
+  ],
+  "scope": "offline AppTest timing of workbench history selection from one fixed neutral record to preconstructed normal, inventory retry success, and permanent inventory failure partial reports; no real model, database, network, browser, or holdout; independent archive that never overwrites legacy EA-042/EA-054/EA-063 runs",
+  "task": {
+    "kind": "overview",
+    "question": "汇总指定日期和区域的销售，查询指定商品库存，并引用盘点差异登记时限。",
+    "day": "2026-06-01",
+    "region": "华东",
+    "sku": "A100"
+  },
+  "neutral_record": {
+    "position": 0,
+    "status": "incomplete",
+    "stop_reason": "model_budget",
+    "shared_across_groups": true,
+    "description": "same neutral incomplete overview record selected before every timed switch"
+  },
+  "groups": {
+    "normal": {
+      "label": "正常完成",
+      "target_index": 1,
+      "history_records": 4,
+      "history_payload_bytes": 8604,
+      "setup_request_count": 3,
+      "expected_status_marker": "已完成",
+      "expected_audit_summary": "共 3 条审计记录 · 成功 3 · 拒绝 0 · 失败 0 · 其中已确认复用 0 条",
+      "expected_audit_order": [
+        "**1. 销售汇总**",
+        "**2. 库存快照**",
+        "**3. 仓库制度**"
+      ],
+      "expected_retry_caption": "重试 0 次 · 恢复时复用结果 0 条",
+      "expect_missing_inventory": false,
+      "expect_inventory_threshold": true
+    },
+    "transient": {
+      "label": "库存超时重试成功",
+      "target_index": 2,
+      "history_records": 4,
+      "history_payload_bytes": 8604,
+      "setup_request_count": 3,
+      "expected_status_marker": "已完成",
+      "expected_audit_summary": "共 5 条审计记录 · 成功 3 · 拒绝 1 · 失败 1 · 其中已确认复用 0 条",
+      "expected_audit_order": [
+        "**1. 销售汇总**",
+        "**2. 库存快照**",
+        "**3. 库存快照**",
+        "**4. 销售汇总**",
+        "**5. 仓库制度**"
+      ],
+      "expected_retry_caption": "重试 1 次 · 恢复时复用结果 0 条",
+      "expect_missing_inventory": false,
+      "expect_inventory_threshold": true
+    },
+    "permanent": {
+      "label": "库存永久失败部分报告",
+      "target_index": 3,
+      "history_records": 4,
+      "history_payload_bytes": 8604,
+      "setup_request_count": 3,
+      "expected_status_marker": "已取得部分结果",
+      "expected_audit_summary": "共 3 条审计记录 · 成功 2 · 拒绝 0 · 失败 1 · 其中已确认复用 0 条",
+      "expected_audit_order": [
+        "**1. 销售汇总**",
+        "**2. 库存快照**",
+        "**3. 仓库制度**"
+      ],
+      "expected_retry_caption": "重试 0 次 · 恢复时复用结果 0 条",
+      "expect_missing_inventory": true,
+      "expect_inventory_threshold": false
+    }
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before workbench history selectbox.select(target).run()",
+    "end": "immediately after that AppTest rerun returns",
+    "preparation_excluded": [
+      "fault injection and preconstructed report construction",
+      "service execution",
+      "AppTest startup and token login",
+      "environment preparation and history loading",
+      "reset to the neutral record after each sample",
+      "target, audit, missing-evidence, threshold, stale-output, and request validation",
+      "archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "order": "balanced rotation across three groups; each round rotates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "no_machine_duration_threshold": true,
+    "no_optimization_claim": true,
+    "history_payload_bytes_definition": "byte length of the fake GET /agent/threads/thread-demo/runs response body: compact UTF-8 JSON (json.dumps(..., ensure_ascii=False, separators=(',', ':'))), including the neutral record and all three target reports",
+    "timed_requests_definition": "requests made from immediately before the workbench history selectbox select(target).run() through that AppTest rerun return; preparation, reset, validation, and archive writing are excluded",
+    "expected_timed_requests": [
+      "GET /agent/session",
+      "GET /agent/threads",
+      "GET /agent/threads/thread-demo/runs"
+    ],
+    "timed_request_contract": "read-only GETs only; no task submission, resume, memory write, source fetch, or history mutation",
+    "reset": "outside timed window: select the neutral record through the same history selectbox"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory FakeWorkbenchAPI)",
+    "base_short_sha": "1be3936f"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --no-sync python scripts/failure_timing.py --samples 30 --warmup 3",
+  "output": "docs/evaluation_runs/enterprise/ea-063f-failure-timing-20261228-165622-c3fce5e6"
+}

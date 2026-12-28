@@ -1,0 +1,303 @@
+{
+  "schema": "ea-063f-failure-timing-v1",
+  "protocol_version": "ea-063f-failure-timing-v1",
+  "run_id": "ea-063f-failure-timing-20261228-165622-c3fce5e6",
+  "created_at": "2026-12-28T16:56:33.847489+00:00",
+  "base_short_sha": "1be3936f",
+  "branch": "sol/ea-063f-failure-timing",
+  "output": "docs/evaluation_runs/enterprise/ea-063f-failure-timing-20261228-165622-c3fce5e6",
+  "groups": {
+    "normal": {
+      "group": "normal",
+      "label": "正常完成",
+      "history_records": 4,
+      "history_payload_bytes": 8604,
+      "total": 30,
+      "valid": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 50.47,
+        "p95": 63.72,
+        "min": 49.98,
+        "max": 66.11
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "target_selected": 30,
+      "expected_result": 30,
+      "audit_summary_ok": 30,
+      "audit_order_ok": 30,
+      "audit_reuse_ok": 30,
+      "no_missing_false_positive": 30,
+      "inventory_threshold_ok": 30,
+      "sales_policy_ok": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30,
+      "reset_ok": 30,
+      "timed_request_contract": 30
+    },
+    "transient": {
+      "group": "transient",
+      "label": "库存超时重试成功",
+      "history_records": 4,
+      "history_payload_bytes": 8604,
+      "total": 30,
+      "valid": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 50.51,
+        "p95": 63.59,
+        "min": 49.97,
+        "max": 63.68
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "target_selected": 30,
+      "expected_result": 30,
+      "audit_summary_ok": 30,
+      "audit_order_ok": 30,
+      "audit_reuse_ok": 30,
+      "no_missing_false_positive": 30,
+      "inventory_threshold_ok": 30,
+      "sales_policy_ok": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30,
+      "reset_ok": 30,
+      "timed_request_contract": 30
+    },
+    "permanent": {
+      "group": "permanent",
+      "label": "库存永久失败部分报告",
+      "history_records": 4,
+      "history_payload_bytes": 8604,
+      "total": 30,
+      "valid": 30,
+      "n": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 50.38,
+        "p95": 63.71,
+        "min": 49.27,
+        "max": 70.93
+      },
+      "timed_request_count": {
+        "min": 3,
+        "max": 3,
+        "total": 90
+      },
+      "target_selected": 30,
+      "expected_result": 30,
+      "audit_summary_ok": 30,
+      "audit_order_ok": 30,
+      "audit_reuse_ok": 30,
+      "no_missing_false_positive": 30,
+      "inventory_threshold_ok": 30,
+      "sales_policy_ok": 30,
+      "no_stale_output": 30,
+      "history_unchanged": 30,
+      "no_business_side_effects": 30,
+      "reset_ok": 30,
+      "timed_request_contract": 30
+    }
+  },
+  "warmup": {
+    "per_group": 3,
+    "total": 9,
+    "included_in_stats": false,
+    "groups": {
+      "normal": {
+        "group": "normal",
+        "label": "正常完成",
+        "history_records": 4,
+        "history_payload_bytes": 8604,
+        "total": 3,
+        "valid": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 50.7,
+          "p95": 62.34,
+          "min": 50.17,
+          "max": 62.34
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "target_selected": 3,
+        "expected_result": 3,
+        "audit_summary_ok": 3,
+        "audit_order_ok": 3,
+        "audit_reuse_ok": 3,
+        "no_missing_false_positive": 3,
+        "inventory_threshold_ok": 3,
+        "sales_policy_ok": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3,
+        "reset_ok": 3,
+        "timed_request_contract": 3
+      },
+      "transient": {
+        "group": "transient",
+        "label": "库存超时重试成功",
+        "history_records": 4,
+        "history_payload_bytes": 8604,
+        "total": 3,
+        "valid": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 62.81,
+          "p95": 62.87,
+          "min": 50.22,
+          "max": 62.87
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "target_selected": 3,
+        "expected_result": 3,
+        "audit_summary_ok": 3,
+        "audit_order_ok": 3,
+        "audit_reuse_ok": 3,
+        "no_missing_false_positive": 3,
+        "inventory_threshold_ok": 3,
+        "sales_policy_ok": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3,
+        "reset_ok": 3,
+        "timed_request_contract": 3
+      },
+      "permanent": {
+        "group": "permanent",
+        "label": "库存永久失败部分报告",
+        "history_records": 4,
+        "history_payload_bytes": 8604,
+        "total": 3,
+        "valid": 3,
+        "n": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 50.3,
+          "p95": 63.69,
+          "min": 49.86,
+          "max": 63.69
+        },
+        "timed_request_count": {
+          "min": 3,
+          "max": 3,
+          "total": 9
+        },
+        "target_selected": 3,
+        "expected_result": 3,
+        "audit_summary_ok": 3,
+        "audit_order_ok": 3,
+        "audit_reuse_ok": 3,
+        "no_missing_false_positive": 3,
+        "inventory_threshold_ok": 3,
+        "sales_policy_ok": 3,
+        "no_stale_output": 3,
+        "history_unchanged": 3,
+        "no_business_side_effects": 3,
+        "reset_ok": 3,
+        "timed_request_contract": 3
+      }
+    },
+    "failures": []
+  },
+  "failures": [],
+  "quantile_algorithm": {
+    "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+    "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+    "empty": "null"
+  },
+  "history_payload_bytes_definition": "byte length of the fake GET /agent/threads/thread-demo/runs response body: compact UTF-8 JSON (json.dumps(..., ensure_ascii=False, separators=(',', ':'))), including the neutral record and all three target reports",
+  "timed_requests_definition": "requests made from immediately before the workbench history selectbox select(target).run() through that AppTest rerun return; preparation, reset, validation, and archive writing are excluded",
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before workbench history selectbox.select(target).run()",
+    "end": "immediately after that AppTest rerun returns",
+    "preparation_excluded": [
+      "fault injection and preconstructed report construction",
+      "service execution",
+      "AppTest startup and token login",
+      "environment preparation and history loading",
+      "reset to the neutral record after each sample",
+      "target, audit, missing-evidence, threshold, stale-output, and request validation",
+      "archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "order": "balanced rotation across three groups; each round rotates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "no_machine_duration_threshold": true,
+    "no_optimization_claim": true,
+    "history_payload_bytes_definition": "byte length of the fake GET /agent/threads/thread-demo/runs response body: compact UTF-8 JSON (json.dumps(..., ensure_ascii=False, separators=(',', ':'))), including the neutral record and all three target reports",
+    "timed_requests_definition": "requests made from immediately before the workbench history selectbox select(target).run() through that AppTest rerun return; preparation, reset, validation, and archive writing are excluded",
+    "expected_timed_requests": [
+      "GET /agent/session",
+      "GET /agent/threads",
+      "GET /agent/threads/thread-demo/runs"
+    ],
+    "timed_request_contract": "read-only GETs only; no task submission, resume, memory write, source fetch, or history mutation",
+    "reset": "outside timed window: select the neutral record through the same history selectbox"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory FakeWorkbenchAPI)",
+    "base_short_sha": "1be3936f"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --no-sync python scripts/failure_timing.py --samples 30 --warmup 3"
+}
