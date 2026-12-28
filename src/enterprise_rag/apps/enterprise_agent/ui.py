@@ -170,6 +170,7 @@ MEMORY_RELATION_EXPIRED = "已过期不等同于被替代，未展示替代关�
 MEMORY_STATE_KEY = "enterprise_memory"
 MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
 MEMORY_PREVIEW_STATE_KEY = "enterprise_memory_preview"
+MEMORY_PREVIEW_GUARD_KEY = "enterprise_memory_preview_guard"
 MEMORY_PREVIEW_QUERY = "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
 MEMORY_PREVIEW_LIMIT = 8
 MEMORY_PREVIEW_BUTTON = "预览示例问题的记忆召回"
@@ -657,11 +658,46 @@ def _memory_identifier(value) -> str | None:
     return value if _nonempty_str(value) else None
 
 
+def _memory_preview_item_valid(item, tier: str, current_thread: str | None,
+                               now: datetime) -> bool:
+    if not isinstance(item, dict) or item.get("tier") != tier:
+        return False
+    active = item.get("active", _MISSING)
+    if not isinstance(active, bool):
+        return False
+    reason = item.get("invalidation_reason", None)
+    if reason is not None and not isinstance(reason, str):
+        return False
+    _, valid_until, expiry_state = _memory_validity(item.get("valid_until", _MISSING))
+    status, _ = _memory_state(active, reason, valid_until, expiry_state, now)
+    if status != MEMORY_STATUS_VALID:
+        return False
+    if tier == "working" and not _memory_thread_matches(item.get("thread_id"), current_thread):
+        return False
+    return True
+
+
+def _memory_preview_validity_fields(item: dict) -> tuple:
+    reason = item.get("invalidation_reason")
+    normalized_reason = reason if isinstance(reason, str) and reason else None
+    return _parse_datetime(item.get("valid_until")), normalized_reason
+
+
 def _memory_preview_rows(context_payload, loaded_payload, sections,
-                         current_thread: str | None) -> list[dict] | None:
-    raw_items = context_payload.get("items") if isinstance(context_payload, dict) else None
+                         current_thread: str | None,
+                         *, now: datetime | None = None) -> list[dict] | None:
+    if not isinstance(context_payload, dict):
+        return None
+    if context_payload.get("query") != MEMORY_PREVIEW_QUERY:
+        return None
+    raw_items = context_payload.get("items")
     if not isinstance(raw_items, list):
         return None
+    moment = now if isinstance(now, datetime) else datetime.now(timezone.utc)
+    moment = (
+        moment.replace(tzinfo=timezone.utc)
+        if moment.tzinfo is None else moment.astimezone(timezone.utc)
+    )
     visible: dict[tuple[str, str], list[tuple[dict, dict, int]]] = {}
     for tier in ("working", "episodic", "semantic"):
         section = sections.get(tier) if isinstance(sections, dict) else None
@@ -671,6 +707,8 @@ def _memory_preview_rows(context_payload, loaded_payload, sections,
             continue
         for index, (raw, row) in enumerate(zip(raw_loaded, rows), start=1):
             if not isinstance(raw, dict) or not isinstance(row, dict):
+                continue
+            if raw.get("tier") != tier:
                 continue
             memory_id = _memory_identifier(raw.get("memory_id"))
             if memory_id is None:
@@ -697,9 +735,13 @@ def _memory_preview_rows(context_payload, loaded_payload, sections,
             loaded_content = loaded_raw.get("content")
             if (
                 loaded_row.get("status") == MEMORY_STATUS_VALID
-                and isinstance(returned_content, str)
-                and isinstance(loaded_content, str)
+                and _memory_preview_item_valid(loaded_raw, tier, current_thread, moment)
+                and _memory_preview_item_valid(item, tier, current_thread, moment)
+                and _nonempty_str(returned_content)
+                and _nonempty_str(loaded_content)
                 and returned_content == loaded_content
+                and _memory_preview_validity_fields(item)
+                == _memory_preview_validity_fields(loaded_raw)
             ):
                 position = index
         result.append({
@@ -1665,6 +1707,7 @@ def _clear_memory_state() -> None:
     st.session_state.pop(MEMORY_STATE_KEY, None)
     st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
     st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
+    st.session_state.pop(MEMORY_PREVIEW_GUARD_KEY, None)
 
 
 def _clear_identity_state() -> None:
@@ -1912,10 +1955,13 @@ def _memory_state_matches(state, identity: str, thread: str | None) -> bool:
     )
 
 
-def _memory_preview_state_matches(state, identity: str, thread: str | None) -> bool:
+def _memory_preview_state_matches(state, identity: str, thread: str | None,
+                                  role: str = "") -> bool:
     return (
-        isinstance(state, dict)
+        role == "analyst"
+        and isinstance(state, dict)
         and state.get("identity") == identity
+        and state.get("role") == role
         and state.get("thread") == thread
         and state.get("loaded") is True
     )
@@ -1953,9 +1999,24 @@ def _load_memory(token: str, identity: str, thread: str | None) -> dict:
     return state
 
 
-def _load_memory_preview(token: str, identity: str, thread: str | None) -> dict:
+def _load_memory_preview(token: str, identity: str, thread: str | None,
+                         role: str = "") -> dict | None:
     st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
-    state = {"identity": identity, "thread": thread, "loaded": True, "payload": None, "error": None}
+    guard = st.session_state.get(MEMORY_PREVIEW_GUARD_KEY)
+    if (
+        role != "analyst"
+        or guard != {"identity": identity, "role": role, "thread": thread}
+        or not _memory_state_matches(st.session_state.get(MEMORY_STATE_KEY), identity, thread)
+    ):
+        return None
+    state = {
+        "identity": identity,
+        "role": role,
+        "thread": thread,
+        "loaded": True,
+        "payload": None,
+        "error": None,
+    }
     if not _nonempty_str(thread):
         state["error"] = "记忆召回预览仅在当前线程可用。"
         st.session_state[MEMORY_PREVIEW_STATE_KEY] = state
@@ -2006,7 +2067,7 @@ def _show_memory_preview(preview: dict, loaded_payload, sections, thread: str) -
 
 def show_memory(
     token: str, identity: str, thread: str | None = None,
-    runs: list[dict] | None = None,
+    runs: list[dict] | None = None, *, role: str = "",
 ) -> None:
     st.subheader("记忆（只读）")
     st.caption("仅在明确点击后读取当前身份的记忆；本区不提供写入或删除入口。")
@@ -2014,6 +2075,11 @@ def show_memory(
     if not _memory_state_matches(state, identity, thread):
         _clear_memory_state()
         state = None
+    if role != "analyst":
+        st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
+    st.session_state[MEMORY_PREVIEW_GUARD_KEY] = {
+        "identity": identity, "role": role, "thread": thread,
+    }
     if state is None:
         st.caption("尚未读取。点击“加载记忆”按需读取；重绘或切换不会自动请求。")
         st.button(
@@ -2052,7 +2118,7 @@ def show_memory(
         else:
             summary_parts.append(f"{MEMORY_TIERS[tier]} 未知")
     st.caption(" · ".join(summary_parts))
-    if _nonempty_str(thread):
+    if _nonempty_str(thread) and role == "analyst":
         st.markdown("**示例问题记忆召回预览**")
         st.caption(f"示例问题：{MEMORY_PREVIEW_QUERY}")
         st.caption(
@@ -2060,13 +2126,11 @@ def show_memory(
             "不写入，也不触发模型或业务执行。"
         )
         preview = st.session_state.get(MEMORY_PREVIEW_STATE_KEY)
-        if not _memory_preview_state_matches(preview, identity, thread):
+        if not _memory_preview_state_matches(preview, identity, thread, role):
             st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
             preview = None
-        st.button(
-            MEMORY_PREVIEW_BUTTON, key="memory-preview", on_click=_load_memory_preview,
-            args=(token, identity, thread),
-        )
+        if st.button(MEMORY_PREVIEW_BUTTON, key="memory-preview"):
+            preview = _load_memory_preview(token, identity, thread, role)
         if preview is not None:
             _show_memory_preview(preview, payload, sections, thread)
     for tier in ("working", "episodic", "semantic"):
@@ -2476,7 +2540,7 @@ def main() -> None:
                 st.info("提交任务后查看报告、引用与工具调用记录。")
         except UIError as error:
             st.error(str(error))
-    show_memory(token, identity, thread if threaded else None, runs=runs)
+    show_memory(token, identity, thread if threaded else None, runs=runs, role=role)
 
 
 if __name__ == "__main__":
