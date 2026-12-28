@@ -16,7 +16,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "e2_timing.py"
 ARCHIVE = ROOT / "docs/evaluation_runs/enterprise/ea-042-e2-timing-20261227"
+LEGACY_RUN_ID = "ea-042-e2-timing-20261227"
 HANDOFF = ROOT / "docs/handoff/042-e2-timing.md"
+NEW_HANDOFF = ROOT / "docs/handoff/EA-057-timing-archive.md"
 
 
 def load_timing():
@@ -739,7 +741,8 @@ def test_archived_measurement_has_thirty_valid_samples_and_consistent_metrics():
     warmup = _read_jsonl(ARCHIVE / "warmup.jsonl")
     metrics = json.loads((ARCHIVE / "metrics.json").read_text(encoding="utf-8"))
 
-    assert config["run_id"] == timing.RUN_ID
+    assert config["run_id"] == LEGACY_RUN_ID
+    assert config["run_id"] != timing.RUN_ID
     assert config["measurement"]["samples_per_group"] >= 30
     assert config["measurement"]["warmup_per_group"] >= 1
     assert config["measurement"]["warmup_included_in_stats"] is False
@@ -794,6 +797,205 @@ def test_archived_report_documents_scope_algorithm_and_034_separation():
     assert "未覆盖" in text
 
 
+def _synthetic_record(group: str, index: int) -> dict:
+    record = {
+        "group": group,
+        "sample": index,
+        "valid": True,
+        "exclusion_reason": None,
+        "status": "completed",
+        "retries": 0,
+        "reused_results": 0,
+        "quality_ok": True,
+        "duplicate_success_calls": 0,
+        "evidence_consistent": True,
+        "missing_tools": [],
+        "total_ms": 1.0,
+        "plan_ms": 0.1,
+        "planner_ms": 0.1,
+        "plan_other_ms": 0.0,
+        "execute_ms": 0.2,
+        "tool_ms": 0.2,
+        "retry_wait_ms": 0.0,
+        "execute_other_ms": 0.0,
+        "report_ms": 0.1,
+        "known_union_ms": 0.4,
+        "remainder_ms": 0.6,
+        "nested_overlap_ms": 0.0,
+        "reconciliation_error_ms": 0.0,
+        "report_elapsed_ms": 1.0,
+        "wall_clock_delta_ms": 0.0,
+        "sleep_requested_ms": None,
+        "full_run_ms": 1.0,
+        "resume_call_ms": None,
+        "pre_resume_ms": None,
+        "post_report_ms": None,
+        "report_window_ms": 1.0,
+    }
+    if group == "transient":
+        record["retries"] = 1
+        record["retry_wait_ms"] = 150.0
+        record["sleep_requested_ms"] = 150.0
+    if group == "permanent":
+        record["status"] = "partial"
+        record["missing_tools"] = ["inventory_status"]
+    if group == "resume":
+        record["reused_results"] = 1
+        record["resume_call_ms"] = 1.0
+        record["pre_resume_ms"] = 0.5
+        record["post_report_ms"] = 0.5
+        record["full_run_ms"] = 1.5
+    return record
+
+
+def _fake_measure_group(
+    group: str,
+    *,
+    samples: int = timing.DEFAULT_SAMPLES,
+    warmup: int = timing.DEFAULT_WARMUP,
+    max_attempts: int | None = None,
+):
+    records = [_synthetic_record(group, index) for index in range(1, samples + 1)]
+    warmups = []
+    for index in range(1, warmup + 1):
+        item = _synthetic_record(group, index)
+        item["warmup"] = index
+        warmups.append(item)
+    return records, warmups
+
+
+def _snapshot(directory: Path) -> dict[str, bytes]:
+    return {
+        path.name: path.read_bytes()
+        for path in sorted(directory.iterdir())
+        if path.is_file()
+    }
+
+
+def test_default_output_and_run_id_are_new_independent_archives():
+    assert timing.RUN_ID == "ea-057-e2-timing-20261228"
+    assert timing.RUN_ID != LEGACY_RUN_ID
+    assert timing.DEFAULT_OUTPUT == timing.ARCHIVE_ROOT / timing.RUN_ID
+    assert timing.DEFAULT_OUTPUT.parent == timing.ARCHIVE_ROOT
+    assert timing.DEFAULT_OUTPUT.name not in timing.LEGACY_OUTPUT_NAMES
+    assert timing.BASE_SHORT_SHA != "e5e5de3"
+    assert "ea-042" not in timing.DEFAULT_OUTPUT.name
+    assert "ea-054" not in timing.DEFAULT_OUTPUT.name
+
+
+def test_output_guard_rejects_legacy_archives_and_equivalent_paths(tmp_path, monkeypatch):
+    archive_root = tmp_path / "docs/evaluation_runs/enterprise"
+    legacy = archive_root / "ea-042-e2-timing-20261227"
+    (legacy / "nested").mkdir(parents=True)
+    (legacy / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
+
+    link = tmp_path / "legacy-link"
+    link.symlink_to(legacy, target_is_directory=True)
+    candidates = [
+        legacy,
+        legacy / "nested",
+        legacy / "nested" / ".." / "nested",
+        link,
+        link / "nested",
+        archive_root,
+    ]
+    for candidate in candidates:
+        with pytest.raises(timing.ArchiveConflictError):
+            timing.validate_output_dir(candidate)
+
+    fresh = archive_root / "ea-057-e2-timing-20261228"
+    assert timing.validate_output_dir(fresh) == fresh.resolve()
+
+
+def test_output_guard_rejects_non_empty_targets_without_touching_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", tmp_path / "archive-root")
+    monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
+
+    populated = tmp_path / "existing-run"
+    populated.mkdir()
+    (populated / "config.json").write_text("original", encoding="utf-8")
+    before = _snapshot(populated)
+    with pytest.raises(timing.ArchiveConflictError):
+        timing.write_outputs(populated, samples=1, warmup=0, command="cmd")
+    assert _snapshot(populated) == before
+
+    file_target = tmp_path / "not-a-dir"
+    file_target.write_text("keep", encoding="utf-8")
+    with pytest.raises(timing.ArchiveConflictError):
+        timing.write_outputs(file_target, samples=1, warmup=0, command="cmd")
+    assert file_target.read_text(encoding="utf-8") == "keep"
+
+    empty = tmp_path / "empty-run"
+    empty.mkdir()
+    timing.write_outputs(empty, samples=1, warmup=0, command="cmd")
+    assert (empty / "config.json").exists()
+
+
+def test_default_output_can_only_be_written_once(tmp_path, monkeypatch, capsys):
+    archive_root = tmp_path / "docs/evaluation_runs/enterprise"
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(timing, "DEFAULT_OUTPUT", archive_root / timing.RUN_ID)
+    monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
+
+    assert timing.main(["--samples", "1", "--warmup", "0"]) == 0
+    target = archive_root / timing.RUN_ID
+    assert sorted(path.name for path in target.iterdir()) == [
+        "config.json",
+        "metrics.json",
+        "report.md",
+        "samples.jsonl",
+        "warmup.jsonl",
+    ]
+    before = _snapshot(target)
+    capsys.readouterr()
+
+    assert timing.main(["--samples", "1", "--warmup", "0"]) == 2
+    assert _snapshot(target) == before
+    assert "refusing to overwrite non-empty output" in capsys.readouterr().err
+
+
+def test_explicit_new_output_writes_consistent_metadata_without_local_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", tmp_path / "archive-root")
+    monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
+    target = tmp_path / "explicit-new-run"
+    metrics = timing.write_outputs(target, samples=2, warmup=1, command="cmd-placeholder")
+
+    config = json.loads((target / "config.json").read_text(encoding="utf-8"))
+    report = (target / "report.md").read_text(encoding="utf-8")
+    samples = _read_jsonl(target / "samples.jsonl")
+    warmup = _read_jsonl(target / "warmup.jsonl")
+
+    assert config["run_id"] == metrics["run_id"] == timing.RUN_ID
+    assert config["base_short_sha"] == metrics["base_short_sha"] == timing.BASE_SHORT_SHA
+    assert config["branch"] == metrics["branch"] == timing.BRANCH
+    assert config["output"] == metrics["output"] == "<external>/explicit-new-run"
+    assert config["reproduce_command"] == metrics["reproduce_command"] == "cmd-placeholder"
+    assert config["legacy_archives_read_only"] == list(timing.LEGACY_OUTPUT_NAMES)
+    assert timing.RUN_ID in report
+    assert config["base_short_sha"] in report
+    assert config["output"] in report
+    assert len(samples) == 2 * len(timing.GROUPS)
+    assert len(warmup) == len(timing.GROUPS)
+
+    forbidden = (str(tmp_path), str(Path.home()))
+    for path in target.iterdir():
+        content = path.read_text(encoding="utf-8")
+        for needle in forbidden:
+            assert needle not in content, (path, needle)
+        assert path.stat().st_size < 1_000_000
+
+
+def test_display_output_path_keeps_repo_relative_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ROOT", tmp_path)
+    relative = tmp_path / "docs/evaluation_runs/enterprise/ea-057-e2-timing-20261228"
+    assert timing.display_output_path(relative) == (
+        "docs/evaluation_runs/enterprise/ea-057-e2-timing-20261228"
+    )
+    external = tmp_path.parent / "outside-root" / "run"
+    assert timing.display_output_path(external) == "<external>/run"
+
+
 def test_new_deliverables_have_no_sensitive_literal_patterns():
     patterns = [
         re.compile("s" + "k-[A-Za-z0-9_-]{20,}"),
@@ -806,13 +1008,16 @@ def test_new_deliverables_have_no_sensitive_literal_patterns():
     ]
     files = [
         SCRIPT,
+        ROOT / "scripts" / "comparison_timing.py",
         Path(__file__),
+        ROOT / "tests/unit/test_comparison_timing.py",
         ARCHIVE / "config.json",
         ARCHIVE / "samples.jsonl",
         ARCHIVE / "warmup.jsonl",
         ARCHIVE / "metrics.json",
         ARCHIVE / "report.md",
         HANDOFF,
+        NEW_HANDOFF,
     ]
     for path in files:
         assert path.exists(), path

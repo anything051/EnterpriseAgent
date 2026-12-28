@@ -1,10 +1,12 @@
-"""EA-054 offline AppTest timing for sales comparison reruns.
+"""Offline AppTest timing for sales comparison reruns.
 
 The measurement reuses EA-052/EA-053 synthetic report data through the real
 Streamlit workbench and an in-process fake HTTP transport. It does not use a
 browser, network, database, model, or holdout data. The recorded numbers only
 describe this synthetic AppTest environment and must not be used as a
-production bottleneck claim.
+production bottleneck claim. Each run writes to an independent archive
+directory and refuses to overwrite legacy EA-042/EA-054 archives or any
+populated target.
 """
 
 from __future__ import annotations
@@ -50,13 +52,87 @@ from test_workbench_evidence import (  # noqa: E402
     _rendered_text,
 )
 
-DEFAULT_OUTPUT = ROOT / "docs/evaluation_runs/enterprise/ea-054-comparison-timing-20261228"
-RUN_ID = "ea-054-comparison-timing-20261228"
-BASE_SHORT_SHA = "f31f2ac5"
+ARCHIVE_ROOT = ROOT / "docs/evaluation_runs/enterprise"
+DEFAULT_OUTPUT = ARCHIVE_ROOT / "ea-057-comparison-timing-20261228"
+RUN_ID = "ea-057-comparison-timing-20261228"
+BRANCH = "sol/ea-057-timing-archive"
+BASE_SHORT_SHA = "0e02e0a7"
+LEGACY_OUTPUT_NAMES = (
+    "ea-042-e2-timing-20261227",
+    "ea-054-comparison-timing-20261228",
+)
 THREAD_ID = "thread-demo"
 DEFAULT_SAMPLES = 30
 DEFAULT_WARMUP = 3
 GROUPS = ("h3-success", "h3-partial", "h25-success", "h25-partial")
+
+
+class ArchiveConflictError(ValueError):
+    """Raised when an archive target could overwrite history or a populated run."""
+
+
+def _normalized_path(path: Path) -> Path:
+    return path.expanduser().resolve(strict=False)
+
+
+def _path_is_within(path: Path, parent: Path) -> bool:
+    path_text = path.as_posix().casefold()
+    parent_text = parent.as_posix().casefold().rstrip("/")
+    return path_text == parent_text or path_text.startswith(parent_text + "/")
+
+
+def _same_existing_path(left: Path, right: Path) -> bool:
+    try:
+        return left.exists() and right.exists() and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def legacy_archive_dirs() -> tuple[Path, ...]:
+    return tuple(ARCHIVE_ROOT / name for name in LEGACY_OUTPUT_NAMES)
+
+
+def validate_output_dir(output: Path) -> Path:
+    """Reject legacy archives, equivalent paths, files, and non-empty targets."""
+    target = _normalized_path(Path(output))
+    for protected in legacy_archive_dirs():
+        protected_path = _normalized_path(protected)
+        if (
+            _path_is_within(target, protected_path)
+            or _path_is_within(protected_path, target)
+            or _same_existing_path(target, protected_path)
+        ):
+            raise ArchiveConflictError(
+                f"refusing to write into legacy archive path: {output}"
+            )
+    if target.is_symlink() and not target.exists():
+        raise ArchiveConflictError(f"refusing to write through broken symlink: {output}")
+    if target.exists():
+        if not target.is_dir():
+            raise ArchiveConflictError(
+                f"refusing to overwrite non-directory output: {output}"
+            )
+        if any(target.iterdir()):
+            raise ArchiveConflictError(
+                f"refusing to overwrite non-empty output: {output}"
+            )
+    return target
+
+
+def prepare_output_dir(output: Path) -> Path:
+    target = validate_output_dir(output)
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def display_output_path(output: Path) -> str:
+    """Render an output path without leaking local absolute paths."""
+    resolved = _normalized_path(Path(output))
+    try:
+        return resolved.relative_to(_normalized_path(ROOT)).as_posix()
+    except ValueError:
+        return f"<external>/{resolved.name or 'output'}"
+
 
 SUCCESS_CAPTION = "比较口径：同地区 华东 · 2026-06-01 → 2026-06-02（后日减前日）。"
 SUCCESS_DIFFERENCE = "差额（后日−前日）：订单笔数 -1 笔 · 件数 -8 件 · 金额 -¥850.00"
@@ -243,7 +319,7 @@ def evaluate_text(interaction: str, text: str) -> tuple[bool, bool]:
 
 
 def _run_id(label: str) -> str:
-    return str(uuid5(NAMESPACE_URL, f"https://ea-054.invalid/{label}"))
+    return str(uuid5(NAMESPACE_URL, f"https://ea-057.invalid/{label}"))
 
 
 def _production_run(
@@ -789,8 +865,10 @@ def build_config(
 ) -> dict:
     return {
         "run_id": RUN_ID,
+        "created_at": datetime.now(timezone.utc).isoformat(),
         "base_short_sha": BASE_SHORT_SHA,
-        "branch": "sol/ea-054-comparison-timing",
+        "branch": BRANCH,
+        "legacy_archives_read_only": list(LEGACY_OUTPUT_NAMES),
         "groups": {
             group: {
                 "history_records": metadata.get(group, {}).get(
@@ -827,7 +905,7 @@ def build_config(
         },
         "environment": environment_info(),
         "reproduce_command": command,
-        "output": str(output.relative_to(ROOT)) if output.is_relative_to(ROOT) else str(output),
+        "output": display_output_path(output),
     }
 
 
@@ -849,10 +927,12 @@ def build_metrics(
         for group in GROUPS for record in warmup_records[group] if not record["valid"]
     ]
     return {
-        "schema": "ea-054-comparison-timing-v1",
+        "schema": "ea-057-comparison-timing-v1",
         "run_id": config["run_id"],
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "base_short_sha": BASE_SHORT_SHA,
+        "created_at": config["created_at"],
+        "base_short_sha": config["base_short_sha"],
+        "branch": config["branch"],
+        "output": config["output"],
         "groups": groups,
         "warmup": {
             "per_group": config["measurement"]["warmup_per_group"],
@@ -879,13 +959,19 @@ def _fmt(value: object) -> str:
 
 
 def build_report_md(config: dict, metrics: dict) -> str:
+    created = datetime.fromisoformat(config["created_at"]).astimezone(
+        timezone(timedelta(hours=8))
+    )
     lines = [
-        "# EA-054 比较界面重跑计时验证",
+        f"# {config['run_id']} 比较界面重跑计时验证",
         "",
-        "日期：2026-12-28（Asia/Shanghai）",
+        f"日期：{created.date().isoformat()}（Asia/Shanghai）",
         f"分支：`{config['branch']}`",
-        f"基准短 SHA：`{BASE_SHORT_SHA}`（完整 40 位 SHA 见最终回执）",
-        "范围：仅新增离线测量脚本、测试辅助、脱敏归档与交接；未修改产品代码、依赖、种子或历史归档。断网合成，未触碰 holdout。",
+        f"基准短 SHA：`{config['base_short_sha']}`（完整 40 位 SHA 见最终回执）",
+        f"运行标识：`{config['run_id']}`；输出目录：`{config['output']}`。",
+        "范围：更新离线测量脚本的默认输出与防覆盖校验，新增独立脱敏归档与交接；未修改产品代码、依赖、种子或历史归档。断网合成，未触碰 holdout。",
+        "旧档案（" + "、".join(f"`{name}`" for name in config["legacy_archives_read_only"]) + "）"
+        "仅只读保留，脚本拒绝写入旧目录及其子目录、等价路径、非空目标。",
         "",
         "## 测量口径",
         "",
@@ -954,7 +1040,7 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "- 断网：`network=false`；无浏览器、无真实数据库、无模型、无外部服务；使用 in-process `FakeWorkbenchAPI` 与固定合成报告。",
         "",
         "```sh",
-        "UV_CACHE_DIR=/tmp/uv-cache2 uv sync --locked --offline --extra agent",
+        config["environment"]["install"],
         config["reproduce_command"],
         "```",
         "",
@@ -977,12 +1063,12 @@ def write_archive(
     records: dict[str, list[dict]],
     warmup_records: dict[str, list[dict]],
 ) -> None:
-    output.mkdir(parents=True, exist_ok=True)
-    (output / "config.json").write_text(
+    target = prepare_output_dir(output)
+    (target / "config.json").write_text(
         json.dumps(config, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
-    (output / "metrics.json").write_text(
+    (target / "metrics.json").write_text(
         json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
@@ -994,15 +1080,15 @@ def write_archive(
         (record for group in GROUPS for record in warmup_records[group]),
         key=lambda record: (record.get("warmup", 0), record.get("order_position", 0)),
     )
-    (output / "samples.jsonl").write_text(
+    (target / "samples.jsonl").write_text(
         "".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in samples),
         encoding="utf-8",
     )
-    (output / "warmup.jsonl").write_text(
+    (target / "warmup.jsonl").write_text(
         "".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in warmups),
         encoding="utf-8",
     )
-    (output / "report.md").write_text(build_report_md(config, metrics), encoding="utf-8")
+    (target / "report.md").write_text(build_report_md(config, metrics), encoding="utf-8")
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -1021,9 +1107,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     output = args.output if args.output.is_absolute() else ROOT / args.output
+    try:
+        validate_output_dir(output)
+    except ArchiveConflictError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     command = (
         "UV_CACHE_DIR=/tmp/uv-cache2 uv run --offline --no-sync python scripts/comparison_timing.py "
-        f"--output {output.relative_to(ROOT) if output.is_relative_to(ROOT) else output} "
+        f"--output {display_output_path(output)} "
         f"--samples {args.samples} --warmup {args.warmup}"
     )
     records, warmup_records, metadata = run_measurement(args.samples, args.warmup)
@@ -1035,13 +1126,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         command=command,
     )
     metrics = build_metrics(config, records, warmup_records)
-    write_archive(
-        output,
-        config=config,
-        metrics=metrics,
-        records=records,
-        warmup_records=warmup_records,
-    )
+    try:
+        write_archive(
+            output,
+            config=config,
+            metrics=metrics,
+            records=records,
+            warmup_records=warmup_records,
+        )
+    except ArchiveConflictError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     print(json.dumps(metrics["groups"], ensure_ascii=False, indent=2))
     return 0 if not metrics["failures"] and not metrics["warmup"]["failures"] else 1
 

@@ -14,6 +14,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "comparison_timing.py"
 ARCHIVE = ROOT / "docs/evaluation_runs/enterprise/ea-054-comparison-timing-20261228"
+LEGACY_RUN_ID = "ea-054-comparison-timing-20261228"
 
 
 def load_timing():
@@ -265,6 +266,8 @@ def test_archived_full_measurement_matches_metrics_and_denominators():
     assert config["measurement"]["samples_per_group"] == 30
     assert config["measurement"]["warmup_per_group"] == 3
     assert config["measurement"]["warmup_included_in_stats"] is False
+    assert config["run_id"] == LEGACY_RUN_ID
+    assert config["run_id"] != timing.RUN_ID
     assert len(samples) == 120
     assert len(warmups) == 12
     assert metrics["warmup"]["included_in_stats"] is False
@@ -297,3 +300,140 @@ def test_archived_full_measurement_matches_metrics_and_denominators():
         assert all(row["business_side_effect_count"] == 0 for row in valid)
         assert all(row["history_unchanged"] for row in valid)
         assert all(row["expected_result"] and row["no_stale_output"] for row in valid)
+
+
+def _empty_records() -> dict[str, list[dict]]:
+    return {group: [] for group in timing.GROUPS}
+
+
+def _write_synthetic_archive(target: Path) -> tuple[dict, dict]:
+    config = timing.build_config(
+        samples=30,
+        warmup=3,
+        metadata={},
+        output=target,
+        command="cmd-placeholder",
+    )
+    records = _empty_records()
+    metrics = timing.build_metrics(config, records, _empty_records())
+    timing.write_archive(
+        target,
+        config=config,
+        metrics=metrics,
+        records=records,
+        warmup_records=_empty_records(),
+    )
+    return config, metrics
+
+
+def _snapshot(directory: Path) -> dict[str, bytes]:
+    return {
+        path.name: path.read_bytes()
+        for path in sorted(directory.iterdir())
+        if path.is_file()
+    }
+
+
+def test_default_output_and_run_id_are_new_independent_archives():
+    assert timing.RUN_ID == "ea-057-comparison-timing-20261228"
+    assert timing.RUN_ID != LEGACY_RUN_ID
+    assert timing.DEFAULT_OUTPUT == timing.ARCHIVE_ROOT / timing.RUN_ID
+    assert timing.DEFAULT_OUTPUT.parent == timing.ARCHIVE_ROOT
+    assert timing.DEFAULT_OUTPUT.name not in timing.LEGACY_OUTPUT_NAMES
+    assert timing.BASE_SHORT_SHA != "f31f2ac5"
+    assert timing.BRANCH == "sol/ea-057-timing-archive"
+    assert "ea-042" not in timing.DEFAULT_OUTPUT.name
+    assert "ea-054" not in timing.DEFAULT_OUTPUT.name
+
+
+def test_output_guard_rejects_legacy_archives_and_equivalent_paths(tmp_path, monkeypatch):
+    archive_root = tmp_path / "docs/evaluation_runs/enterprise"
+    legacy = archive_root / "ea-054-comparison-timing-20261228"
+    (legacy / "nested").mkdir(parents=True)
+    (legacy / "config.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
+
+    link = tmp_path / "legacy-link"
+    link.symlink_to(legacy, target_is_directory=True)
+    candidates = [
+        legacy,
+        legacy / "nested",
+        legacy / "nested" / ".." / "nested",
+        link,
+        link / "nested",
+        archive_root,
+    ]
+    for candidate in candidates:
+        with pytest.raises(timing.ArchiveConflictError):
+            timing.validate_output_dir(candidate)
+
+    fresh = archive_root / "ea-057-comparison-timing-20261228"
+    assert timing.validate_output_dir(fresh) == fresh.resolve()
+
+
+def test_output_guard_rejects_non_empty_targets_without_touching_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", tmp_path / "archive-root")
+
+    populated = tmp_path / "existing-run"
+    populated.mkdir()
+    (populated / "config.json").write_text("original", encoding="utf-8")
+    before = _snapshot(populated)
+    with pytest.raises(timing.ArchiveConflictError):
+        _write_synthetic_archive(populated)
+    assert _snapshot(populated) == before
+
+    file_target = tmp_path / "not-a-dir"
+    file_target.write_text("keep", encoding="utf-8")
+    with pytest.raises(timing.ArchiveConflictError):
+        _write_synthetic_archive(file_target)
+    assert file_target.read_text(encoding="utf-8") == "keep"
+
+
+def test_explicit_new_output_writes_consistent_metadata_without_local_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", tmp_path / "archive-root")
+    target = tmp_path / "explicit-comparison-run"
+    config, metrics = _write_synthetic_archive(target)
+
+    written_config = json.loads((target / "config.json").read_text(encoding="utf-8"))
+    written_metrics = json.loads((target / "metrics.json").read_text(encoding="utf-8"))
+    report = (target / "report.md").read_text(encoding="utf-8")
+    samples = _read_jsonl(target / "samples.jsonl")
+    warmups = _read_jsonl(target / "warmup.jsonl")
+
+    assert written_config == config
+    assert written_metrics == metrics
+    assert written_config["run_id"] == written_metrics["run_id"] == timing.RUN_ID
+    assert written_config["base_short_sha"] == written_metrics["base_short_sha"] == timing.BASE_SHORT_SHA
+    assert written_config["branch"] == written_metrics["branch"] == timing.BRANCH
+    assert written_config["output"] == written_metrics["output"] == "<external>/explicit-comparison-run"
+    assert written_config["reproduce_command"] == written_metrics["reproduce_command"] == "cmd-placeholder"
+    assert written_metrics["schema"] == "ea-057-comparison-timing-v1"
+    assert written_config["legacy_archives_read_only"] == list(timing.LEGACY_OUTPUT_NAMES)
+    assert timing.RUN_ID in report
+    assert written_config["base_short_sha"] in report
+    assert written_config["output"] in report
+    assert "cmd-placeholder" in report
+    assert samples == []
+    assert warmups == []
+
+    forbidden = (str(tmp_path), str(Path.home()))
+    for path in target.iterdir():
+        content = path.read_text(encoding="utf-8")
+        for needle in forbidden:
+            assert needle not in content, (path, needle)
+        assert path.stat().st_size < 1_000_000
+
+    before = _snapshot(target)
+    with pytest.raises(timing.ArchiveConflictError):
+        _write_synthetic_archive(target)
+    assert _snapshot(target) == before
+
+
+def test_display_output_path_keeps_repo_relative_paths(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ROOT", tmp_path)
+    relative = tmp_path / "docs/evaluation_runs/enterprise/ea-057-comparison-timing-20261228"
+    assert timing.display_output_path(relative) == (
+        "docs/evaluation_runs/enterprise/ea-057-comparison-timing-20261228"
+    )
+    external = tmp_path.parent / "outside-root" / "run"
+    assert timing.display_output_path(external) == "<external>/run"

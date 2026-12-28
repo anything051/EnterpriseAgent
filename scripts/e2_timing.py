@@ -3,7 +3,9 @@
 The harness wraps the real SessionService and CoordinatedRun code on the test
 side with synthetic planner and tool doubles. It does not call real models,
 databases, networks, or holdout data. Its numbers are synthetic and must not
-be compared with the historical real-model E2 archive from EA-034.
+be compared with the historical real-model E2 archive from EA-034. Each run
+writes to an independent archive directory and refuses to overwrite legacy
+EA-042/EA-054 archives or any populated target.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from hashlib import sha256
 from importlib.metadata import PackageNotFoundError, version
 import json
 from math import ceil, isfinite
+import os
 from pathlib import Path
 import platform
 import statistics
@@ -45,9 +48,15 @@ from enterprise_rag.apps.enterprise_agent.tools import ToolFailure, content_dige
 from enterprise_rag.core.citations import DocumentLocator, Evidence
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_OUTPUT = ROOT / "docs/evaluation_runs/enterprise/ea-042-e2-timing-20261227"
-RUN_ID = "ea-042-e2-timing-20261227"
-BASE_SHORT_SHA = "e5e5de3"
+ARCHIVE_ROOT = ROOT / "docs/evaluation_runs/enterprise"
+DEFAULT_OUTPUT = ARCHIVE_ROOT / "ea-057-e2-timing-20261228"
+RUN_ID = "ea-057-e2-timing-20261228"
+BRANCH = "sol/ea-057-timing-archive"
+BASE_SHORT_SHA = "0e02e0a7"
+LEGACY_OUTPUT_NAMES = (
+    "ea-042-e2-timing-20261227",
+    "ea-054-comparison-timing-20261228",
+)
 OWNER = "owner-synthetic"
 ROLE = "analyst"
 TASK_QUESTION = "合成 E2 分段计时核查"
@@ -65,6 +74,75 @@ TOLERANCE_MS = 1.0
 WALL_CLOCK_TOLERANCE_MS = 100.0
 DEFAULT_SAMPLES = 30
 DEFAULT_WARMUP = 3
+
+
+class ArchiveConflictError(ValueError):
+    """Raised when an archive target could overwrite history or a populated run."""
+
+
+def _normalized_path(path: Path) -> Path:
+    return path.expanduser().resolve(strict=False)
+
+
+def _path_is_within(path: Path, parent: Path) -> bool:
+    path_text = path.as_posix().casefold()
+    parent_text = parent.as_posix().casefold().rstrip("/")
+    return path_text == parent_text or path_text.startswith(parent_text + "/")
+
+
+def _same_existing_path(left: Path, right: Path) -> bool:
+    try:
+        return left.exists() and right.exists() and os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def legacy_archive_dirs() -> tuple[Path, ...]:
+    return tuple(ARCHIVE_ROOT / name for name in LEGACY_OUTPUT_NAMES)
+
+
+def validate_output_dir(output: Path) -> Path:
+    """Reject legacy archives, equivalent paths, files, and non-empty targets."""
+    target = _normalized_path(Path(output))
+    for protected in legacy_archive_dirs():
+        protected_path = _normalized_path(protected)
+        if (
+            _path_is_within(target, protected_path)
+            or _path_is_within(protected_path, target)
+            or _same_existing_path(target, protected_path)
+        ):
+            raise ArchiveConflictError(
+                f"refusing to write into legacy archive path: {output}"
+            )
+    if target.is_symlink() and not target.exists():
+        raise ArchiveConflictError(f"refusing to write through broken symlink: {output}")
+    if target.exists():
+        if not target.is_dir():
+            raise ArchiveConflictError(
+                f"refusing to overwrite non-directory output: {output}"
+            )
+        if any(target.iterdir()):
+            raise ArchiveConflictError(
+                f"refusing to overwrite non-empty output: {output}"
+            )
+    return target
+
+
+def prepare_output_dir(output: Path) -> Path:
+    target = validate_output_dir(output)
+    target.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def display_output_path(output: Path) -> str:
+    """Render an output path without leaking local absolute paths."""
+    resolved = _normalized_path(Path(output))
+    try:
+        return resolved.relative_to(_normalized_path(ROOT)).as_posix()
+    except ValueError:
+        return f"<external>/{resolved.name or 'output'}"
+
+
 QUANTILE_ALGORITHM = {
     "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
     "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
@@ -1138,13 +1216,25 @@ def _package_version(name: str) -> str | None:
         return None
 
 
-def build_config(samples: int, warmup: int, command: str) -> dict:
+def build_config(
+    samples: int,
+    warmup: int,
+    command: str,
+    *,
+    output: Path | None = None,
+) -> dict:
+    rendered_output = display_output_path(output if output is not None else DEFAULT_OUTPUT)
     return {
         "run_id": RUN_ID,
         "created_at": datetime.now(timezone.utc).isoformat(),
+        "branch": BRANCH,
+        "base_short_sha": BASE_SHORT_SHA,
+        "output": rendered_output,
+        "legacy_archives_read_only": list(LEGACY_OUTPUT_NAMES),
         "scope": (
             "offline synthetic same-run staged timing of the real E2 CoordinatedRun path; "
-            "no real model, database, network, or holdout"
+            "no real model, database, network, or holdout; independent archive that never "
+            "overwrites legacy EA-042/EA-054 runs"
         ),
         "dataset": "EA-040 synthetic overview task with fixed input and deterministic doubles",
         "task": {
@@ -1241,6 +1331,10 @@ def build_metrics(config: dict, records: dict[str, list[dict]], warmup_records: 
     return {
         "run_id": config["run_id"],
         "created_at": config["created_at"],
+        "branch": config["branch"],
+        "base_short_sha": config["base_short_sha"],
+        "output": config["output"],
+        "reproduce_command": config["reproduce_command"],
         "groups": groups,
         "failures": failures,
         "warmup": {
@@ -1265,9 +1359,10 @@ def _format_p50_p95(stat: dict) -> str:
 
 def build_report_md(config: dict, metrics: dict) -> str:
     lines = [
-        "# EA-042 E2 同源分段计时验证（断网合成）",
+        f"# {config['run_id']} E2 同源分段计时验证（断网合成）",
         "",
-        f"运行 `{config['run_id']}`，基准短 SHA `{config['environment']['base_short_sha']}`。",
+        f"运行 `{config['run_id']}`，分支 `{config['branch']}`，基准短 SHA `{config['base_short_sha']}`。",
+        f"创建时间（UTC）：`{config['created_at']}`。",
         "本报告只包含断网合成替身测量，不连接真实模型、数据库、库存服务或网络，未触碰 holdout。",
         "",
         "## 范围与计时口径",
@@ -1393,12 +1488,20 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "所有有效样本均核对：成功工具不重复、缺少工具只出现在 `missing_tools` 且不生成对应章节/证据、"
         "章节与证据 ID 一一对应、`retries` 与审计尝试次数一致、`reused_results` 与审计复用标记一致。",
         "",
+        "## 与旧归档分离",
+        "",
+        f"本归档使用独立运行标识 `{config['run_id']}` 与独立输出目录 `{config['output']}`；"
+        "旧档案（" + "、".join(f"`{name}`" for name in config["legacy_archives_read_only"]) + "）"
+        "仅只读保留，脚本拒绝写入旧目录及其子目录、等价路径、非空目标。",
+        "新旧归档的基准与运行标识不同，不得合并统计或互相覆盖。",
+        "",
         "## 与 EA-034 历史分列（不可直接比较）",
         "",
         "EA-034 的 `enterprise-reliability-20261120` E2 归档为真实 Ollama `qwen3.5:9b` 与 PostgreSQL "
         "HTTP 端到端运行，n=6，P50/P95 为 `17799.3 / 27344.73 ms`（来源："
         "`docs/evaluation_runs/enterprise/enterprise-reliability-20261120/report.md`）。",
-        "本卡是进程内合成替身、n=30、单调时钟分段测量，不能与上述数字合并、相减或比较，"
+        f"本卡是进程内合成替身、n={config['measurement']['samples_per_group']}、单调时钟分段测量，"
+        "不能与上述数字合并、相减或比较，"
         "也不据此推断在线瓶颈、在线提速或生产 SLA。",
         "",
         "## 失败与排除",
@@ -1421,11 +1524,12 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "",
         "## 复现",
         "",
-        "环境：CPython 3.11.15，`uv 0.11.10`，断网锁定依赖（含 `agent` extra）。",
+        f"环境：CPython {config['environment']['python']}，`{config['environment']['platform']}`，"
+        "断网锁定依赖（含 `agent` extra）。",
         "",
         "```sh",
-        "UV_CACHE_DIR=/tmp/uv-cache uv sync --locked --offline --extra agent",
-        f"UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync python scripts/e2_timing.py --output {DEFAULT_OUTPUT.relative_to(ROOT)}",
+        config["environment"]["install"],
+        config["reproduce_command"],
         "UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync pytest -q tests/unit/test_e2_timing.py",
         "```",
         "",
@@ -1445,24 +1549,30 @@ def write_outputs(
     *,
     samples: int = DEFAULT_SAMPLES,
     warmup: int = DEFAULT_WARMUP,
-    command: str,
+    command: str | None = None,
 ) -> dict:
-    output.mkdir(parents=True, exist_ok=True)
+    validate_output_dir(output)
+    if command is None:
+        command = (
+            "UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync python scripts/e2_timing.py "
+            f"--output {display_output_path(output)} --samples {samples} --warmup {warmup}"
+        )
     records: dict[str, list[dict]] = {}
     warmup_records: dict[str, list[dict]] = {}
     for group in GROUPS:
         group_records, group_warmup = measure_group(group, samples=samples, warmup=warmup)
         records[group] = group_records
         warmup_records[group] = group_warmup
-    config = build_config(samples, warmup, command)
+    config = build_config(samples, warmup, command, output=output)
     metrics = build_metrics(config, records, warmup_records)
-    (output / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    target = prepare_output_dir(output)
+    (target / "config.json").write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     sample_lines = [json.dumps(record, ensure_ascii=False) for group in GROUPS for record in records[group]]
-    (output / "samples.jsonl").write_text("\n".join(sample_lines) + "\n", encoding="utf-8")
+    (target / "samples.jsonl").write_text("\n".join(sample_lines) + "\n", encoding="utf-8")
     warmup_lines = [json.dumps(record, ensure_ascii=False) for group in GROUPS for record in warmup_records[group]]
-    (output / "warmup.jsonl").write_text("\n".join(warmup_lines) + "\n", encoding="utf-8")
-    (output / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (output / "report.md").write_text(build_report_md(config, metrics), encoding="utf-8")
+    (target / "warmup.jsonl").write_text("\n".join(warmup_lines) + "\n", encoding="utf-8")
+    (target / "metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (target / "report.md").write_text(build_report_md(config, metrics), encoding="utf-8")
     return metrics
 
 
@@ -1472,11 +1582,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--samples", type=int, default=DEFAULT_SAMPLES)
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
     args = parser.parse_args(argv)
-    command = (
-        "UV_CACHE_DIR=/tmp/uv-cache uv run --offline --no-sync python scripts/e2_timing.py "
-        f"--output {args.output} --samples {args.samples} --warmup {args.warmup}"
-    )
-    metrics = write_outputs(args.output, samples=args.samples, warmup=args.warmup, command=command)
+    output = args.output if args.output.is_absolute() else ROOT / args.output
+    try:
+        metrics = write_outputs(output, samples=args.samples, warmup=args.warmup)
+    except ArchiveConflictError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
     missing = [group for group in GROUPS if metrics["groups"][group]["n"] < args.samples]
     for group in GROUPS:
         item = metrics["groups"][group]
