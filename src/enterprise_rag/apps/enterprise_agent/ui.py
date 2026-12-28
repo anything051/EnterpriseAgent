@@ -41,6 +41,9 @@ TOOL_NAMES = {
     "sales_summary": "销售汇总", "inventory_status": "库存快照", "warehouse_policy": "仓库制度",
     "authorize_task": "权限校验", "unknown": "未知工具",
 }
+AGENT_STEP_ROLES = {
+    "supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告",
+}
 TOOL_STATUS_NAMES = {"ok": "成功", "rejected": "已拒绝", "failed": "失败"}
 TOOL_EVIDENCE_SOURCE = {
     "sales_summary": "sql",
@@ -313,7 +316,7 @@ def _valid_report_shape(report) -> bool:
         return False
     if not _nonempty_str(report.get("stop_reason")):
         return False
-    for key in ("sections", "evidence", "missing_tools", "audit", "agent_steps"):
+    for key in ("sections", "evidence", "missing_tools", "audit"):
         if not isinstance(report.get(key), list):
             return False
     if any(not isinstance(tool, str) for tool in report["missing_tools"]):
@@ -1698,19 +1701,47 @@ def _show_execution_record(report: dict) -> None:
         if agent_steps is not None:
             if not isinstance(agent_steps, list):
                 st.caption("Agent 步骤：未知")
-            elif agent_steps:
-                names = {"supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告"}
-                labels = []
-                for step in agent_steps:
-                    name = step.get("name") if isinstance(step, dict) else None
-                    labels.append(names.get(name, "未知角色"))
-                st.caption(" → ".join(labels))
+            elif not agent_steps:
+                st.caption("Agent 步骤：未记录")
+            else:
+                roles = [_agent_step_role(step) for step in agent_steps]
+                st.caption(
+                    "Agent 步骤（按报告原顺序，可能含恢复前历史；步骤记录耗时不等同工具审计、模型调用或任务总时长，"
+                    "不做相加推导）"
+                )
+                st.caption("Agent 角色路径：" + " → ".join(roles))
+                for index, (step, role) in enumerate(zip(agent_steps, roles), start=1):
+                    st.caption(f"Agent 步骤 {index} · {role} · {_agent_step_elapsed(step)}")
         retries = report.get("retries")
         reused_results = report.get("reused_results")
         if retries is not None or reused_results is not None:
             retry_text = retries if retries is not None else "未知"
             reused_text = reused_results if reused_results is not None else "未知"
             st.caption(f"重试 {retry_text} 次 · 恢复时复用结果 {reused_text} 条")
+
+
+def _agent_step_role(step) -> str:
+    if not isinstance(step, dict):
+        return "未知角色"
+    try:
+        name = step.get("name")
+    except Exception:
+        return "未知角色"
+    if not isinstance(name, str):
+        return "未知角色"
+    try:
+        return AGENT_STEP_ROLES.get(name, "未知角色")
+    except Exception:
+        return "未知角色"
+
+
+def _agent_step_elapsed(step) -> str:
+    if not isinstance(step, dict):
+        return "耗时未知"
+    try:
+        return _format_elapsed(step.get("elapsed_ms"))
+    except Exception:
+        return "耗时未知"
 
 
 def _clear_state_with_prefixes(*prefixes: str) -> None:

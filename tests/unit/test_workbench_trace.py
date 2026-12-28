@@ -111,7 +111,7 @@ def _audit() -> list[dict]:
 
 def _report(*, task_id: str = "report-demo-one", audit=_UNSET, status: str = "completed",
             stop_reason: str = "done", sections=_UNSET, evidence=_UNSET,
-            missing_tools=_UNSET) -> dict:
+            missing_tools=_UNSET, agent_steps=_UNSET) -> dict:
     return {
         "task_id": task_id,
         "status": status,
@@ -125,7 +125,7 @@ def _report(*, task_id: str = "report-demo-one", audit=_UNSET, status: str = "co
         "elapsed_ms": 1500.0,
         "input_tokens": 10,
         "output_tokens": 20,
-        "agent_steps": [],
+        "agent_steps": [] if agent_steps is _UNSET else agent_steps,
         "retries": 0,
         "reused_results": 0,
     }
@@ -1000,6 +1000,18 @@ def test_apptest_resume_reuse_trace_summary_and_original_elapsed(harness, monkey
     captions = [item.value for item in app.caption]
     assert "共 3 条审计记录 · 成功 3 · 拒绝 0 · 失败 0 · 其中已确认复用 1 条" in captions
     assert "重试 0 次 · 恢复时复用结果 1 条" in captions
+    steps = report["agent_steps"]
+    assert [step["name"] for step in steps] == [
+        "supervisor", "data_agent", "knowledge_agent", "report_agent"
+    ]
+    step_roles = ("主管", "数据", "知识", "报告")
+    expected_steps = [
+        f"Agent 步骤 {index} · {role} · {step['elapsed_ms']:.2f} ms"
+        for index, (step, role) in enumerate(zip(steps, step_roles), start=1)
+    ]
+    assert [text for text in captions if text.startswith("Agent 步骤 ")] == expected_steps
+    assert "Agent 角色路径：主管 → 数据 → 知识 → 报告" in captions
+    assert any("含恢复前历史" in text for text in captions)
     detail_captions = [
         caption.value
         for expander in app.expander if expander.label == "调用细节"
@@ -1128,3 +1140,235 @@ def test_apptest_empty_audit_still_renders_chain_placeholder(monkeypatch):
     assert "工具调用链" in [item.value for item in app.subheader]
     assert "本次任务没有工具调用记录。" in [item.value for item in app.caption]
     assert app.markdown == []
+
+
+def test_apptest_real_inprocess_report_steps_match_order_and_duration(harness):
+    app = harness.open_app()
+    _login_overview(app, OVERVIEW_QUESTION)
+    _click(app, "生成报告")
+    assert not app.exception
+    assert not app.error
+
+    puts = harness.requests("PUT")
+    assert len(puts) == 1 and puts[0]["status"] == 200
+    thread_id = puts[0]["path"].split("/")[3]
+    run_id = puts[0]["path"].split("/")[5]
+    report = _run_row(harness, thread_id, run_id)["report"]
+    steps = report["agent_steps"]
+    assert [step["name"] for step in steps] == [
+        "supervisor", "data_agent", "knowledge_agent", "report_agent"
+    ]
+    assert all(step["elapsed_ms"] >= 0 for step in steps)
+
+    roles = {"supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告"}
+    expected_steps = [
+        f"Agent 步骤 {index} · {roles[step['name']]} · {step['elapsed_ms']:.2f} ms"
+        for index, step in enumerate(steps, start=1)
+    ]
+    captions = [item.value for item in app.caption]
+    assert [text for text in captions if text.startswith("Agent 步骤 ")] == expected_steps
+    assert "Agent 角色路径：主管 → 数据 → 知识 → 报告" in captions
+    assert any("步骤记录耗时不等同工具审计、模型调用或任务总时长" in text for text in captions)
+    assert "共 3 条审计记录 · 成功 3 · 拒绝 0 · 失败 0 · 其中已确认复用 0 条" in captions
+    assert "重试 0 次 · 恢复时复用结果 0 条" in captions
+
+    _select_call(app, 0)
+    rendered = _rendered_text(app)
+    assert "对应报告章节：第 1 节 · 销售汇总" in rendered
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+
+    before = (len(harness.requests("PUT")), len(harness.requests("POST")))
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert (len(harness.requests("PUT")), len(harness.requests("POST"))) == before
+    captions = [item.value for item in app.caption]
+    assert [text for text in captions if text.startswith("Agent 步骤 ")] == expected_steps
+
+
+def test_agent_step_helpers_whitelist_roles_and_degrade_invalid_elapsed():
+    class RaisingFloat:
+        def __float__(self):
+            raise RuntimeError("synthetic float failure")
+
+    class RaisingDict(dict):
+        def get(self, key, default=None):
+            raise RuntimeError("synthetic get failure")
+
+    assert workbench_ui._agent_step_role({"name": "supervisor"}) == "主管"
+    assert workbench_ui._agent_step_role({"name": "data_agent"}) == "数据"
+    assert workbench_ui._agent_step_role({"name": "knowledge_agent"}) == "知识"
+    assert workbench_ui._agent_step_role({"name": "report_agent"}) == "报告"
+    for step in (
+        {"name": ["supervisor"]},
+        {"name": {"name": "supervisor"}},
+        {"name": "unknown-role"},
+        {"name": None},
+        {"name": 7},
+        "not-a-dict",
+        None,
+        RaisingDict(name="supervisor"),
+    ):
+        assert workbench_ui._agent_step_role(step) == "未知角色"
+
+    for value in (
+        None, True, False, -1, -0.01, float("nan"), float("inf"), float("-inf"),
+        "not-a-number", [], {}, 10 ** 400, RaisingFloat(),
+    ):
+        assert workbench_ui._agent_step_elapsed({"elapsed_ms": value}) == "耗时未知"
+    assert workbench_ui._agent_step_elapsed({"elapsed_ms": 12.5}) == "12.50 ms"
+    assert workbench_ui._agent_step_elapsed({"elapsed_ms": 0}) == "0.00 ms"
+    assert workbench_ui._agent_step_elapsed({"elapsed_ms": "7.25"}) == "7.25 ms"
+    assert workbench_ui._agent_step_elapsed({"elapsed_ms": 1, "call_id": "hidden"}) == "1.00 ms"
+    assert workbench_ui._agent_step_elapsed("not-a-dict") == "耗时未知"
+    assert workbench_ui._agent_step_elapsed(None) == "耗时未知"
+    assert workbench_ui._agent_step_elapsed(RaisingDict(elapsed_ms=1.0)) == "耗时未知"
+
+
+def test_apptest_agent_steps_duplicate_and_malformed_entries_degrade(monkeypatch):
+    steps = [
+        {"name": "supervisor", "elapsed_ms": 12.5},
+        {"name": "data_agent", "elapsed_ms": 30.0},
+        {"name": "data_agent", "elapsed_ms": 7.25},
+        {"name": ["data_agent"], "elapsed_ms": True},
+        {"name": {"role": "report_agent"}, "elapsed_ms": -5},
+        {"name": "secret_role_should_not_echo", "elapsed_ms": "not-a-number"},
+        {"name": "report_agent"},
+        "not-a-dict",
+        {"name": "knowledge_agent", "elapsed_ms": 0.0, "call_id": "hidden-step-call",
+         "execution_key": "hidden-step-key", "evidence_id": "hidden-step-evidence"},
+    ]
+    report = _report(task_id="report-malformed-steps", agent_steps=steps)
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    captions = [item.value for item in app.caption]
+    assert [text for text in captions if text.startswith("Agent 步骤 ")] == [
+        "Agent 步骤 1 · 主管 · 12.50 ms",
+        "Agent 步骤 2 · 数据 · 30.00 ms",
+        "Agent 步骤 3 · 数据 · 7.25 ms",
+        "Agent 步骤 4 · 未知角色 · 耗时未知",
+        "Agent 步骤 5 · 未知角色 · 耗时未知",
+        "Agent 步骤 6 · 未知角色 · 耗时未知",
+        "Agent 步骤 7 · 报告 · 耗时未知",
+        "Agent 步骤 8 · 未知角色 · 耗时未知",
+        "Agent 步骤 9 · 知识 · 0.00 ms",
+    ]
+    assert "Agent 角色路径：主管 → 数据 → 数据 → 未知角色 → 未知角色 → 未知角色 → 报告 → 未知角色 → 知识" in captions
+    rendered = _rendered_text(app)
+    for hidden in (
+        "secret_role_should_not_echo",
+        "hidden-step-call",
+        "hidden-step-key",
+        "hidden-step-evidence",
+        "['data_agent']",
+        "{'role': 'report_agent'}",
+        "data_agent",
+        "report_agent",
+        "supervisor",
+        "knowledge_agent",
+    ):
+        assert hidden not in rendered
+
+    before = fake.requests.count(("POST", "/agent/tasks"))
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert fake.requests.count(("POST", "/agent/tasks")) == before == 1
+
+
+def test_apptest_agent_steps_history_switch_and_legacy_reports(monkeypatch):
+    legacy_report = _report(task_id="report-legacy")
+    legacy_report.pop("agent_steps")
+    runs = {
+        "thread-demo": [{
+            "run_id": "run-a",
+            "task": {"kind": "overview"},
+            "report": _report(
+                task_id="report-a",
+                agent_steps=[
+                    {"name": "supervisor", "elapsed_ms": 12.5},
+                    {"name": "data_agent", "elapsed_ms": 30.0},
+                ],
+            ),
+        }],
+        "thread-two": [{
+            "run_id": "run-b",
+            "task": {"kind": "overview"},
+            "report": _report(
+                task_id="report-b",
+                status="partial",
+                stop_reason="missing_evidence",
+                agent_steps=[
+                    {"name": "knowledge_agent", "elapsed_ms": 4.0},
+                    {"name": "report_agent", "elapsed_ms": 5.5},
+                ],
+            ),
+        }],
+        "thread-legacy": [{
+            "run_id": "run-c",
+            "task": {"kind": "overview"},
+            "report": legacy_report,
+        }],
+        "thread-empty": [{
+            "run_id": "run-d",
+            "task": {"kind": "overview"},
+            "report": _report(task_id="report-d", agent_steps=[]),
+        }],
+        "thread-bad": [{
+            "run_id": "run-e",
+            "task": {"kind": "overview"},
+            "report": _report(task_id="report-e", agent_steps="unexpected"),
+        }],
+    }
+    fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    assert not app.exception
+    assert not app.error
+
+    def step_lines():
+        return [item.value for item in app.caption if item.value.startswith("Agent 步骤 ")]
+
+    def captions():
+        return [item.value for item in app.caption]
+
+    assert step_lines() == [
+        "Agent 步骤 1 · 主管 · 12.50 ms",
+        "Agent 步骤 2 · 数据 · 30.00 ms",
+    ]
+    assert "Agent 角色路径：主管 → 数据" in captions()
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-two").run()
+    assert not app.exception
+    assert not app.error
+    assert step_lines() == [
+        "Agent 步骤 1 · 知识 · 4.00 ms",
+        "Agent 步骤 2 · 报告 · 5.50 ms",
+    ]
+    assert "Agent 角色路径：知识 → 报告" in captions()
+    assert not any("主管" in text for text in step_lines())
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-legacy").run()
+    assert not app.exception
+    assert not app.error
+    assert not any(text.startswith("Agent 步骤") for text in captions())
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-empty").run()
+    assert not app.exception
+    assert not app.error
+    assert step_lines() == []
+    assert "Agent 步骤：未记录" in captions()
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-bad").run()
+    assert not app.exception
+    assert not app.error
+    assert step_lines() == []
+    assert "Agent 步骤：未知" in captions()
+
+    assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
+    assert not any(method == "PUT" for method, _ in fake.requests)
