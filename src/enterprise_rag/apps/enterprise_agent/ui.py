@@ -762,6 +762,33 @@ def _memory_preview_rows(context_payload, loaded_payload, sections,
     return result
 
 
+def _memory_preview_links(rows) -> dict[tuple[str, int], list[int]]:
+    links: dict[tuple[str, int], list[int]] = {}
+    for return_index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict) or row.get("matched") is not True:
+            continue
+        tier = row.get("tier")
+        position = row.get("position")
+        if (
+            not isinstance(tier, str)
+            or tier not in MEMORY_TIERS
+            or row.get("tier_label") != MEMORY_TIERS[tier]
+            or not isinstance(position, int)
+            or isinstance(position, bool)
+            or position < 1
+        ):
+            continue
+        links.setdefault((tier, position), []).append(return_index)
+    return {
+        key: sorted(set(indices))
+        for key, indices in links.items()
+    }
+
+
+def _memory_preview_link_caption(indices: list[int]) -> str:
+    return f"本次示例召回第 {'、'.join(str(index) for index in indices)} 条"
+
+
 def _memory_relation_info(raw, status: str) -> dict:
     item = raw if isinstance(raw, dict) else {}
     return {
@@ -2304,22 +2331,30 @@ def _load_memory_preview(token: str, identity: str, thread: str | None,
     return state
 
 
-def _show_memory_preview(preview: dict, loaded_payload, sections, thread: str) -> None:
+def _show_memory_preview(preview: dict, loaded_payload, sections,
+                         thread: str) -> dict[tuple[str, int], list[int]]:
     error = preview.get("error")
     if error:
         if "未启用" in error:
             st.caption(error)
         else:
             st.warning(error)
-        return
+        return {}
     rows = _memory_preview_rows(preview.get("payload"), loaded_payload, sections, thread)
     if rows is None:
         st.caption("召回预览数据未知。")
-        return
+        return {}
+    matched_count = sum(1 for row in rows if row.get("matched") is True)
+    unmatched_count = len(rows) - matched_count
     st.caption(f"服务实际返回 {len(rows)} 条（按返回顺序展示）。")
+    st.caption(
+        f"返回项关联：已关联 {matched_count} 条，未关联 {unmatched_count} 条。"
+        "未关联仅表示未与当前已加载列表严格对应，不等于未召回，"
+        "也不代表进入历史载荷或模型采纳。"
+    )
     if not rows:
         st.caption("本次示例问题未召回记忆。")
-        return
+        return {}
     for index, row in enumerate(rows, start=1):
         if row["matched"]:
             st.caption(
@@ -2328,6 +2363,7 @@ def _show_memory_preview(preview: dict, loaded_payload, sections, thread: str) -
             )
         else:
             st.caption(f"第 {index} 条 · {row['tier_label']} · 未关联")
+    return _memory_preview_links(rows)
 
 
 def show_memory(
@@ -2383,6 +2419,7 @@ def show_memory(
         else:
             summary_parts.append(f"{MEMORY_TIERS[tier]} 未知")
     st.caption(" · ".join(summary_parts))
+    preview_links: dict[tuple[str, int], list[int]] = {}
     if _nonempty_str(thread) and role == "analyst":
         st.markdown("**示例问题记忆召回预览**")
         st.caption(f"示例问题：{MEMORY_PREVIEW_QUERY}")
@@ -2397,7 +2434,7 @@ def show_memory(
         if st.button(MEMORY_PREVIEW_BUTTON, key="memory-preview"):
             preview = _load_memory_preview(token, identity, thread, role)
         if preview is not None:
-            _show_memory_preview(preview, payload, sections, thread)
+            preview_links = _show_memory_preview(preview, payload, sections, thread)
     for tier in ("working", "episodic", "semantic"):
         label = MEMORY_TIERS[tier]
         section = sections[tier]
@@ -2421,6 +2458,8 @@ def show_memory(
             raw = raw_items[index - 1] if index - 1 < len(raw_items) else None
             with st.container(border=True):
                 st.markdown(f"**{row['tier_label']} {index}** · {row['status']}")
+                if links := preview_links.get((tier, index)):
+                    st.caption(_memory_preview_link_caption(links))
                 st.text(row["content"])
                 st.caption(f"来源：{row['source']} · 归属范围：{row['scope']}")
                 st.caption(f"有效期：{row['validity']} · 失效原因：{row['reason']}")

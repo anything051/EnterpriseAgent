@@ -2172,7 +2172,7 @@ def test_apptest_memory_preview_real_route_supersession_and_identity_isolation(p
     assert f"服务实际返回 {len(items)} 条（按返回顺序展示）。" in text
     positions = [text.index(line) for line in expected_lines]
     assert positions == sorted(positions)
-    assert "未关联" not in text
+    assert f"已关联 {len(items)} 条，未关联 0 条。" in text
 
     app.text_input[0].input(viewer).run()
     assert not app.exception and not app.error
