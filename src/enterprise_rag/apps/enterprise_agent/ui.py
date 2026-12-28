@@ -174,6 +174,10 @@ MEMORY_RELATION_CYCLE = "替代关系存在循环，已安全隐藏。"
 MEMORY_RELATION_EXPIRED = "已过期不等同于被替代，未展示替代关系。"
 MEMORY_STATE_KEY = "enterprise_memory"
 MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
+MEMORY_LOCATE_UNAVAILABLE_WARNING = (
+    "来源当前无法定位；未自动切换到其他记录，不推断记录已删除，"
+    "也不会自动重试或补取。"
+)
 MEMORY_PREVIEW_STATE_KEY = "enterprise_memory_preview"
 MEMORY_PREVIEW_GUARD_KEY = "enterprise_memory_preview_guard"
 MEMORY_PREVIEW_QUERY = "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
@@ -2487,6 +2491,7 @@ def show_memory(
                 if row["locatable"] and run_id is not None:
                     if st.button("定位来源运行", key=f"memory-locate-{tier}-{index}"):
                         st.session_state[MEMORY_PENDING_RUN_KEY] = {
+                            "identity": identity,
                             "thread": thread,
                             "run_id": run_id,
                         }
@@ -2566,6 +2571,22 @@ def _history_window_caption(count: int) -> str:
 
 def _history_evicted_key(thread_id: str) -> str:
     return f"{HISTORY_EVICTED_PREFIX}{thread_id}"
+
+
+def _history_run_key(thread_id: str) -> str:
+    return f"enterprise_run-{thread_id}"
+
+
+def _history_saved_run_key(thread_id: str) -> str:
+    return f"enterprise_run-saved-{thread_id}"
+
+
+def _remember_history_selection(thread_id: str | None) -> None:
+    if not _nonempty_str(thread_id):
+        return
+    selected = st.session_state.get(_history_run_key(thread_id))
+    if isinstance(selected, str) and selected:
+        st.session_state[_history_saved_run_key(thread_id)] = selected
 
 
 def show_sales_comparison(
@@ -2687,28 +2708,53 @@ def select_thread(token: str) -> str | None:
     ) if threads else None
 
 
+def _consume_memory_locate_intent(
+    identity: str, thread_id: str, run_ids: set[str],
+) -> tuple[str | None, bool]:
+    intent = st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
+    if not isinstance(intent, dict):
+        return None, False
+    if intent.get("identity") != identity or intent.get("thread") != thread_id:
+        return None, False
+    run_id = intent.get("run_id")
+    if _nonempty_str(run_id) and run_id in run_ids:
+        return run_id, False
+    return None, True
+
+
 def show_thread_runs(
     token: str, thread_id: str, runs: list[dict], pending: dict | None = None,
     *, identity: str = "", role: str = "",
 ) -> None:
+    by_id = {run["run_id"]: run for run in runs}
+    key = _history_run_key(thread_id)
+    saved_key = _history_saved_run_key(thread_id)
     if not runs:
+        _remember_history_selection(thread_id)
+        st.session_state.pop(key, None)
+        _, locate_failed = _consume_memory_locate_intent(identity, thread_id, set())
+        if locate_failed:
+            st.warning(MEMORY_LOCATE_UNAVAILABLE_WARNING)
         st.info("提交任务后查看报告、引用与工具调用记录。")
         return
-    by_id = {run["run_id"]: run for run in runs}
-    key = f"enterprise_run-{thread_id}"
+    saved_selection = st.session_state.pop(saved_key, None)
+    if saved_selection is not None and key not in st.session_state:
+        st.session_state[key] = saved_selection
     if new := st.session_state.pop("pending_run", None):
         if new in by_id:
             _clear_evidence_state()
             _clear_memory_state()
             st.session_state[key] = new
     located_memory = False
-    if pending_memory := st.session_state.pop(MEMORY_PENDING_RUN_KEY, None):
-        if (isinstance(pending_memory, dict)
-                and pending_memory.get("thread") == thread_id
-                and pending_memory.get("run_id") in by_id):
-            _clear_evidence_state()
-            st.session_state[key] = pending_memory["run_id"]
-            located_memory = True
+    locate_run_id, locate_failed = _consume_memory_locate_intent(
+        identity, thread_id, set(by_id),
+    )
+    if locate_run_id is not None:
+        _clear_evidence_state()
+        st.session_state[key] = locate_run_id
+        located_memory = True
+    elif locate_failed:
+        st.warning(MEMORY_LOCATE_UNAVAILABLE_WARNING)
     if pending is not None and pending.get("run_id") in by_id:
         pending_run = pending["run_id"]
         if not located_memory and st.session_state.get(key) != pending_run:
@@ -2796,6 +2842,7 @@ def main() -> None:
         if "访问令牌无效" in message or "无权" in message:
             _clear_identity_state()
         else:
+            _remember_history_selection(thread)
             _clear_memory_state()
         st.error(message)
         pending = _pending_submit_for(identity, thread) if threaded else None
@@ -2810,6 +2857,8 @@ def main() -> None:
         expected_run_id = pending_existed.get("run_id") if pending_existed is not None else None
         valid_runs = _valid_run_rows(runs, expected_run_id=expected_run_id)
         if valid_runs is None:
+            _remember_history_selection(thread)
+            st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
             message = "服务端运行记录格式无法确认，提交结果仍不确定。"
             st.error(message)
             pending = _pending_submit_for(identity, thread)
@@ -2880,9 +2929,14 @@ def main() -> None:
                     show_thread_runs(
                         token, thread, runs, pending=pending, identity=identity, role=role,
                     )
+                else:
+                    _remember_history_selection(thread)
+                    st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
             elif result := st.session_state.get("enterprise_report"):
+                st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
                 show_report(token, result, scope="single")
             else:
+                st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
                 st.info("提交任务后查看报告、引用与工具调用记录。")
         except UIError as error:
             st.error(str(error))
