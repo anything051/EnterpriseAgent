@@ -169,6 +169,10 @@ MEMORY_RELATION_CYCLE = "替代关系存在循环，已安全隐藏。"
 MEMORY_RELATION_EXPIRED = "已过期不等同于被替代，未展示替代关系。"
 MEMORY_STATE_KEY = "enterprise_memory"
 MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
+MEMORY_PREVIEW_STATE_KEY = "enterprise_memory_preview"
+MEMORY_PREVIEW_QUERY = "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
+MEMORY_PREVIEW_LIMIT = 8
+MEMORY_PREVIEW_BUTTON = "预览示例问题的记忆召回"
 PENDING_SUBMIT_KEY = "enterprise_pending_submit"
 SALES_COMPARISON_PREFIX = "sales-comparison-"
 SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
@@ -651,6 +655,60 @@ def _memory_row(
 
 def _memory_identifier(value) -> str | None:
     return value if _nonempty_str(value) else None
+
+
+def _memory_preview_rows(context_payload, loaded_payload, sections,
+                         current_thread: str | None) -> list[dict] | None:
+    raw_items = context_payload.get("items") if isinstance(context_payload, dict) else None
+    if not isinstance(raw_items, list):
+        return None
+    visible: dict[tuple[str, str], list[tuple[dict, dict, int]]] = {}
+    for tier in ("working", "episodic", "semantic"):
+        section = sections.get(tier) if isinstance(sections, dict) else None
+        rows = section.get("items") if isinstance(section, dict) else None
+        raw_loaded = _memory_raw_items(loaded_payload, tier, current_thread)
+        if not isinstance(rows, list) or not isinstance(raw_loaded, list):
+            continue
+        for index, (raw, row) in enumerate(zip(raw_loaded, rows), start=1):
+            if not isinstance(raw, dict) or not isinstance(row, dict):
+                continue
+            memory_id = _memory_identifier(raw.get("memory_id"))
+            if memory_id is None:
+                continue
+            visible.setdefault((tier, memory_id), []).append((raw, row, index))
+    result = []
+    for raw in raw_items:
+        item = raw if isinstance(raw, dict) else {}
+        tier = item.get("tier")
+        if not isinstance(tier, str) or tier not in MEMORY_TIERS:
+            result.append({
+                "tier": None,
+                "tier_label": "层级未知",
+                "matched": False,
+                "position": None,
+            })
+            continue
+        memory_id = _memory_identifier(item.get("memory_id"))
+        candidates = visible.get((tier, memory_id), []) if memory_id is not None else []
+        position = None
+        if len(candidates) == 1:
+            loaded_raw, loaded_row, index = candidates[0]
+            returned_content = item.get("content")
+            loaded_content = loaded_raw.get("content")
+            if (
+                loaded_row.get("status") == MEMORY_STATUS_VALID
+                and isinstance(returned_content, str)
+                and isinstance(loaded_content, str)
+                and returned_content == loaded_content
+            ):
+                position = index
+        result.append({
+            "tier": tier,
+            "tier_label": MEMORY_TIERS[tier],
+            "matched": position is not None,
+            "position": position,
+        })
+    return result
 
 
 def _memory_relation_info(raw, status: str) -> dict:
@@ -1606,6 +1664,7 @@ def _clear_evidence_state() -> None:
 def _clear_memory_state() -> None:
     st.session_state.pop(MEMORY_STATE_KEY, None)
     st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
+    st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
 
 
 def _clear_identity_state() -> None:
@@ -1853,6 +1912,28 @@ def _memory_state_matches(state, identity: str, thread: str | None) -> bool:
     )
 
 
+def _memory_preview_state_matches(state, identity: str, thread: str | None) -> bool:
+    return (
+        isinstance(state, dict)
+        and state.get("identity") == identity
+        and state.get("thread") == thread
+        and state.get("loaded") is True
+    )
+
+
+def _memory_preview_error_message(error: Exception) -> str:
+    message = str(error)
+    if "无权" in message or "HTTP 403" in message:
+        return "召回预览失败：当前角色无权查看记忆。"
+    if "访问令牌无效" in message or "HTTP 401" in message:
+        return "召回预览失败：访问令牌无效。"
+    if "暂时无法连接" in message or "超时" in message or "timed out" in message.lower():
+        return "召回预览失败：记忆服务暂不可用。"
+    if "HTTP 404" in message:
+        return "记忆召回预览未启用或不可用。"
+    return "召回预览失败，未取得预览结果。"
+
+
 def _load_memory(token: str, identity: str, thread: str | None) -> dict:
     _clear_memory_state()
     state = {"identity": identity, "thread": thread, "loaded": True, "payload": None, "error": None}
@@ -1870,6 +1951,57 @@ def _load_memory(token: str, identity: str, thread: str | None) -> dict:
             state["error"] = "记忆数据未知。"
     st.session_state[MEMORY_STATE_KEY] = state
     return state
+
+
+def _load_memory_preview(token: str, identity: str, thread: str | None) -> dict:
+    st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
+    state = {"identity": identity, "thread": thread, "loaded": True, "payload": None, "error": None}
+    if not _nonempty_str(thread):
+        state["error"] = "记忆召回预览仅在当前线程可用。"
+        st.session_state[MEMORY_PREVIEW_STATE_KEY] = state
+        return state
+    params = {
+        "query": MEMORY_PREVIEW_QUERY,
+        "thread_id": thread,
+        "limit": MEMORY_PREVIEW_LIMIT,
+    }
+    try:
+        payload = request(token, "GET", "/agent/memories/context", params=params)
+    except Exception as error:
+        state["error"] = _memory_preview_error_message(error)
+    else:
+        if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+            state["payload"] = payload
+        else:
+            state["error"] = "召回预览数据未知。"
+    st.session_state[MEMORY_PREVIEW_STATE_KEY] = state
+    return state
+
+
+def _show_memory_preview(preview: dict, loaded_payload, sections, thread: str) -> None:
+    error = preview.get("error")
+    if error:
+        if "未启用" in error:
+            st.caption(error)
+        else:
+            st.warning(error)
+        return
+    rows = _memory_preview_rows(preview.get("payload"), loaded_payload, sections, thread)
+    if rows is None:
+        st.caption("召回预览数据未知。")
+        return
+    st.caption(f"服务实际返回 {len(rows)} 条（按返回顺序展示）。")
+    if not rows:
+        st.caption("本次示例问题未召回记忆。")
+        return
+    for index, row in enumerate(rows, start=1):
+        if row["matched"]:
+            st.caption(
+                f"第 {index} 条 · {row['tier_label']} · "
+                f"对应已加载列表第 {row['position']} 条"
+            )
+        else:
+            st.caption(f"第 {index} 条 · {row['tier_label']} · 未关联")
 
 
 def show_memory(
@@ -1920,6 +2052,23 @@ def show_memory(
         else:
             summary_parts.append(f"{MEMORY_TIERS[tier]} 未知")
     st.caption(" · ".join(summary_parts))
+    if _nonempty_str(thread):
+        st.markdown("**示例问题记忆召回预览**")
+        st.caption(f"示例问题：{MEMORY_PREVIEW_QUERY}")
+        st.caption(
+            "仅演示示例问题的记忆召回，不代表本次任务实际载荷或模型采纳；"
+            "不写入，也不触发模型或业务执行。"
+        )
+        preview = st.session_state.get(MEMORY_PREVIEW_STATE_KEY)
+        if not _memory_preview_state_matches(preview, identity, thread):
+            st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
+            preview = None
+        st.button(
+            MEMORY_PREVIEW_BUTTON, key="memory-preview", on_click=_load_memory_preview,
+            args=(token, identity, thread),
+        )
+        if preview is not None:
+            _show_memory_preview(preview, payload, sections, thread)
     for tier in ("working", "episodic", "semantic"):
         label = MEMORY_TIERS[tier]
         section = sections[tier]

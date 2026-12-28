@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
 import json
 from pathlib import Path
 
+from fastapi.testclient import TestClient
 import httpx
 import pytest
 
 from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
 from enterprise_rag.apps.enterprise_agent.memory import MemoryService, SQLiteMemoryStore
+from test_memory_context_path import (
+    QUERY as EA044_QUERY,
+    _create_thread,
+    _seed,
+)
+from test_workbench_api import (
+    ANALYST_TOKEN as E2E_ANALYST_TOKEN,
+    VIEWER_TOKEN as E2E_VIEWER_TOKEN,
+    WorkbenchHarness,
+    _FakeRedisFactory,
+    _select as _e2e_select,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "src/enterprise_rag/apps/enterprise_agent/ui.py"
@@ -224,7 +237,8 @@ class FakeWorkbenchAPI:
 
     def __init__(self, *, threads_enabled: bool = False, runs: dict | None = None,
                  memories: dict | None = None, memory_errors: dict | None = None,
-                 next_report: dict | None = None):
+                 next_report: dict | None = None, contexts: dict | None = None,
+                 context_errors: dict | None = None):
         self.threads_enabled = threads_enabled
         if runs is None:
             runs = {
@@ -241,9 +255,12 @@ class FakeWorkbenchAPI:
         }
         self.memories = dict(memories or {})
         self.memory_errors = dict(memory_errors or {})
+        self.contexts = dict(contexts or {})
+        self.context_errors = dict(context_errors or {})
         self.next_report = next_report if next_report is not None else _report("report-new")
         self.requests: list[tuple[str, str]] = []
         self.memory_requests: list[dict] = []
+        self.context_requests: list[dict] = []
 
     def _token(self, headers: dict) -> str:
         return str(headers.get("Authorization", "")).removeprefix("Bearer ")
@@ -276,6 +293,20 @@ class FakeWorkbenchAPI:
             return httpx.Response(200, json={"role": role, "threads_enabled": self.threads_enabled})
         if role is None:
             return httpx.Response(401, json={})
+        if path == "/agent/memories/context" and method == "GET":
+            params = dict(kwargs.get("params") or {})
+            self.context_requests.append({"token": token, "params": params})
+            outcome = self.context_errors.get(token)
+            if isinstance(outcome, Exception):
+                raise outcome
+            if isinstance(outcome, int):
+                return httpx.Response(outcome, json={})
+            payload = self.contexts.get(token, {
+                "query": params.get("query", ""), "items": [], "rendered": "",
+            })
+            if callable(payload):
+                payload = payload(params)
+            return httpx.Response(200, json=payload)
         if path == "/agent/memories" and method == "GET":
             params = dict(kwargs.get("params") or {})
             self.memory_requests.append({"token": token, "params": params})
@@ -308,6 +339,8 @@ class FakeWorkbenchAPI:
                     "task": {"kind": "overview"},
                     "report": self.next_report,
                 })
+                return httpx.Response(200, json={})
+            if method == "POST" and len(parts) == 6 and parts[5] == "resume":
                 return httpx.Response(200, json={})
         if path == "/agent/tasks" and method == "POST":
             return httpx.Response(200, json=self.next_report)
@@ -1439,3 +1472,568 @@ def test_apptest_composite_memory_relations_hide_both_ends_and_keep_legal_chain(
         assert hidden not in text
     assert len(fake.memory_requests) == 1
     _assert_no_memory_writes(fake)
+
+
+def test_memory_preview_rows_preserve_order_and_require_unique_valid_same_tier_match():
+    now = datetime(2026, 6, 2, tzinfo=timezone.utc)
+    loaded = {
+        "working": [
+            _memory_item("working", "工作一", memory_id="hidden-w1", thread_id="thread-a"),
+            _memory_item("working", "工作二", memory_id="hidden-w2", thread_id="thread-a"),
+            _memory_item("working", "乙线程工作", memory_id="hidden-w3", thread_id="thread-b"),
+        ],
+        "episodic": [
+            _memory_item("episodic", "情景一", memory_id="hidden-e1"),
+            _memory_item("episodic", "重复情景", memory_id="hidden-dup"),
+            _memory_item("episodic", "重复情景", memory_id="hidden-dup"),
+            _memory_item(
+                "episodic", "失效情景", memory_id="hidden-old",
+                active=False, invalidation_reason="superseded",
+            ),
+            _memory_item(
+                "episodic", "过期情景", memory_id="hidden-expired",
+                active=True, valid_until="2026-05-01T00:00:00+00:00",
+            ),
+        ],
+        "semantic": [
+            _semantic_item("hidden-s1", "语义一"),
+            _semantic_item("hidden-s2", "语义二"),
+            _semantic_item("hidden-s-other", "其他线程语义"),
+        ],
+    }
+    sections = workbench_ui.memory_sections(loaded, current_thread="thread-a", now=now)
+    context_payload = {
+        "query": EA044_QUERY,
+        "rendered": "rendered-secret",
+        "token": "token-secret",
+        "items": [
+            {"tier": "episodic", "memory_id": "hidden-e1", "content": "情景一"},
+            {"tier": "working", "memory_id": "hidden-w1", "content": "工作一"},
+            {"tier": "semantic", "memory_id": "hidden-s1", "content": "语义一"},
+            {"tier": "episodic", "memory_id": "hidden-dup", "content": "重复情景"},
+            {"tier": "episodic", "memory_id": "hidden-old", "content": "失效情景"},
+            {"tier": "episodic", "memory_id": "hidden-expired", "content": "过期情景"},
+            {"tier": "semantic", "memory_id": "hidden-s2", "content": "内容不一致"},
+            {"tier": "semantic", "memory_id": "hidden-w1", "content": "工作一"},
+            {"tier": "working", "memory_id": "hidden-w3", "content": "乙线程工作"},
+            {"tier": "other", "memory_id": "hidden-other", "content": "未知层级"},
+            "not-a-dict",
+            {"tier": "semantic", "memory_id": "hidden-s-other", "content": "其他线程语义"},
+        ],
+    }
+    rows = workbench_ui._memory_preview_rows(
+        context_payload, loaded, sections, "thread-a",
+    )
+    assert rows == [
+        {"tier": "episodic", "tier_label": "情景记忆", "matched": True, "position": 1},
+        {"tier": "working", "tier_label": "工作记忆", "matched": True, "position": 1},
+        {"tier": "semantic", "tier_label": "语义记忆", "matched": True, "position": 1},
+        {"tier": "episodic", "tier_label": "情景记忆", "matched": False, "position": None},
+        {"tier": "episodic", "tier_label": "情景记忆", "matched": False, "position": None},
+        {"tier": "episodic", "tier_label": "情景记忆", "matched": False, "position": None},
+        {"tier": "semantic", "tier_label": "语义记忆", "matched": False, "position": None},
+        {"tier": "semantic", "tier_label": "语义记忆", "matched": False, "position": None},
+        {"tier": "working", "tier_label": "工作记忆", "matched": False, "position": None},
+        {"tier": None, "tier_label": "层级未知", "matched": False, "position": None},
+        {"tier": None, "tier_label": "层级未知", "matched": False, "position": None},
+        {"tier": "semantic", "tier_label": "语义记忆", "matched": True, "position": 3},
+    ]
+    serialized = repr(rows)
+    for hidden in (
+        "hidden-e1", "hidden-w1", "hidden-dup", "hidden-old", "hidden-expired",
+        "hidden-s1", "hidden-s2", "hidden-other", "rendered-secret", "token-secret",
+        "情景一", "工作一", "语义一",
+    ):
+        assert hidden not in serialized
+    assert workbench_ui._memory_preview_rows(
+        {"items": "not-a-list"}, loaded, sections, "thread-a",
+    ) is None
+    assert workbench_ui._memory_preview_rows(
+        {"items": [{"tier": ["bad"], "memory_id": "x", "content": "x"}]},
+        loaded, sections, "thread-a",
+    ) == [{"tier": None, "tier_label": "层级未知", "matched": False, "position": None}]
+
+
+def test_apptest_memory_preview_explicit_click_order_limit_and_invalidation(monkeypatch):
+    loaded = {
+        "working": [_memory_item(
+            "working", "工作一", memory_id="hidden-w1", thread_id="thread-a", run_id="run-a1",
+        )],
+        "episodic": [
+            _memory_item(
+                "episodic", "情景一", memory_id="hidden-e1", thread_id="thread-a", run_id="run-a1",
+            ),
+            _memory_item(
+                "episodic", "情景二", memory_id="hidden-e2",
+                thread_id="thread-other", run_id="run-other",
+            ),
+        ],
+        "semantic": [_semantic_item("hidden-s1", "语义一")],
+    }
+    context_payload = {
+        "query": EA044_QUERY,
+        "rendered": "ctx-rendered-secret",
+        "token": "ctx-token-secret",
+        "items": [
+            {"tier": "episodic", "memory_id": "hidden-e2", "content": "情景二"},
+            {"tier": "working", "memory_id": "hidden-w1", "content": "工作一"},
+            {"tier": "semantic", "memory_id": "hidden-s1", "content": "语义一"},
+            {"tier": "episodic", "memory_id": "hidden-e1", "content": "情景一"},
+        ],
+    }
+    viewer_loaded = {
+        "working": [], "episodic": [],
+        "semantic": [_semantic_item("hidden-v1", "查阅员语义")],
+    }
+    viewer_context = {
+        "query": EA044_QUERY,
+        "rendered": "viewer-rendered-secret",
+        "items": [{"tier": "semantic", "memory_id": "hidden-v1", "content": "查阅员语义"}],
+    }
+    runs = {
+        "thread-a": [{
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+        }],
+        "thread-b": [{
+            "run_id": "run-b1", "task": {"kind": "policy"}, "report": _report("report-b1"),
+        }],
+    }
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True, runs=runs,
+        memories={ANALYST_TOKEN: loaded, VIEWER_TOKEN: viewer_loaded},
+        contexts={ANALYST_TOKEN: context_payload, VIEWER_TOKEN: viewer_context},
+    )
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, ANALYST_TOKEN)
+    assert not app.exception and not app.error
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-a").run()
+    assert workbench_ui.MEMORY_PREVIEW_QUERY == EA044_QUERY
+    assert fake.context_requests == []
+    _click(app, "加载记忆")
+    assert fake.context_requests == []
+    assert workbench_ui.MEMORY_PREVIEW_BUTTON in [button.label for button in app.button]
+    assert f"示例问题：{EA044_QUERY}" in _all_text(app)
+
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    assert fake.context_requests == [{
+        "token": ANALYST_TOKEN,
+        "params": {"query": EA044_QUERY, "thread_id": "thread-a", "limit": 8},
+    }]
+    text = _all_text(app)
+    assert "服务实际返回 4 条（按返回顺序展示）。" in text
+    expected_lines = [
+        "第 1 条 · 情景记忆 · 对应已加载列表第 2 条",
+        "第 2 条 · 工作记忆 · 对应已加载列表第 1 条",
+        "第 3 条 · 语义记忆 · 对应已加载列表第 1 条",
+        "第 4 条 · 情景记忆 · 对应已加载列表第 1 条",
+    ]
+    positions = [text.index(line) for line in expected_lines]
+    assert positions == sorted(positions)
+    for line in expected_lines:
+        for content in ("工作一", "情景一", "情景二", "语义一"):
+            assert content not in line
+    for hidden in (
+        "ctx-rendered-secret", "ctx-token-secret",
+        "hidden-w1", "hidden-e1", "hidden-e2", "hidden-s1",
+    ):
+        assert hidden not in text
+
+    app.run()
+    app.run()
+    assert len(fake.context_requests) == 1
+    assert len(fake.memory_requests) == 1
+    assert "服务实际返回 4 条（按返回顺序展示）。" in _all_text(app)
+
+    _click(app, "刷新记忆")
+    assert len(fake.memory_requests) == 2
+    assert len(fake.context_requests) == 1
+    assert "服务实际返回 4 条（按返回顺序展示）。" not in _all_text(app)
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert len(fake.context_requests) == 2
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-b").run()
+    assert len(fake.context_requests) == 2
+    assert "服务实际返回 4 条（按返回顺序展示）。" not in _all_text(app)
+    assert "加载记忆" in [button.label for button in app.button]
+
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert len(fake.context_requests) == 3
+    assert "未关联" in _all_text(app)
+
+    app.text_input[0].input(VIEWER_TOKEN).run()
+    assert not app.exception and not app.error
+    assert len(fake.context_requests) == 3
+    assert "服务实际返回 4 条（按返回顺序展示）。" not in _all_text(app)
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert len(fake.context_requests) == 4
+    assert fake.context_requests[-1]["token"] == VIEWER_TOKEN
+    assert fake.context_requests[-1]["params"] == {
+        "query": EA044_QUERY, "thread_id": "thread-a", "limit": 8,
+    }
+    text = _all_text(app)
+    assert "第 1 条 · 语义记忆 · 对应已加载列表第 1 条" in text
+    assert "工作一" not in text and "情景一" not in text
+    _assert_no_memory_writes(fake)
+    assert not any(
+        method != "GET" and (path.startswith("/agent/tasks") or "/runs" in path)
+        for method, path in fake.requests
+    )
+
+
+def test_apptest_memory_preview_empty_failure_permission_and_invalid_payload_degrade(monkeypatch):
+    loaded = {
+        "working": [], "episodic": [],
+        "semantic": [_semantic_item("hidden-s1", "语义一")],
+    }
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        memories={ANALYST_TOKEN: loaded},
+        contexts={ANALYST_TOKEN: {"query": EA044_QUERY, "items": []}},
+    )
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, ANALYST_TOKEN)
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    assert len(fake.context_requests) == 1
+    text = _all_text(app)
+    assert "服务实际返回 0 条（按返回顺序展示）。" in text
+    assert "本次示例问题未召回记忆。" in text
+
+    fake.context_errors[ANALYST_TOKEN] = 500
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert len(fake.context_requests) == 2
+    text = _all_text(app)
+    assert "召回预览失败，未取得预览结果。" in text
+    assert "本次示例问题未召回记忆。" not in text
+    assert "HTTP 500" not in text
+
+    fake.context_errors[ANALYST_TOKEN] = httpx.ReadTimeout("raw-timeout-secret")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    text = _all_text(app)
+    assert "召回预览失败：记忆服务暂不可用。" in text
+    assert "raw-timeout-secret" not in text
+    assert "召回预览失败，未取得预览结果。" not in text
+
+    fake.context_errors[ANALYST_TOKEN] = 403
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    text = _all_text(app)
+    assert "召回预览失败：当前角色无权查看记忆。" in text
+    assert "记忆服务暂不可用" not in text
+    assert "语义一" in text
+
+    fake.context_errors.pop(ANALYST_TOKEN, None)
+    fake.contexts[ANALYST_TOKEN] = {"items": "bad"}
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    text = _all_text(app)
+    assert "召回预览数据未知。" in text
+    assert "当前角色无权查看记忆" not in text
+
+    fake.contexts[ANALYST_TOKEN] = {
+        "items": [{
+            "tier": "episodic", "memory_id": "not-loaded", "content": "不应输出",
+        }],
+    }
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    text = _all_text(app)
+    assert "服务实际返回 1 条（按返回顺序展示）。" in text
+    assert "第 1 条 · 情景记忆 · 未关联" in text
+    assert "不应输出" not in text and "not-loaded" not in text
+    _assert_no_memory_writes(fake)
+
+
+def test_apptest_memory_preview_cleared_on_submit_and_resume(monkeypatch):
+    def memory_for(params: dict) -> dict:
+        return {
+            "working": [], "episodic": [_memory_item(
+                "episodic", "共享情景", memory_id="hidden-shared",
+                thread_id="thread-other", run_id="run-other",
+            )], "semantic": [],
+        }
+
+    context = {
+        "query": EA044_QUERY,
+        "items": [{"tier": "episodic", "memory_id": "hidden-shared", "content": "共享情景"}],
+    }
+    runs = {
+        "thread-a": [{
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+        }],
+        "thread-b": [{
+            "run_id": "run-b1", "task": {"kind": "overview"}, "report": None,
+        }],
+    }
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True, runs=runs,
+        memories={ANALYST_TOKEN: memory_for}, contexts={ANALYST_TOKEN: context},
+    )
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, ANALYST_TOKEN)
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-a").run()
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert len(fake.context_requests) == 1
+    assert "服务实际返回 1 条（按返回顺序展示）。" in _all_text(app)
+
+    _click(app, "生成报告")
+    assert not app.exception and not app.error
+    assert len(fake.context_requests) == 1
+    assert "服务实际返回 1 条（按返回顺序展示）。" not in _all_text(app)
+    assert "加载记忆" in [button.label for button in app.button]
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-b").run()
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert len(fake.context_requests) == 2
+    assert "服务实际返回 1 条（按返回顺序展示）。" in _all_text(app)
+    _click(app, "继续任务")
+    assert not app.exception and not app.error
+    assert len(fake.context_requests) == 2
+    assert "服务实际返回 1 条（按返回顺序展示）。" not in _all_text(app)
+    assert "加载记忆" in [button.label for button in app.button]
+    assert any(
+        method == "POST" and path.endswith("/resume") for method, path in fake.requests
+    )
+    _assert_no_memory_writes(fake)
+
+
+@pytest.fixture
+def preview_harness(monkeypatch, tmp_path):
+    pytest.importorskip("langgraph.graph")
+    import enterprise_rag.api.main as main_module
+
+    monkeypatch.setattr(main_module, "Redis", _FakeRedisFactory)
+    h = WorkbenchHarness(monkeypatch)
+    h.memory_store.close()
+    h.memory_store = SQLiteMemoryStore(tmp_path / "ea059_preview.sqlite3")
+    app = h.build_app()
+    with TestClient(app) as client:
+        h.client = client
+        original = httpx.Client.request
+        monkeypatch.setattr(httpx.Client, "request", h.redirect(original))
+        try:
+            yield h
+        finally:
+            h.memory_store.close()
+
+
+def _auth_header(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _open_preview_app(h, token: str, thread_id: str):
+    app = h.open_app()
+    app.text_input[0].input(token).run()
+    assert not app.exception and not app.error
+    _e2e_select(app, "当前会话", thread_id)
+    return app
+
+
+def test_apptest_memory_preview_real_route_order_limit_and_request_counts(preview_harness):
+    h = preview_harness
+    client = h.client
+    token = E2E_ANALYST_TOKEN
+    thread_id = _create_thread(client, token)
+    base = datetime(2026, 6, 1, 9, tzinfo=timezone.utc)
+    for index in range(12):
+        _seed(
+            client, token,
+            thread_id=f"preview_order_thread_{index}",
+            run_id=f"preview_order_run_{index}",
+            messages=[{"role": "user", "content": "仓库盘点差异登记时限是 24 小时。"}],
+            occurred_at=(base + timedelta(days=index)).isoformat(),
+        )
+    response = client.get(
+        "/agent/memories/context", headers=_auth_header(token),
+        params={"query": EA044_QUERY, "thread_id": thread_id, "limit": 8},
+    )
+    assert response.status_code == 200, response.text
+    expected = response.json()["items"]
+    assert len(expected) == 8
+    assert [item["tier"] for item in expected] == ["episodic"] * 8
+    assert [item["score"] for item in expected] == sorted(
+        [item["score"] for item in expected], reverse=True,
+    )
+
+    app = _open_preview_app(h, token, thread_id)
+    assert h.requests("GET", "/agent/memories/context") == []
+    _click(app, "加载记忆")
+    assert h.requests("GET", "/agent/memories/context") == []
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    context_requests = h.requests("GET", "/agent/memories/context")
+    assert len(context_requests) == 1
+    assert context_requests[0]["params"] == {
+        "query": EA044_QUERY, "thread_id": thread_id, "limit": 8,
+    }
+    text = _all_text(app)
+    assert "服务实际返回 8 条（按返回顺序展示）。" in text
+    expected_lines = [
+        f"第 {index} 条 · 情景记忆 · 对应已加载列表第 {index} 条"
+        for index in range(1, 9)
+    ]
+    positions = [text.index(line) for line in expected_lines]
+    assert positions == sorted(positions)
+
+    app.run()
+    app.run()
+    assert len(h.requests("GET", "/agent/memories/context")) == 1
+    assert len(h.requests("GET", "/agent/memories")) == 1
+    assert not any(
+        entry["method"] != "GET" and (
+            entry["path"].startswith("/agent/memories")
+            or entry["path"].startswith("/agent/tasks")
+            or "/runs" in entry["path"]
+        )
+        for entry in h.http_log
+    )
+
+
+def test_apptest_memory_preview_real_route_supersession_and_identity_isolation(preview_harness):
+    h = preview_harness
+    client = h.client
+    analyst = E2E_ANALYST_TOKEN
+    viewer = E2E_VIEWER_TOKEN
+    thread_id = _create_thread(client, analyst)
+    _seed(
+        client, analyst,
+        thread_id="preview_sem_thread", run_id="preview_sem_run",
+        messages=[{"role": "user", "content": "保存设置。"}],
+        occurred_at="2026-06-10T09:00:00+00:00",
+        facts=[{
+            "kind": "fact", "fact_key": "fact:safety_stock",
+            "content": "A100 安全库存为 10 件", "confidence": 0.9,
+        }],
+    )
+    old = _seed(
+        client, analyst,
+        thread_id="preview_duty_thread", run_id="preview_duty_run_1",
+        messages=[{"role": "user", "content": "保存值班负责人。"}],
+        occurred_at="2026-06-11T09:00:00+00:00",
+        facts=[{
+            "kind": "fact", "fact_key": "fact:duty_owner",
+            "content": "仓库值班负责人是张敏", "confidence": 0.9,
+        }],
+    )
+    new = _seed(
+        client, analyst,
+        thread_id="preview_duty_thread", run_id="preview_duty_run_2",
+        messages=[{"role": "user", "content": "保存值班负责人。"}],
+        occurred_at="2026-06-12T09:00:00+00:00",
+        facts=[{
+            "kind": "fact", "fact_key": "fact:duty_owner",
+            "content": "仓库值班负责人是李雷", "confidence": 0.9,
+        }],
+    )
+    assert new["superseded"][0]["memory_id"] == old["semantic"][0]["memory_id"]
+    viewer_seed = _seed(
+        client, viewer,
+        thread_id="preview_viewer_thread", run_id="preview_viewer_run",
+        messages=[{"role": "user", "content": "仓库盘点差异登记时限是 24 小时。"}],
+        occurred_at="2026-06-13T09:00:00+00:00",
+    )
+    viewer_thread_id = _create_thread(client, viewer)
+    snapshot = client.get(
+        "/agent/memories", headers=_auth_header(analyst),
+        params={"include_inactive": "true", "thread_id": thread_id, "limit": 200},
+    ).json()
+    response = client.get(
+        "/agent/memories/context", headers=_auth_header(analyst),
+        params={"query": EA044_QUERY, "thread_id": thread_id, "limit": 8},
+    )
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert items
+    ids = [item["memory_id"] for item in items]
+    assert old["semantic"][0]["memory_id"] not in ids
+    assert old["episodic"]["memory_id"] not in ids
+    assert new["semantic"][0]["memory_id"] in ids
+    assert viewer_seed["episodic"]["memory_id"] not in ids
+    assert [item["score"] for item in items] == sorted(
+        [item["score"] for item in items], reverse=True,
+    )
+    snapshot_positions = {}
+    for tier in ("working", "episodic", "semantic"):
+        snapshot_positions[tier] = {
+            item["memory_id"]: index
+            for index, item in enumerate(snapshot[tier], start=1)
+        }
+    expected_lines = []
+    for index, item in enumerate(items, start=1):
+        position = snapshot_positions[item["tier"]][item["memory_id"]]
+        expected_lines.append(
+            f"第 {index} 条 · {workbench_ui.MEMORY_TIERS[item['tier']]} · "
+            f"对应已加载列表第 {position} 条"
+        )
+
+    app = _open_preview_app(h, analyst, thread_id)
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    assert len(h.requests("GET", "/agent/memories/context")) == 1
+    text = _all_text(app)
+    assert f"服务实际返回 {len(items)} 条（按返回顺序展示）。" in text
+    positions = [text.index(line) for line in expected_lines]
+    assert positions == sorted(positions)
+    assert "未关联" not in text
+
+    app.text_input[0].input(viewer).run()
+    assert not app.exception and not app.error
+    assert len(h.requests("GET", "/agent/memories/context")) == 1
+    assert "服务实际返回" not in _all_text(app)
+    _e2e_select(app, "当前会话", viewer_thread_id)
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    assert len(h.requests("GET", "/agent/memories/context")) == 2
+    viewer_context = client.get(
+        "/agent/memories/context", headers=_auth_header(viewer),
+        params={"query": EA044_QUERY, "thread_id": viewer_thread_id, "limit": 8},
+    ).json()["items"]
+    assert viewer_seed["episodic"]["memory_id"] in {
+        item["memory_id"] for item in viewer_context
+    }
+    assert "A100 安全库存为 10 件" not in _all_text(app)
+    assert "仓库值班负责人是李雷" not in _all_text(app)
+    app.run()
+    assert len(h.requests("GET", "/agent/memories/context")) == 2
+    assert not any(
+        entry["method"] != "GET" and (
+            entry["path"].startswith("/agent/memories")
+            or entry["path"].startswith("/agent/tasks")
+            or "/runs" in entry["path"]
+        )
+        for entry in h.http_log
+    )
+
+
+def test_apptest_memory_preview_real_route_no_match(preview_harness):
+    h = preview_harness
+    client = h.client
+    token = E2E_ANALYST_TOKEN
+    thread_id = _create_thread(client, token)
+    _seed(
+        client, token,
+        thread_id="preview_unrelated_thread", run_id="preview_unrelated_run",
+        messages=[{"role": "user", "content": "周末计划去徒步旅行并拍摄风景。"}],
+        occurred_at="2026-06-01T09:00:00+00:00",
+    )
+    response = client.get(
+        "/agent/memories/context", headers=_auth_header(token),
+        params={"query": EA044_QUERY, "thread_id": thread_id, "limit": 8},
+    )
+    assert response.status_code == 200 and response.json()["items"] == []
+
+    app = _open_preview_app(h, token, thread_id)
+    _click(app, "加载记忆")
+    _click(app, workbench_ui.MEMORY_PREVIEW_BUTTON)
+    assert not app.exception and not app.error
+    assert len(h.requests("GET", "/agent/memories/context")) == 1
+    text = _all_text(app)
+    assert "服务实际返回 0 条（按返回顺序展示）。" in text
+    assert "本次示例问题未召回记忆。" in text
+    assert "对应已加载列表" not in text
