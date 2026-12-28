@@ -1545,11 +1545,11 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
         return
     counts = {label: sum(1 for row in rows if row["status"] == label) for label in TOOL_STATUS_NAMES.values()}
     unknown = sum(1 for row in rows if row["status"] not in TOOL_STATUS_NAMES.values())
-    summary = f"共 {len(rows)} 次调用 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
+    summary = f"共 {len(rows)} 条审计记录 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
     if unknown:
         summary += f" · 未知 {unknown}"
     reused_count = sum(1 for row in rows if row["reused"])
-    summary += f" · 复用 {reused_count} 条"
+    summary += f" · 其中已确认复用 {reused_count} 条"
     st.caption(summary)
     key_hash = sha256(f"{scope or ''}|{report_id or ''}".encode()).hexdigest()[:16]
     for row in rows:

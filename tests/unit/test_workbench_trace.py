@@ -479,7 +479,7 @@ def test_apptest_call_selection_shows_evidence_and_no_duplicate_requests(monkeyp
     assert "**3. 库存快照** · 成功 · 25.00 ms" in markdown
     assert "**4. 仓库制度** · 已拒绝 · 0.50 ms" in markdown
     captions = [item.value for item in app.caption]
-    assert "共 4 次调用 · 成功 2 · 拒绝 1 · 失败 1 · 复用 0 条" in captions
+    assert "共 4 条审计记录 · 成功 2 · 拒绝 1 · 失败 1 · 其中已确认复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
     assert "结果摘要：库存服务超时，未取得有效结果" in captions
     assert "结果摘要：库存快照结果已纳入报告" in captions
@@ -724,7 +724,7 @@ def test_apptest_rejected_reused_and_unknown_codes_are_redacted(monkeypatch):
     assert not app.exception
     assert not app.error
     captions = [item.value for item in app.caption]
-    assert "共 6 次调用 · 成功 2 · 拒绝 2 · 失败 2 · 复用 1 条" in captions
+    assert "共 6 条审计记录 · 成功 2 · 拒绝 2 · 失败 2 · 其中已确认复用 1 条" in captions
     assert "结果摘要：已复用保存结果并纳入报告" in captions
     assert "结果摘要：参数不符合任务范围，未运行该工具" in captions
     assert "结果摘要：执行失败，未取得有效结果" in captions
@@ -815,7 +815,7 @@ def test_apptest_legacy_report_missing_fields_and_dangling_references(monkeypatc
     assert "任务 ID 未知任务 · 耗时未知" in captions
     assert "模型调用 未知 次 · 输入 未知 Token · 输出 未知 Token" in captions
     assert "超出预算的提议：未知" in captions
-    assert "共 8 次调用 · 成功 5 · 拒绝 0 · 失败 2 · 未知 1 · 复用 1 条" in captions
+    assert "共 8 条审计记录 · 成功 5 · 拒绝 0 · 失败 2 · 未知 1 · 其中已确认复用 1 条" in captions
     assert "**4. 未知工具** · 未知状态 · 耗时未知" in [item.value for item in app.markdown]
     markdown = [item.value for item in app.markdown]
     assert "**7. 销售汇总** · 成功 · 已复用 · 原记录耗时未知" in markdown
@@ -898,7 +898,7 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     assert [item.value for item in app.markdown if item.value.startswith("**1. ")] == [
         "**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 10.00 ms"
     ]
-    assert "共 1 次调用 · 成功 1 · 拒绝 0 · 失败 0 · 复用 1 条" in [
+    assert "共 1 条审计记录 · 成功 1 · 拒绝 0 · 失败 0 · 其中已确认复用 1 条" in [
         item.value for item in app.caption
     ]
 
@@ -930,7 +930,7 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     rendered = _rendered_text(app)
     assert "对应依据：PostgreSQL 销售汇总" in rendered
     assert "未匹配到报告依据" not in rendered
-    assert "共 4 次调用 · 成功 2 · 拒绝 1 · 失败 1 · 复用 0 条" in [
+    assert "共 4 条审计记录 · 成功 2 · 拒绝 1 · 失败 1 · 其中已确认复用 0 条" in [
         item.value for item in app.caption
     ]
 
@@ -943,7 +943,7 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     assert "**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 9.00 ms" in [
         item.value for item in app.markdown
     ]
-    assert "共 1 次调用 · 成功 1 · 拒绝 0 · 失败 0 · 复用 1 条" in [
+    assert "共 1 条审计记录 · 成功 1 · 拒绝 0 · 失败 0 · 其中已确认复用 1 条" in [
         item.value for item in app.caption
     ]
 
@@ -998,7 +998,7 @@ def test_apptest_resume_reuse_trace_summary_and_original_elapsed(harness, monkey
     assert sum("已复用" in line for line in tool_lines) == 1
 
     captions = [item.value for item in app.caption]
-    assert "共 3 次调用 · 成功 3 · 拒绝 0 · 失败 0 · 复用 1 条" in captions
+    assert "共 3 条审计记录 · 成功 3 · 拒绝 0 · 失败 0 · 其中已确认复用 1 条" in captions
     assert "重试 0 次 · 恢复时复用结果 1 条" in captions
     detail_captions = [
         caption.value
@@ -1064,7 +1064,7 @@ def test_apptest_timeout_retry_with_recovery_fixture_shows_no_reuse(harness, mon
     assert state["failed"] is True
 
     captions = [item.value for item in app.caption]
-    assert "共 4 次调用 · 成功 3 · 拒绝 0 · 失败 1 · 复用 0 条" in captions
+    assert "共 4 条审计记录 · 成功 3 · 拒绝 0 · 失败 1 · 其中已确认复用 0 条" in captions
     assert "重试 1 次 · 恢复时复用结果 0 条" in captions
     markdown = [item.value for item in app.markdown]
     assert any(line.startswith("**2. 库存快照** · 失败 · ") for line in markdown)

@@ -471,7 +471,7 @@ def test_apptest_same_thread_two_rounds_evidence_switch_and_demo_flow(monkeypatc
     assert STOCK_TEXT in comprehensive
     assert POLICY_TEXT in comprehensive
     captions = [caption.value for caption in app.caption]
-    assert "共 3 次调用 · 成功 3 · 拒绝 0 · 失败 0 · 复用 0 条" in captions
+    assert "共 3 条审计记录 · 成功 3 · 拒绝 0 · 失败 0 · 其中已确认复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
     assert "结果摘要：库存快照结果已纳入报告" in captions
     assert "结果摘要：仓库制度结果已纳入报告" in captions
@@ -873,7 +873,7 @@ def test_apptest_inventory_timeout_recovery_contract_and_resume(monkeypatch, ser
     assert STOCK_TEXT in recovered
     assert POLICY_TEXT in recovered
     captions = [caption.value for caption in app.caption]
-    assert "共 5 次调用 · 成功 3 · 拒绝 1 · 失败 1 · 复用 0 条" in captions
+    assert "共 5 条审计记录 · 成功 3 · 拒绝 1 · 失败 1 · 其中已确认复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
     assert "结果摘要：库存服务超时，未取得有效结果" in captions
     assert "结果摘要：库存快照结果已纳入报告" in captions
@@ -952,7 +952,7 @@ def test_apptest_permanent_inventory_failure_keeps_partial_and_missing(monkeypat
     assert STOCK_TEXT not in partial
     assert "可用 17 件" not in partial
     captions = [caption.value for caption in app.caption]
-    assert "共 3 次调用 · 成功 2 · 拒绝 0 · 失败 1 · 复用 0 条" in captions
+    assert "共 3 条审计记录 · 成功 2 · 拒绝 0 · 失败 1 · 其中已确认复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
     assert "结果摘要：执行失败，未取得有效结果" in captions
     assert "结果摘要：仓库制度结果已纳入报告" in captions
