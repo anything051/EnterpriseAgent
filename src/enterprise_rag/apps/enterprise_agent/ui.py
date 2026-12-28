@@ -158,6 +158,15 @@ DEFAULT_QUESTIONS = {
 }
 MEMORY_TIERS = {"working": "工作记忆", "episodic": "情景记忆", "semantic": "语义记忆"}
 MEMORY_KINDS = {"fact": "事实", "preference": "偏好"}
+MEMORY_STATUS_VALID = "有效"
+MEMORY_STATUS_SUPERSEDED = "已失效（被新事实替代）"
+MEMORY_STATUS_SUPERSEDED_BY_NEWER = "已失效（已有更新事实，本行保留）"
+MEMORY_STATUS_EXPIRED = "已过期"
+MEMORY_RELATION_INCOMPLETE = "替代关系信息不完整，已安全隐藏。"
+MEMORY_RELATION_UNVERIFIED = "替代关系无法确认，已安全隐藏。"
+MEMORY_RELATION_CONFLICT = "替代关系与当前状态不一致，已安全隐藏。"
+MEMORY_RELATION_CYCLE = "替代关系存在循环，已安全隐藏。"
+MEMORY_RELATION_EXPIRED = "已过期不等同于被替代，未展示替代关系。"
 MEMORY_STATE_KEY = "enterprise_memory"
 MEMORY_PENDING_RUN_KEY = "enterprise_memory_pending_run"
 PENDING_SUBMIT_KEY = "enterprise_pending_submit"
@@ -519,7 +528,7 @@ def _memory_state(
         and valid_until <= now
     )
     if expired or reason == "expired":
-        return "已过期", "已过期"
+        return MEMORY_STATUS_EXPIRED, "已过期"
     if not isinstance(active, bool):
         return "状态未知", "原因未知"
     if active:
@@ -527,11 +536,11 @@ def _memory_state(
             return "状态未知", "到期时间未知"
         if isinstance(reason, str) and reason:
             return "状态未知", "状态信息冲突"
-        return "有效", "未失效"
+        return MEMORY_STATUS_VALID, "未失效"
     if reason == "superseded":
-        return "已失效（被新事实替代）", "已被新事实替代"
+        return MEMORY_STATUS_SUPERSEDED, "已被新事实替代"
     if reason == "superseded_by_newer":
-        return "已失效（已有更新事实，本行保留）", "已有更新事实，本行保留"
+        return MEMORY_STATUS_SUPERSEDED_BY_NEWER, "已有更新事实，本行保留"
     return "已失效（原因未知）", "原因未知"
 
 
@@ -634,7 +643,177 @@ def _memory_row(
         "kind": _memory_kind(item.get("kind")),
         "confidence": _memory_confidence(item.get("confidence")),
         "locatable": _memory_run_id(item, current_thread, run_ids) is not None,
+        "replaces": None,
+        "replaced_by": None,
+        "relation_note": None,
     }
+
+
+def _memory_identifier(value) -> str | None:
+    return value if _nonempty_str(value) else None
+
+
+def _memory_relation_info(raw, status: str) -> dict:
+    item = raw if isinstance(raw, dict) else {}
+    return {
+        "memory_id": _memory_identifier(item.get("memory_id")),
+        "fact_key": _memory_identifier(item.get("fact_key")),
+        "occurred_at": _parse_datetime(item.get("occurred_at")),
+        "status": status,
+        "superseded_by": _memory_identifier(item.get("superseded_by")),
+        "supersedes": _memory_identifier(item.get("supersedes")),
+    }
+
+
+def _memory_relations(raw_items, rows) -> list[dict]:
+    """Resolve direct supersession pointers against the loaded semantic rows."""
+    size = len(raw_items)
+    result = [
+        {"replaces": None, "replaced_by": None, "relation_note": None}
+        for _ in range(size)
+    ]
+    if size == 0:
+        return result
+    infos = [
+        _memory_relation_info(raw, rows[index]["status"])
+        for index, raw in enumerate(raw_items)
+    ]
+    id_counts: dict[str, int] = {}
+    for info in infos:
+        memory_id = info["memory_id"]
+        if memory_id is not None:
+            id_counts[memory_id] = id_counts.get(memory_id, 0) + 1
+    index_by_id = {
+        info["memory_id"]: index
+        for index, info in enumerate(infos)
+        if info["memory_id"] is not None and id_counts[info["memory_id"]] == 1
+    }
+
+    def note(index: int, message: str) -> None:
+        if result[index]["relation_note"] is None:
+            result[index]["relation_note"] = message
+
+    def resolve(source_index: int, target_id: str) -> tuple[int | None, str | None]:
+        info = infos[source_index]
+        if target_id == info["memory_id"]:
+            return None, MEMORY_RELATION_UNVERIFIED
+        target_index = index_by_id.get(target_id)
+        if target_index is None or target_index == source_index:
+            return None, MEMORY_RELATION_UNVERIFIED
+        target = infos[target_index]
+        if target["memory_id"] is None or id_counts.get(target["memory_id"], 0) > 1:
+            return None, MEMORY_RELATION_UNVERIFIED
+        if target["fact_key"] is None or info["fact_key"] is None:
+            return None, MEMORY_RELATION_UNVERIFIED
+        if target["fact_key"] != info["fact_key"]:
+            return None, MEMORY_RELATION_UNVERIFIED
+        if target["occurred_at"] is None or info["occurred_at"] is None:
+            return None, MEMORY_RELATION_UNVERIFIED
+        return target_index, None
+
+    edges: dict[tuple[int, int], str] = {}
+
+    for index, info in enumerate(infos):
+        has_superseded_by = info["superseded_by"] is not None
+        has_supersedes = info["supersedes"] is not None
+        if not has_superseded_by and not has_supersedes:
+            if info["status"] in {MEMORY_STATUS_SUPERSEDED, MEMORY_STATUS_SUPERSEDED_BY_NEWER}:
+                note(index, MEMORY_RELATION_INCOMPLETE)
+            continue
+        if info["status"] == MEMORY_STATUS_EXPIRED:
+            note(index, MEMORY_RELATION_EXPIRED)
+            continue
+        if info["memory_id"] is None or id_counts.get(info["memory_id"], 0) > 1:
+            note(index, MEMORY_RELATION_UNVERIFIED)
+            continue
+        if has_superseded_by and has_supersedes and info["superseded_by"] == info["supersedes"]:
+            note(index, MEMORY_RELATION_CONFLICT)
+            continue
+        if info["status"] in {MEMORY_STATUS_SUPERSEDED, MEMORY_STATUS_SUPERSEDED_BY_NEWER} and not has_superseded_by:
+            note(index, MEMORY_RELATION_INCOMPLETE)
+
+        if has_superseded_by:
+            target_index, error = resolve(index, info["superseded_by"])
+            if error is not None:
+                note(index, error)
+            elif info["status"] == MEMORY_STATUS_SUPERSEDED:
+                target = infos[target_index]
+                if target["occurred_at"] < info["occurred_at"]:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                elif target["status"] not in {MEMORY_STATUS_VALID, MEMORY_STATUS_SUPERSEDED}:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                elif target["supersedes"] != info["memory_id"]:
+                    note(index, MEMORY_RELATION_INCOMPLETE)
+                else:
+                    edges[(index, target_index)] = "bidirectional"
+            elif info["status"] == MEMORY_STATUS_SUPERSEDED_BY_NEWER:
+                target = infos[target_index]
+                if target["occurred_at"] <= info["occurred_at"]:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                elif target["status"] not in {MEMORY_STATUS_VALID, MEMORY_STATUS_SUPERSEDED}:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                elif target["supersedes"] == info["memory_id"]:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                else:
+                    edges[(index, target_index)] = "unidirectional"
+            else:
+                note(index, MEMORY_RELATION_CONFLICT)
+
+        if has_supersedes:
+            target_index, error = resolve(index, info["supersedes"])
+            if error is not None:
+                note(index, error)
+            elif info["status"] not in {MEMORY_STATUS_VALID, MEMORY_STATUS_SUPERSEDED}:
+                note(index, MEMORY_RELATION_CONFLICT)
+            else:
+                target = infos[target_index]
+                if target["status"] != MEMORY_STATUS_SUPERSEDED:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                elif target["occurred_at"] > info["occurred_at"]:
+                    note(index, MEMORY_RELATION_CONFLICT)
+                elif target["superseded_by"] != info["memory_id"]:
+                    note(index, MEMORY_RELATION_INCOMPLETE)
+                else:
+                    edges[(target_index, index)] = "bidirectional"
+
+    adjacency: dict[int, list[int]] = {}
+    for old_index, new_index in edges:
+        adjacency.setdefault(old_index, []).append(new_index)
+    nodes = set(adjacency)
+    for targets in adjacency.values():
+        nodes.update(targets)
+    indegree = {node: 0 for node in nodes}
+    for old_index, new_index in edges:
+        indegree[new_index] += 1
+    queue = [node for node in nodes if indegree[node] == 0]
+    acyclic_nodes = set()
+    while queue:
+        node = queue.pop()
+        acyclic_nodes.add(node)
+        for target in adjacency.get(node, []):
+            indegree[target] -= 1
+            if indegree[target] == 0:
+                queue.append(target)
+    cycle_nodes = nodes - acyclic_nodes
+    for old_index, new_index in list(edges):
+        if old_index in cycle_nodes or new_index in cycle_nodes:
+            note(old_index, MEMORY_RELATION_CYCLE)
+            note(new_index, MEMORY_RELATION_CYCLE)
+            del edges[(old_index, new_index)]
+
+    for (old_index, new_index), mode in edges.items():
+        result[old_index]["replaced_by"] = {
+            "index": new_index + 1,
+            "status": infos[new_index]["status"],
+            "mode": mode,
+        }
+        if mode == "bidirectional":
+            result[new_index]["replaces"] = {
+                "index": old_index + 1,
+                "status": infos[old_index]["status"],
+                "mode": mode,
+            }
+    return result
 
 
 def memory_sections(payload, *, current_thread: str | None = None,
@@ -660,6 +839,11 @@ def memory_sections(payload, *, current_thread: str | None = None,
                 for raw in raw_items
             ],
         }
+    semantic_raw = _memory_raw_items(payload, "semantic", current_thread)
+    if semantic_raw is not None:
+        relations = _memory_relations(semantic_raw, sections["semantic"]["items"])
+        for row, relation in zip(sections["semantic"]["items"], relations):
+            row.update(relation)
     return sections
 
 
@@ -1742,13 +1926,38 @@ def show_memory(
             continue
         raw_items = _memory_raw_items(payload, tier, thread) or []
         st.markdown(f"**{label}** · {len(section['items'])} 条")
+        if tier == "semantic":
+            st.caption(
+                "替代关系仅依据当前已加载列表内的直接指向展示；"
+                "可见记忆不代表已进入规划器或被模型采纳。"
+            )
         for index, row in enumerate(section["items"], start=1):
             raw = raw_items[index - 1] if index - 1 < len(raw_items) else None
             with st.container(border=True):
-                st.markdown(f"**{row['tier_label']}** · {row['status']}")
+                st.markdown(f"**{row['tier_label']} {index}** · {row['status']}")
                 st.text(row["content"])
                 st.caption(f"来源：{row['source']} · 归属范围：{row['scope']}")
                 st.caption(f"有效期：{row['validity']} · 失效原因：{row['reason']}")
+                if tier == "semantic":
+                    if replaced_by := row.get("replaced_by"):
+                        if replaced_by.get("mode") == "unidirectional":
+                            st.caption(
+                                f"替代关系：本行已被第 {replaced_by['index']} 条直接替代"
+                                f"（该条状态：{replaced_by['status']}；"
+                                "迟到记录单向指向，对方不回指本行）。"
+                            )
+                        else:
+                            st.caption(
+                                f"替代关系：本行已被第 {replaced_by['index']} 条直接替代"
+                                f"（该条状态：{replaced_by['status']}；双向关系）。"
+                            )
+                    if replaces := row.get("replaces"):
+                        st.caption(
+                            f"替代关系：本行直接替代第 {replaces['index']} 条"
+                            f"（该条状态：{replaces['status']}；双向关系）。"
+                        )
+                    if row.get("relation_note"):
+                        st.caption(row["relation_note"])
                 run_id = _memory_run_id(raw, thread, current_run_ids)
                 if row["locatable"] and run_id is not None:
                     if st.button("定位来源运行", key=f"memory-locate-{tier}-{index}"):

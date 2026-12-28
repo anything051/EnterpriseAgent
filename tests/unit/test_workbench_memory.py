@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
+from enterprise_rag.apps.enterprise_agent.memory import MemoryService, SQLiteMemoryStore
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "src/enterprise_rag/apps/enterprise_agent/ui.py"
@@ -39,6 +40,7 @@ _UNSET = object()
 _WHITELIST_KEYS = {
     "tier", "tier_label", "content", "source", "scope", "status", "validity",
     "reason", "occurred_at", "created_at", "kind", "confidence", "locatable",
+    "replaces", "replaced_by", "relation_note",
 }
 
 
@@ -76,6 +78,31 @@ def _memory_item(tier: str, content, **overrides) -> dict:
         else:
             item[key] = value
     return item
+
+
+def _semantic_item(
+    memory_id: str,
+    content: str,
+    *,
+    fact_key: str = "fact:test",
+    occurred_at: str = "2026-06-01T09:00:00+00:00",
+    active: bool = True,
+    reason: str | None = None,
+    supersedes: str | None = None,
+    superseded_by: str | None = None,
+    valid_until: str | None = None,
+) -> dict:
+    return _memory_item(
+        "semantic", content,
+        memory_id=memory_id,
+        fact_key=fact_key,
+        occurred_at=occurred_at,
+        active=active,
+        invalidation_reason=reason,
+        supersedes=supersedes,
+        superseded_by=superseded_by,
+        valid_until=valid_until,
+    )
 
 
 def _report(task_id: str = "report-memory-one") -> dict:
@@ -814,4 +841,441 @@ def test_apptest_memory_permission_denied_on_refresh_clears_old_and_retry(monkey
     assert "恢复权限记忆" in text
     assert "旧权限记忆" not in text
     assert len(fake.memory_requests) == 3
+    _assert_no_memory_writes(fake)
+
+
+def test_memory_sections_direct_supersession_chain_and_late_row():
+    now = datetime(2026, 6, 10, tzinfo=timezone.utc)
+    payload = {
+        "working": [], "episodic": [],
+        "semantic": [
+            _semantic_item(
+                "sem-c", "最新偏好", occurred_at="2026-06-03T09:00:00+00:00",
+                supersedes="sem-b",
+            ),
+            _semantic_item(
+                "sem-a", "最早偏好", occurred_at="2026-06-01T09:00:00+00:00",
+                active=False, reason="superseded", superseded_by="sem-b",
+            ),
+            _semantic_item(
+                "sem-b", "中间偏好", occurred_at="2026-06-02T09:00:00+00:00",
+                active=False, reason="superseded",
+                supersedes="sem-a", superseded_by="sem-c",
+            ),
+            _semantic_item(
+                "sem-late", "迟到旧偏好", occurred_at="2026-06-02T12:00:00+00:00",
+                active=False, reason="superseded_by_newer", superseded_by="sem-c",
+            ),
+        ],
+    }
+
+    items = workbench_ui.memory_sections(payload, now=now)["semantic"]["items"]
+
+    assert items[0]["replaces"] == {
+        "index": 3, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[0]["replaced_by"] is None
+    assert items[1]["replaced_by"] == {
+        "index": 3, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[1]["replaces"] is None
+    assert items[2]["replaces"] == {
+        "index": 2, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[2]["replaced_by"] == {
+        "index": 1, "status": "有效", "mode": "bidirectional",
+    }
+    assert items[3]["replaced_by"] == {
+        "index": 1, "status": "有效", "mode": "unidirectional",
+    }
+    assert items[3]["replaces"] is None
+    assert all(item["relation_note"] is None for item in items)
+    values = "\n".join(str(value) for item in items for value in item.values())
+    for hidden in ("sem-a", "sem-b", "sem-c", "sem-late"):
+        assert hidden not in values
+
+
+def test_memory_sections_relation_degradation_matrix():
+    now = datetime(2026, 6, 10, tzinfo=timezone.utc)
+
+    def rows(*semantic):
+        payload = {"working": [], "episodic": [], "semantic": list(semantic)}
+        return workbench_ui.memory_sections(payload, now=now)["semantic"]["items"]
+
+    missing = rows(_semantic_item(
+        "sem-old", "缺目标", active=False, reason="superseded",
+        superseded_by="sem-hidden-target",
+    ))
+    assert missing[0]["replaced_by"] is None and missing[0]["replaces"] is None
+    assert missing[0]["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+    assert "sem-hidden-target" not in str(missing)
+
+    duplicated = rows(
+        _semantic_item(
+            "sem-dup", "重复旧", active=False, reason="superseded", superseded_by="sem-new",
+        ),
+        _semantic_item("sem-dup", "重复旧二"),
+        _semantic_item(
+            "sem-new", "重复新", occurred_at="2026-06-02T09:00:00+00:00",
+            supersedes="sem-dup",
+        ),
+    )
+    assert all(item["replaced_by"] is None and item["replaces"] is None for item in duplicated)
+    assert any(
+        item["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+        for item in duplicated
+    )
+
+    self_reference = rows(_semantic_item(
+        "sem-self", "自指", active=False, reason="superseded", superseded_by="sem-self",
+    ))
+    assert self_reference[0]["replaced_by"] is None
+    assert self_reference[0]["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+
+    cycle = rows(
+        _semantic_item(
+            "sem-a", "循环甲", active=False, reason="superseded",
+            supersedes="sem-c", superseded_by="sem-b",
+        ),
+        _semantic_item(
+            "sem-b", "循环乙", active=False, reason="superseded",
+            supersedes="sem-a", superseded_by="sem-c",
+        ),
+        _semantic_item(
+            "sem-c", "循环丙", active=False, reason="superseded",
+            supersedes="sem-b", superseded_by="sem-a",
+        ),
+    )
+    assert all(item["replaced_by"] is None and item["replaces"] is None for item in cycle)
+    assert all(item["relation_note"] == workbench_ui.MEMORY_RELATION_CYCLE for item in cycle)
+
+    cross_key = rows(
+        _semantic_item(
+            "sem-a", "跨键旧", fact_key="fact:a", active=False, reason="superseded",
+            superseded_by="sem-b",
+        ),
+        _semantic_item(
+            "sem-b", "跨键新", fact_key="fact:b", occurred_at="2026-06-02T09:00:00+00:00",
+            supersedes="sem-a",
+        ),
+    )
+    assert all(item["replaced_by"] is None and item["replaces"] is None for item in cross_key)
+    assert all(
+        item["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+        for item in cross_key
+    )
+
+    active_pointer = rows(
+        _semantic_item("sem-a", "有效却带被替代", active=True, superseded_by="sem-b"),
+        _semantic_item(
+            "sem-b", "有效却带替代", occurred_at="2026-06-02T09:00:00+00:00",
+            supersedes="sem-a",
+        ),
+    )
+    assert all(item["replaced_by"] is None and item["replaces"] is None for item in active_pointer)
+    assert all(
+        item["relation_note"] == workbench_ui.MEMORY_RELATION_CONFLICT
+        for item in active_pointer
+    )
+
+    missing_reciprocal = rows(
+        _semantic_item(
+            "sem-a", "缺回指旧", active=False, reason="superseded", superseded_by="sem-b",
+        ),
+        _semantic_item(
+            "sem-b", "缺回指新", occurred_at="2026-06-02T09:00:00+00:00",
+        ),
+    )
+    assert missing_reciprocal[0]["replaced_by"] is None
+    assert missing_reciprocal[0]["relation_note"] == workbench_ui.MEMORY_RELATION_INCOMPLETE
+    assert missing_reciprocal[1]["replaces"] is None
+
+    late_with_reciprocal = rows(
+        _semantic_item(
+            "sem-a", "迟到旧", active=False, reason="superseded_by_newer",
+            superseded_by="sem-b",
+        ),
+        _semantic_item(
+            "sem-b", "迟到新", occurred_at="2026-06-02T09:00:00+00:00",
+            supersedes="sem-a",
+        ),
+    )
+    assert all(
+        item["replaced_by"] is None and item["replaces"] is None
+        for item in late_with_reciprocal
+    )
+    assert all(
+        item["relation_note"] == workbench_ui.MEMORY_RELATION_CONFLICT
+        for item in late_with_reciprocal
+    )
+
+    wrong_time = rows(
+        _semantic_item(
+            "sem-a", "时间倒置旧", occurred_at="2026-06-02T09:00:00+00:00",
+            active=False, reason="superseded", superseded_by="sem-b",
+        ),
+        _semantic_item(
+            "sem-b", "时间倒置新", occurred_at="2026-06-01T09:00:00+00:00",
+            supersedes="sem-a",
+        ),
+    )
+    assert all(item["replaced_by"] is None and item["replaces"] is None for item in wrong_time)
+    assert all(
+        item["relation_note"] == workbench_ui.MEMORY_RELATION_CONFLICT
+        for item in wrong_time
+    )
+
+    expired = rows(
+        _semantic_item(
+            "sem-a", "过期旧", active=False, reason="superseded",
+            superseded_by="sem-b", valid_until="2026-06-01T00:00:00+00:00",
+        ),
+        _semantic_item(
+            "sem-b", "过期新", occurred_at="2026-06-02T09:00:00+00:00",
+            supersedes="sem-a",
+        ),
+    )
+    assert expired[0]["status"] == "已过期"
+    assert expired[0]["replaced_by"] is None
+    assert expired[0]["relation_note"] == workbench_ui.MEMORY_RELATION_EXPIRED
+    assert expired[1]["replaces"] is None
+
+    missing_pointer = rows(_semantic_item(
+        "sem-a", "缺指针", active=False, reason="superseded",
+    ))
+    assert missing_pointer[0]["replaced_by"] is None
+    assert missing_pointer[0]["relation_note"] == workbench_ui.MEMORY_RELATION_INCOMPLETE
+
+    missing_identity = rows(
+        _memory_item(
+            "semantic", "缺标识", memory_id=_UNSET, active=False,
+            reason="superseded", superseded_by="sem-b",
+        ),
+        _semantic_item(
+            "sem-b", "目标新", occurred_at="2026-06-02T09:00:00+00:00",
+            supersedes="sem-a",
+        ),
+    )
+    assert missing_identity[0]["replaced_by"] is None
+    assert missing_identity[0]["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+    assert missing_identity[1]["replaces"] is None
+
+    missing_fact_key = rows(
+        _memory_item(
+            "semantic", "缺键旧", memory_id="sem-a", fact_key=_UNSET,
+            active=False, reason="superseded", superseded_by="sem-b",
+        ),
+        _memory_item(
+            "semantic", "缺键新", memory_id="sem-b", fact_key=_UNSET,
+            occurred_at="2026-06-02T09:00:00+00:00", supersedes="sem-a",
+        ),
+    )
+    assert all(
+        item["replaced_by"] is None and item["replaces"] is None
+        for item in missing_fact_key
+    )
+    assert all(
+        item["relation_note"] == workbench_ui.MEMORY_RELATION_UNVERIFIED
+        for item in missing_fact_key
+    )
+
+    non_semantic_payload = {
+        "working": [_memory_item(
+            "working", "工作项", active=False, reason="superseded", superseded_by="sem-b",
+        )],
+        "episodic": [_memory_item(
+            "episodic", "情景项", active=False, reason="superseded", superseded_by="sem-b",
+        )],
+        "semantic": [],
+    }
+    non_semantic = workbench_ui.memory_sections(
+        non_semantic_payload, current_thread="thread-a", now=now,
+    )
+    for tier in ("working", "episodic"):
+        row = non_semantic[tier]["items"][0]
+        assert row["replaces"] is None
+        assert row["replaced_by"] is None
+        assert row["relation_note"] is None
+
+
+def test_apptest_memory_relations_from_sqlite_service_and_refresh_identity_isolation(monkeypatch, tmp_path):
+    store = SQLiteMemoryStore(tmp_path / "memory-relations.sqlite3")
+    service = MemoryService(store)
+
+    def record(thread_id, run_id, occurred_at, content, *, fact_key="preference:response_style",
+               kind="preference", valid_until=None):
+        service.record_session(
+            "owner-a", thread_id, run_id,
+            [{"role": "user", "content": "本轮会话已结束。"}],
+            occurred_at=occurred_at,
+            explicit_facts=[{
+                "kind": kind, "fact_key": fact_key, "content": content,
+                "confidence": 0.9, "valid_until": valid_until,
+            }],
+        )
+
+    try:
+        record("thread-a", "run-a1", datetime(2026, 6, 1, 9, tzinfo=timezone.utc), "偏好甲")
+        record("thread-a", "run-a2", datetime(2026, 6, 2, 9, tzinfo=timezone.utc), "偏好乙")
+        record("thread-a", "run-a3", datetime(2026, 6, 3, 9, tzinfo=timezone.utc), "偏好丙")
+        record("thread-a", "run-a4", datetime(2026, 6, 5, 9, tzinfo=timezone.utc), "偏好丁")
+        record(
+            "thread-a", "run-a5", datetime(2026, 6, 4, 9, tzinfo=timezone.utc),
+            "偏好迟到记录",
+        )
+        record(
+            "thread-a", "run-a6", datetime(2026, 6, 6, 9, tzinfo=timezone.utc),
+            "临时值班负责人是张敏", fact_key="fact:duty_owner", kind="fact",
+            valid_until=datetime(2026, 6, 5, 9, tzinfo=timezone.utc),
+        )
+        payload = service.list_memories("owner-a", include_inactive=True).model_dump(mode="json")
+    finally:
+        store.close()
+
+    items = workbench_ui.memory_sections(payload)["semantic"]["items"]
+    assert [item["content"] for item in items] == [
+        "临时值班负责人是张敏", "偏好丁", "偏好迟到记录", "偏好丙", "偏好乙", "偏好甲",
+    ]
+    assert items[0]["status"] == "已过期" and items[0]["replaced_by"] is None
+    assert items[1]["replaces"] == {
+        "index": 4, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[1]["replaced_by"] is None
+    assert items[2]["replaced_by"] == {
+        "index": 2, "status": "有效", "mode": "unidirectional",
+    }
+    assert items[2]["replaces"] is None
+    assert items[3]["replaced_by"] == {
+        "index": 2, "status": "有效", "mode": "bidirectional",
+    }
+    assert items[3]["replaces"] == {
+        "index": 5, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[4]["replaced_by"] == {
+        "index": 4, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[4]["replaces"] == {
+        "index": 6, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[5]["replaced_by"] == {
+        "index": 5, "status": "已失效（被新事实替代）", "mode": "bidirectional",
+    }
+    assert items[5]["replaces"] is None
+
+    viewer_payload = {
+        "working": [], "episodic": [],
+        "semantic": [
+            _semantic_item(
+                "sem-viewer-new", "查阅员新偏好", occurred_at="2026-06-02T09:00:00+00:00",
+                supersedes="sem-viewer-old",
+            ),
+            _semantic_item(
+                "sem-viewer-old", "查阅员旧偏好", occurred_at="2026-06-01T09:00:00+00:00",
+                active=False, reason="superseded", superseded_by="sem-viewer-new",
+            ),
+        ],
+    }
+    runs = {
+        "thread-a": [{
+            "run_id": "run-a1", "task": {"kind": "overview"}, "report": _report("report-a1"),
+        }],
+    }
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True, runs=runs,
+        memories={ANALYST_TOKEN: payload, VIEWER_TOKEN: viewer_payload},
+    )
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, ANALYST_TOKEN)
+    assert fake.memory_requests == []
+
+    _click(app, "加载记忆")
+    assert len(fake.memory_requests) == 1
+    text = _all_text(app)
+    assert "语义记忆 1" in text
+    assert "替代关系：本行直接替代第 4 条（该条状态：已失效（被新事实替代）；双向关系）。" in text
+    assert (
+        "替代关系：本行已被第 2 条直接替代（该条状态：有效；"
+        "迟到记录单向指向，对方不回指本行）。"
+    ) in text
+    assert "可见记忆不代表已进入规划器或被模型采纳。" in text
+    for raw in payload["semantic"]:
+        if isinstance(raw, dict):
+            assert raw["memory_id"] not in text
+            assert raw["fact_key"] not in text
+    assert all(
+        item["memory_id"] not in str(items) and item["fact_key"] not in str(items)
+        for item in payload["semantic"]
+    )
+
+    fake.memories[ANALYST_TOKEN] = {
+        "working": [], "episodic": [],
+        "semantic": [_semantic_item(
+            "sem-refreshed", "刷新后的无关联偏好",
+            occurred_at="2026-06-07T09:00:00+00:00",
+        )],
+    }
+    _click(app, "刷新记忆")
+    assert len(fake.memory_requests) == 2
+    text = _all_text(app)
+    assert "刷新后的无关联偏好" in text
+    assert "偏好丁" not in text
+    assert "替代关系：本行直接替代" not in text
+    assert "替代关系：本行已被" not in text
+
+    app.text_input[0].input(VIEWER_TOKEN).run()
+    assert not app.exception and not app.error
+    assert len(fake.memory_requests) == 2
+    text = _all_text(app)
+    assert "刷新后的无关联偏好" not in text
+    assert "查阅员新偏好" not in text
+    assert "加载记忆" in [button.label for button in app.button]
+
+    _click(app, "加载记忆")
+    assert len(fake.memory_requests) == 3
+    text = _all_text(app)
+    assert "查阅员新偏好" in text
+    assert "替代关系：本行直接替代第 2 条（该条状态：已失效（被新事实替代）；双向关系）。" in text
+    assert "偏好丁" not in text
+    _assert_no_memory_writes(fake)
+
+
+def test_apptest_memory_relation_degradation_is_isolated(monkeypatch):
+    hidden_target = "do-not-display-missing-target"
+    payload = {
+        "working": [], "episodic": [],
+        "semantic": [
+            _semantic_item(
+                "sem-cycle-a", "循环甲", active=False, reason="superseded",
+                supersedes="sem-cycle-c", superseded_by="sem-cycle-b",
+            ),
+            _semantic_item(
+                "sem-cycle-b", "循环乙", active=False, reason="superseded",
+                supersedes="sem-cycle-a", superseded_by="sem-cycle-c",
+            ),
+            _semantic_item(
+                "sem-cycle-c", "循环丙", active=False, reason="superseded",
+                supersedes="sem-cycle-b", superseded_by="sem-cycle-a",
+            ),
+            _semantic_item(
+                "sem-missing", "缺目标记忆", active=False, reason="superseded",
+                superseded_by=hidden_target,
+            ),
+            "not-a-dict",
+        ],
+    }
+    fake = FakeWorkbenchAPI(threads_enabled=False, memories={ANALYST_TOKEN: payload})
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, ANALYST_TOKEN)
+    _click(app, "加载记忆")
+
+    assert not app.exception
+    assert not app.error
+    text = _all_text(app)
+    assert "循环甲" in text and "缺目标记忆" in text
+    assert "替代关系存在循环，已安全隐藏。" in text
+    assert "替代关系无法确认，已安全隐藏。" in text
+    assert hidden_target not in text
+    assert "sem-cycle-a" not in text
+    assert "not-a-dict" not in text
+    assert len(fake.memory_requests) == 1
     _assert_no_memory_writes(fake)
