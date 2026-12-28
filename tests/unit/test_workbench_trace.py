@@ -9,6 +9,14 @@ import httpx
 import pytest
 
 from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
+from test_workbench_api import _click
+from test_workbench_resume import (
+    OVERVIEW_QUESTION,
+    _arm_interruption,
+    _login_overview,
+    _run_row,
+    harness,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "src/enterprise_rag/apps/enterprise_agent/ui.py"
@@ -338,6 +346,85 @@ def test_tool_trace_rows_handle_missing_fields_and_unknown_codes():
     assert HIDDEN_SENSITIVE_CODE not in str(rows)
 
 
+def test_tool_trace_rows_strict_reused_flag_and_elapsed_degradation():
+    audit = [
+        {
+            "call_id": HIDDEN_CALL,
+            "tool": "sales_summary",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 12.5,
+            "evidence_id": "ev-sales",
+            "reused": True,
+            "execution_key": HIDDEN_KEY,
+        },
+        {
+            "tool": "sales_summary",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 3.0,
+            "reused": "false",
+        },
+        {
+            "tool": "sales_summary",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 4.0,
+            "reused": "true",
+        },
+        {
+            "tool": "sales_summary",
+            "status": "ok",
+            "code": "ok",
+            "elapsed_ms": 5.0,
+            "reused": 1,
+        },
+        {
+            "tool": "inventory_status",
+            "status": "failed",
+            "code": "inventory_timeout",
+            "elapsed_ms": 300.0,
+            "reused": True,
+        },
+        {
+            "tool": "warehouse_policy",
+            "status": "rejected",
+            "code": "already_obtained",
+            "elapsed_ms": 0.5,
+            "reused": True,
+        },
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": -1.0},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": float("nan")},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": float("inf")},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": "not-a-number"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": True},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": "3.5"},
+        {"tool": "sales_summary", "status": "ok", "code": "ok", "reused": True},
+    ]
+
+    rows = workbench_ui.tool_trace_rows(audit, _evidence(), _sections())
+
+    assert [row["reused"] for row in rows[:6]] == [True, False, False, False, False, False]
+    assert [row["reused"] for row in rows[6:]] == [False] * 6 + [True]
+    assert rows[0]["summary"] == "已复用保存结果并纳入报告"
+    assert rows[1]["summary"] == "调用成功，但未能确认采纳（调用记录缺少证据标识）"
+    assert rows[2]["summary"] == "调用成功，但未能确认采纳（调用记录缺少证据标识）"
+    assert rows[3]["summary"] == "调用成功，但未能确认采纳（调用记录缺少证据标识）"
+    assert rows[4]["summary"] == "库存服务超时，未取得有效结果"
+    assert rows[5]["summary"] == "该依据已取得，未重复运行"
+    assert [row["elapsed"] for row in rows[6:11]] == ["耗时未知"] * 5
+    assert rows[11]["elapsed"] == "3.50 ms"
+    assert rows[12]["elapsed"] == "耗时未知"
+
+    serialized = str(rows)
+    for hidden in (HIDDEN_KEY, HIDDEN_CALL, "ev-sales"):
+        assert hidden not in serialized
+    assert all(
+        "call_id" not in row and "execution_key" not in row and "evidence_id" not in row
+        for row in rows
+    )
+
+
 def test_tool_trace_rows_do_not_match_duplicate_conflicting_or_dangling_evidence():
     evidence = _evidence() + [
         {"source_type": "sql", "evidence_id": "ev-sales", "snapshot": "dup", "data": {}},
@@ -392,7 +479,7 @@ def test_apptest_call_selection_shows_evidence_and_no_duplicate_requests(monkeyp
     assert "**3. 库存快照** · 成功 · 25.00 ms" in markdown
     assert "**4. 仓库制度** · 已拒绝 · 0.50 ms" in markdown
     captions = [item.value for item in app.caption]
-    assert "共 4 次调用 · 成功 2 · 拒绝 1 · 失败 1" in captions
+    assert "共 4 次调用 · 成功 2 · 拒绝 1 · 失败 1 · 复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
     assert "结果摘要：库存服务超时，未取得有效结果" in captions
     assert "结果摘要：库存快照结果已纳入报告" in captions
@@ -603,6 +690,30 @@ def test_apptest_rejected_reused_and_unknown_codes_are_redacted(monkeypatch):
                 "elapsed_ms": 1.0,
                 "attempt": 1,
             },
+            {
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": 2.0,
+                "attempt": 1,
+                "reused": "false",
+            },
+            {
+                "tool": "inventory_status",
+                "status": "failed",
+                "code": "inventory_timeout",
+                "elapsed_ms": 250.0,
+                "attempt": 2,
+                "reused": True,
+            },
+            {
+                "tool": "warehouse_policy",
+                "status": "rejected",
+                "code": "already_obtained",
+                "elapsed_ms": 0.5,
+                "attempt": 1,
+                "reused": True,
+            },
         ],
     )
     fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
@@ -613,15 +724,23 @@ def test_apptest_rejected_reused_and_unknown_codes_are_redacted(monkeypatch):
     assert not app.exception
     assert not app.error
     captions = [item.value for item in app.caption]
+    assert "共 6 次调用 · 成功 2 · 拒绝 2 · 失败 2 · 复用 1 条" in captions
     assert "结果摘要：已复用保存结果并纳入报告" in captions
     assert "结果摘要：参数不符合任务范围，未运行该工具" in captions
     assert "结果摘要：执行失败，未取得有效结果" in captions
+    markdown = [item.value for item in app.markdown]
+    assert "**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 7.50 ms" in markdown
+    assert "**4. 销售汇总** · 成功 · 2.00 ms" in markdown
+    assert "**5. 库存快照** · 失败 · 250.00 ms" in markdown
+    assert "**6. 仓库制度** · 已拒绝 · 0.50 ms" in markdown
+    assert sum("已复用 · 原记录耗时" in line for line in markdown) == 1
     detail_captions = [
         caption.value
         for expander in app.expander if expander.label == "调用细节"
         for caption in expander.caption
     ]
-    assert "第 2 次尝试 · 状态码 正常 · 已复用保存结果" in detail_captions
+    assert "第 2 次尝试 · 状态码 正常 · 已复用保存结果 · 原记录耗时 7.50 ms" in detail_captions
+    assert sum("已复用保存结果" in text for text in detail_captions) == 1
     assert "第 1 次尝试 · 状态码 其他状态码" in detail_captions
     rendered = _rendered_text(app)
     for hidden in (HIDDEN_KEY, HIDDEN_CALL, HIDDEN_SENSITIVE_CODE, "ev-sales"):
@@ -654,6 +773,28 @@ def test_apptest_legacy_report_missing_fields_and_dangling_references(monkeypatc
             {"tool": "unknown_tool", "status": "ok", "code": "ok", "evidence_id": "ev-old"},
             {"tool": "sales_summary", "status": "failed", "code": HIDDEN_SENSITIVE_CODE},
             {"call_id": "call-empty"},
+            {
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": -5.0,
+                "reused": "false",
+            },
+            {"tool": "sales_summary", "status": "ok", "code": "ok", "elapsed_ms": "nan"},
+            {
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": "inf",
+                "reused": True,
+            },
+            {
+                "tool": "sales_summary",
+                "status": "failed",
+                "code": "sql_timeout",
+                "elapsed_ms": "oops",
+                "reused": True,
+            },
         ],
     }
     fake = FakeWorkbenchAPI(threads_enabled=False, next_report=legacy)
@@ -674,13 +815,21 @@ def test_apptest_legacy_report_missing_fields_and_dangling_references(monkeypatc
     assert "任务 ID 未知任务 · 耗时未知" in captions
     assert "模型调用 未知 次 · 输入 未知 Token · 输出 未知 Token" in captions
     assert "超出预算的提议：未知" in captions
+    assert "共 8 次调用 · 成功 5 · 拒绝 0 · 失败 2 · 未知 1 · 复用 1 条" in captions
     assert "**4. 未知工具** · 未知状态 · 耗时未知" in [item.value for item in app.markdown]
+    markdown = [item.value for item in app.markdown]
+    assert "**7. 销售汇总** · 成功 · 已复用 · 原记录耗时未知" in markdown
+    assert "**8. 销售汇总** · 失败 · 耗时未知" in markdown
+    assert sum("已复用" in line for line in markdown) == 1
 
     rendered = _rendered_text(app)
     assert "耗时未知" in rendered
     assert "尝试次数未知" in rendered
     assert "状态码 其他状态码" in rendered
     assert "0.00 ms" not in rendered
+    assert "nan ms" not in rendered
+    assert "inf ms" not in rendered
+    assert "-5.00 ms" not in rendered
     for hidden in (HIDDEN_KEY, HIDDEN_CALL, HIDDEN_SENSITIVE_CODE, "ev-old", "ev-dup", "ev-missing"):
         assert hidden not in rendered
 
@@ -713,6 +862,7 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
             "elapsed_ms": 9.0,
             "attempt": 1,
             "evidence_id": "ev-sales",
+            "reused": True,
         }],
     )
     runs = {
@@ -729,6 +879,7 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
                     "elapsed_ms": 10.0,
                     "attempt": 1,
                     "evidence_id": "ev-sales",
+                    "reused": True,
                 }],
             ),
         }],
@@ -745,7 +896,10 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     assert not app.exception
     assert not app.error
     assert [item.value for item in app.markdown if item.value.startswith("**1. ")] == [
-        "**1. 销售汇总** · 成功 · 10.00 ms"
+        "**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 10.00 ms"
+    ]
+    assert "共 1 次调用 · 成功 1 · 拒绝 0 · 失败 0 · 复用 1 条" in [
+        item.value for item in app.caption
     ]
 
     next(button for button in app.button if button.label == "生成报告").click().run()
@@ -766,6 +920,9 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     rendered = _rendered_text(app)
     assert "对应依据：PostgreSQL 销售汇总" in rendered
     assert "未匹配到报告依据" not in rendered
+    assert "**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 10.00 ms" in [
+        item.value for item in app.markdown
+    ]
 
     next(box for box in app.selectbox if box.label == "会话记录").select(new_run).run()
     assert not app.exception
@@ -773,6 +930,9 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     rendered = _rendered_text(app)
     assert "对应依据：PostgreSQL 销售汇总" in rendered
     assert "未匹配到报告依据" not in rendered
+    assert "共 4 次调用 · 成功 2 · 拒绝 1 · 失败 1 · 复用 0 条" in [
+        item.value for item in app.caption
+    ]
 
     next(box for box in app.selectbox if box.label == "当前会话").select("thread-two").run()
     assert not app.exception
@@ -780,6 +940,12 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     rendered = _rendered_text(app)
     assert "对应依据：PostgreSQL 销售汇总" in rendered
     assert "未匹配到报告依据" not in rendered
+    assert "**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 9.00 ms" in [
+        item.value for item in app.markdown
+    ]
+    assert "共 1 次调用 · 成功 1 · 拒绝 0 · 失败 0 · 复用 1 条" in [
+        item.value for item in app.caption
+    ]
 
     next(box for box in app.selectbox if box.label == "当前会话").select("thread-demo").run()
     assert not app.exception
@@ -789,6 +955,135 @@ def test_apptest_threaded_rerun_history_and_thread_switch_reset_selection(monkey
     assert "未匹配到报告依据" not in rendered
     assert fake.requests.count(("PUT", f"/agent/threads/thread-demo/runs/{new_run}")) == 1
     assert not any(method == "POST" and path == "/agent/tasks" for method, path in fake.requests)
+
+
+def test_apptest_resume_reuse_trace_summary_and_original_elapsed(harness, monkeypatch):
+    interruption = _arm_interruption(monkeypatch, "sales_summary")
+    app = harness.open_app()
+    _login_overview(app, OVERVIEW_QUESTION)
+    _click(app, "生成报告")
+    assert not app.exception
+    puts = harness.requests("PUT")
+    assert len(puts) == 1 and puts[0]["status"] == 500
+    thread_id = puts[0]["path"].split("/")[3]
+    run_id = puts[0]["path"].split("/")[5]
+    assert interruption == {"armed": False, "fired": 1, "tool": "sales_summary"}
+    original_audit = next(
+        row["audit"] for row in harness.store.attempt_rows if row["tool"] == "sales_summary"
+    )
+    original_elapsed = original_audit["elapsed_ms"]
+    original_elapsed_text = f"{float(original_elapsed):.2f} ms"
+
+    app.run()
+    app.run()
+    assert not app.exception
+    assert not app.error
+    _click(app, "继续任务")
+    assert not app.exception
+    assert not app.error
+    report = _run_row(harness, thread_id, run_id)["report"]
+    assert report["reused_results"] == 1
+    assert [step["reused"] for step in report["audit"]] == [True, False, False]
+    assert [step["attempt"] for step in report["audit"]] == [1, 1, 1]
+    assert report["audit"][0]["elapsed_ms"] == original_elapsed
+
+    markdown = [item.value for item in app.markdown]
+    tool_lines = [line for line in markdown if line.startswith(("**1. ", "**2. ", "**3. "))]
+    assert len(tool_lines) == 3
+    assert tool_lines[0] == (
+        f"**1. 销售汇总** · 成功 · 已复用 · 原记录耗时 {original_elapsed_text}"
+    )
+    assert tool_lines[1].startswith("**2. 库存快照** · 成功 · ")
+    assert tool_lines[2].startswith("**3. 仓库制度** · 成功 · ")
+    assert sum("已复用" in line for line in tool_lines) == 1
+
+    captions = [item.value for item in app.caption]
+    assert "共 3 次调用 · 成功 3 · 拒绝 0 · 失败 0 · 复用 1 条" in captions
+    assert "重试 0 次 · 恢复时复用结果 1 条" in captions
+    detail_captions = [
+        caption.value
+        for expander in app.expander if expander.label == "调用细节"
+        for caption in expander.caption
+    ]
+    assert (
+        f"第 1 次尝试 · 状态码 正常 · 已复用保存结果 · 原记录耗时 {original_elapsed_text}"
+        in detail_captions
+    )
+    assert sum("已复用保存结果" in text for text in detail_captions) == 1
+    trace_text = "\n".join(tool_lines + captions + detail_captions)
+    for forbidden in ("本轮新增", "节省", "端到端"):
+        assert forbidden not in trace_text
+
+    _select_call(app, 0)
+    rendered = _rendered_text(app)
+    assert "对应报告章节：第 1 节 · 销售汇总" in rendered
+    assert "对应依据：PostgreSQL 销售汇总" in rendered
+    _click(app, "定位对应章节")
+    assert not app.exception
+    assert not app.error
+    assert "▶ 当前定位章节" in _rendered_text(app)
+
+    before_requests = (len(harness.requests("PUT")), len(harness.requests("POST")))
+    app.run()
+    assert not app.exception
+    assert not app.error
+    assert (len(harness.requests("PUT")), len(harness.requests("POST"))) == before_requests
+
+    rendered = _rendered_text(app)
+    hidden_values = {
+        str(step[key]) for step in report["audit"] for key in ("call_id", "execution_key")
+        if step.get(key)
+    } | {
+        str(item["evidence_id"]) for item in report["evidence"] if item.get("evidence_id")
+    }
+    assert hidden_values
+    for hidden in hidden_values:
+        assert hidden not in rendered
+    assert ANALYST_TOKEN not in rendered
+
+
+def test_apptest_timeout_retry_with_recovery_fixture_shows_no_reuse(harness, monkeypatch):
+    from enterprise_rag.apps.enterprise_agent.contracts import inventory_status
+    from enterprise_rag.apps.enterprise_agent.tools import ToolFailure
+
+    original_execute = harness.tools.execute
+    state = {"failed": False}
+
+    def flaky_execute(params):
+        if isinstance(params, inventory_status) and not state["failed"]:
+            state["failed"] = True
+            raise ToolFailure("inventory_timeout")
+        return original_execute(params)
+
+    monkeypatch.setattr(harness.tools, "execute", flaky_execute)
+    app = harness.open_app()
+    _login_overview(app, OVERVIEW_QUESTION)
+    _click(app, "生成报告")
+    assert not app.exception
+    assert not app.error
+    assert state["failed"] is True
+
+    captions = [item.value for item in app.caption]
+    assert "共 4 次调用 · 成功 3 · 拒绝 0 · 失败 1 · 复用 0 条" in captions
+    assert "重试 1 次 · 恢复时复用结果 0 条" in captions
+    markdown = [item.value for item in app.markdown]
+    assert any(line.startswith("**2. 库存快照** · 失败 · ") for line in markdown)
+    assert any(line.startswith("**3. 库存快照** · 成功 · ") for line in markdown)
+    assert not any("已复用" in line for line in markdown)
+    detail_captions = [
+        caption.value
+        for expander in app.expander if expander.label == "调用细节"
+        for caption in expander.caption
+    ]
+    assert any("第 1 次尝试 · 状态码 库存查询超时" in text for text in detail_captions)
+    assert any("第 2 次尝试 · 状态码 正常" in text for text in detail_captions)
+    assert not any("已复用保存结果" in text for text in detail_captions)
+
+    _select_call(app, 2)
+    rendered = _rendered_text(app)
+    assert "对应报告章节：第 2 节 · 库存快照" in rendered
+    assert "对应依据：库存 HTTP API" in rendered
+    assert "已复用" not in rendered
 
 
 def test_apptest_permission_change_and_forbidden_role_regression(monkeypatch):

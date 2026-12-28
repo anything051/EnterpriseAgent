@@ -273,9 +273,10 @@ def test_apptest_interrupted_after_committed_tool_resumes_same_run_without_retry
     text = _all_text(app)
     assert SALES_TEXT in text and STOCK_TEXT in text and POLICY_TEXT in text
     assert "已完成" in text
-    assert "共 3 次调用 · 成功 3 · 拒绝 0 · 失败 0" in text
+    assert "共 3 次调用 · 成功 3 · 拒绝 0 · 失败 0 · 复用 1 条" in text
     assert "已复用保存结果并纳入报告" in text
-    assert "第 1 次尝试 · 状态码 正常 · 已复用保存结果" in text
+    assert "已复用 · 原记录耗时" in text
+    assert "第 1 次尝试 · 状态码 正常 · 已复用保存结果 · 原记录耗时" in text
     assert "重试 0 次 · 恢复时复用结果 1 条" in text
     assert "对应报告章节：第 1 节 · 销售汇总" in text
 

@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from hashlib import sha256
+import math
 import os
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -248,7 +249,9 @@ def _format_elapsed(value) -> str:
         return "耗时未知"
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return "耗时未知"
+    if not math.isfinite(number) or number < 0:
         return "耗时未知"
     return f"{number:.2f} ms"
 
@@ -258,7 +261,9 @@ def _format_seconds(value) -> str:
         return "耗时未知"
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
+        return "耗时未知"
+    if not math.isfinite(number) or number < 0:
         return "耗时未知"
     return f"{number / 1000:.2f} 秒"
 
@@ -1323,6 +1328,14 @@ def _sales_comparison(current_run: dict, other_run: dict) -> dict:
     }
 
 
+def _is_reused(step: dict) -> bool:
+    return (
+        isinstance(step, dict)
+        and step.get("reused") is True
+        and step.get("status") == "ok"
+    )
+
+
 def _tool_summary(step: dict, match_reason: str) -> str:
     status = step.get("status")
     code = str(step.get("code") or "")
@@ -1333,11 +1346,11 @@ def _tool_summary(step: dict, match_reason: str) -> str:
         if tool not in TOOL_EVIDENCE_SOURCE:
             return "工具调用成功，无法确认报告采纳"
         if match_reason == "matched":
-            if step.get("reused"):
+            if _is_reused(step):
                 return "已复用保存结果并纳入报告"
             return f"{TOOL_NAMES.get(tool, TOOL_NAMES['unknown'])}结果已纳入报告"
         reason = TOOL_MATCH_REASONS.get(match_reason, "无法确认")
-        if step.get("reused"):
+        if _is_reused(step):
             return f"已复用本次任务保存的结果，未能确认采纳（{reason}）"
         return f"调用成功，但未能确认采纳（{reason}）"
     if status == "rejected":
@@ -1392,7 +1405,7 @@ def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
             "summary": _tool_summary(step, match_reason),
             "attempt": _safe_attempt(step.get("attempt")),
             "code_label": _code_label(step.get("code")),
-            "reused": bool(step.get("reused")),
+            "reused": _is_reused(step),
             "match_reason": TOOL_MATCH_REASONS.get(match_reason, "无法确认报告依据"),
             "adoption": _adoption_text(status, match_reason),
             "evidence": safe_evidence,
@@ -1535,17 +1548,29 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
     summary = f"共 {len(rows)} 次调用 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
     if unknown:
         summary += f" · 未知 {unknown}"
+    reused_count = sum(1 for row in rows if row["reused"])
+    summary += f" · 复用 {reused_count} 条"
     st.caption(summary)
     key_hash = sha256(f"{scope or ''}|{report_id or ''}".encode()).hexdigest()[:16]
     for row in rows:
         with st.container(border=True):
-            st.markdown(f"**{row['order']}. {row['tool']}** · {row['status']} · {row['elapsed']}")
+            elapsed_label = row["elapsed"]
+            if row["reused"]:
+                elapsed_label = (
+                    "已复用 · 原记录耗时未知" if row["elapsed"] == "耗时未知"
+                    else f"已复用 · 原记录耗时 {row['elapsed']}"
+                )
+            st.markdown(f"**{row['order']}. {row['tool']}** · {row['status']} · {elapsed_label}")
             st.caption(f"结果摘要：{row['summary']}")
             with st.expander("调用细节"):
                 attempt = f"第 {row['attempt']} 次尝试" if row["attempt"] else "尝试次数未知"
                 detail = f"{attempt} · 状态码 {row['code_label']}"
                 if row["reused"]:
                     detail += " · 已复用保存结果"
+                    detail += (
+                        " · 原记录耗时未知" if row["elapsed"] == "耗时未知"
+                        else f" · 原记录耗时 {row['elapsed']}"
+                    )
                 st.caption(detail)
                 st.caption(f"报告采纳：{row['adoption']}")
 
