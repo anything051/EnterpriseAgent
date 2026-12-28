@@ -134,6 +134,59 @@ def _normal_timing_observation(
     )
 
 
+def _boundary_observation(
+    *,
+    group: str = "normal",
+    run_started: float,
+    started: float,
+    ended: float,
+    report_at: float,
+    total_ms: float | None = None,
+    report_elapsed_ms: float | None = None,
+) -> timing.Observation:
+    spec = timing.GROUP_SPECS[group]
+    if total_ms is None:
+        total_ms = (ended - started) * 1000.0
+    if report_elapsed_ms is None:
+        report_elapsed_ms = (report_at - run_started) * 1000.0
+    midpoint = started + (ended - started) / 2.0
+    spans = [
+        timing.Span("plan", started, midpoint),
+        timing.Span("planner", started, midpoint),
+        timing.Span("execute", midpoint, ended),
+        timing.Span("tool", midpoint, ended),
+        timing.Span("report", ended, ended),
+    ]
+    report = SimpleNamespace(
+        status=spec["expected_status"],
+        stop_reason=spec["expected_stop_reason"],
+        sections=_expected_sections(group),
+        evidence=_expected_evidence(group),
+        missing_tools=list(spec["expected_missing"]),
+        audit=[],
+        retries=spec["expected_retries"],
+        reused_results=spec["expected_reused"],
+        model_calls=spec["expected_model_calls"],
+        elapsed_ms=report_elapsed_ms,
+    )
+    return timing.Observation(
+        group=group,
+        total_ms=total_ms,
+        spans=spans,
+        sleep_requests=[],
+        started=started,
+        ended=ended,
+        report=report,
+        tool_calls=spec["expected_tool_calls"],
+        tool_calls_total=spec["expected_tool_calls_total"],
+        planner_calls=spec["expected_planner_calls"],
+        setup_tool_calls=[],
+        setup_planner_calls=0,
+        run_started=run_started,
+        report_at=report_at,
+    )
+
+
 def test_quantile_boundaries_follow_e2_reliability_definition():
     assert timing.percentile_p50([]) is None
     assert timing.percentile_p95([]) is None
@@ -494,6 +547,142 @@ def test_missing_or_anomalous_wall_clock_timing_is_rejected(changes, expected_re
     assert expected_reason in record["exclusion_reason"]
     assert record["wall_clock_reconciled"] is False
     assert record["wall_clock_delta_ms"] is None
+
+
+@pytest.mark.parametrize(
+    "group,run_started,started,ended,report_at",
+    [
+        ("resume", 0.0, 0.0, 0.0, 0.0),
+        ("resume", 0.0, 0.0, 0.009, 0.009),
+        ("resume", 0.0, 0.009, 0.009, 0.009),
+        ("resume", 0.0, 0.005, 0.010, 0.010),
+        ("normal", 0.0, 0.0, 0.0, 0.0),
+        ("normal", 0.0, 0.0, 0.016, 0.016),
+        ("normal", 0.005, 0.0, 0.016, 0.005),
+        ("transient", 0.0, 0.0, 0.016, 0.016),
+        ("permanent", 0.0, 0.0, 0.016, 0.016),
+    ],
+)
+def test_wall_clock_accepts_legal_event_order_equality_boundaries(
+    group, run_started, started, ended, report_at,
+):
+    observation = _boundary_observation(
+        group=group,
+        run_started=run_started,
+        started=started,
+        ended=ended,
+        report_at=report_at,
+    )
+
+    result = timing.reconcile_wall_clock(observation)
+
+    assert result.reconciled is True
+    assert result.report_window_ms == pytest.approx((report_at - run_started) * 1000.0)
+    assert result.post_report_ms == pytest.approx((ended - report_at) * 1000.0)
+
+
+@pytest.mark.parametrize(
+    "group,run_started,started,ended,report_at,expected_reason",
+    [
+        (
+            "resume", 0.0, 0.157, 0.166, 0.156,
+            "report precedes the resume call",
+        ),
+        (
+            "resume", 0.002, 0.0, 0.016, 0.016,
+            "resume call precedes the original run start",
+        ),
+        (
+            "normal", 0.0, 0.010, 0.026, 0.026,
+            "original run start precedes the call start",
+        ),
+        (
+            "transient", 0.0, 0.010, 0.026, 0.026,
+            "original run start precedes the call start",
+        ),
+        (
+            "permanent", 0.0, 0.010, 0.026, 0.026,
+            "original run start precedes the call start",
+        ),
+        (
+            "normal", 0.010, 0.0, 0.016, 0.005,
+            "report precedes the original run start",
+        ),
+    ],
+)
+def test_wall_clock_rejects_reverse_event_order(
+    group, run_started, started, ended, report_at, expected_reason,
+):
+    observation = _boundary_observation(
+        group=group,
+        run_started=run_started,
+        started=started,
+        ended=ended,
+        report_at=report_at,
+    )
+
+    with pytest.raises(timing.TimingAnomaly, match=re.escape(expected_reason)):
+        timing.reconcile_wall_clock(observation)
+
+
+def test_static_reverse_counterexample_is_rejected_despite_small_delta():
+    observation = _boundary_observation(
+        group="resume",
+        run_started=0.0,
+        started=0.157,
+        ended=0.166,
+        report_at=0.156,
+        total_ms=9.0,
+        report_elapsed_ms=166.0,
+    )
+    raw_delta_ms = observation.report.elapsed_ms - (
+        observation.report_at - observation.run_started
+    ) * 1000.0
+    assert raw_delta_ms == pytest.approx(10.0)
+    assert abs(raw_delta_ms) <= timing.WALL_CLOCK_TOLERANCE_MS
+
+    with pytest.raises(timing.TimingAnomaly, match="report precedes the resume call"):
+        timing.reconcile_wall_clock(observation)
+
+
+def test_reverse_event_order_is_excluded_and_summary_keeps_failure_denominator():
+    cases = (
+        (
+            "normal",
+            dict(run_started=0.0, started=0.0, ended=0.016, report_at=0.016),
+            dict(run_started=0.0, started=0.010, ended=0.026, report_at=0.026),
+            "wall_clock_anomaly:original run start precedes the call start",
+        ),
+        (
+            "resume",
+            dict(run_started=0.0, started=0.0, ended=0.016, report_at=0.016),
+            dict(
+                run_started=0.0, started=0.157, ended=0.166, report_at=0.156,
+                total_ms=9.0, report_elapsed_ms=166.0,
+            ),
+            "wall_clock_anomaly:report precedes the resume call",
+        ),
+    )
+    for group, valid_kwargs, reverse_kwargs, expected_reason in cases:
+        valid_record = timing.evaluate_observation(
+            1, _boundary_observation(group=group, **valid_kwargs),
+        )
+        reverse_record = timing.evaluate_observation(
+            2, _boundary_observation(group=group, **reverse_kwargs),
+        )
+
+        assert valid_record["valid"] is True, valid_record["exclusion_reason"]
+        assert reverse_record["valid"] is False
+        assert expected_reason in reverse_record["exclusion_reason"]
+        assert reverse_record["wall_clock_reconciled"] is False
+        assert reverse_record["wall_clock_delta_ms"] is None
+
+        summary = timing.summarize_group([valid_record, reverse_record], group)
+        assert summary["attempted"] == 2
+        assert summary["n"] == 1
+        assert summary["excluded"] == 1
+        assert summary["measurement_failure_rate"] == 0.5
+        assert summary["quality"] == {"passed": 1, "total": 1}
 
 
 def test_real_monotonic_path_covers_groups_and_reconciles():

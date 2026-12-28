@@ -760,12 +760,18 @@ def reconcile_wall_clock(
 
     if call_ended < call_started:
         raise TimingAnomaly("call ended before it started")
-    if report_at < run_started:
-        raise TimingAnomaly("report precedes the original run start")
     if report_at > call_ended:
         raise TimingAnomaly("report follows the call end")
-    if observation.group == "resume" and call_started < run_started:
-        raise TimingAnomaly("resume call precedes the original run start")
+    if observation.group == "resume":
+        if call_started < run_started:
+            raise TimingAnomaly("resume call precedes the original run start")
+        if report_at < call_started:
+            raise TimingAnomaly("report precedes the resume call")
+    else:
+        if run_started < call_started:
+            raise TimingAnomaly("original run start precedes the call start")
+        if report_at < run_started:
+            raise TimingAnomaly("report precedes the original run start")
 
     call_ms = _duration_ms(call_started, call_ended, "call window")
     full_run_ms = _duration_ms(run_started, call_ended, "full run window")
