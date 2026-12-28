@@ -1,6 +1,7 @@
 """Streamlit entry point for the local enterprise demo."""
 
 from datetime import datetime, timezone
+from fractions import Fraction
 from hashlib import sha256
 import math
 import os
@@ -1438,12 +1439,84 @@ def _sales_comparison(current_run: dict, other_run: dict) -> dict:
         "revenue_cents": revenue_cents,
         "revenue_yuan": _format_cents_as_yuan(revenue_cents),
     }
+    breakdown = _sales_breakdown(earlier, later)
     return {
         "status": "ready",
         "region": current["region"],
         "earlier": earlier,
         "later": later,
         "difference": difference,
+        "breakdown": breakdown,
+    }
+
+
+def _round_half_away_from_zero(value: Fraction) -> int:
+    if value < 0:
+        return -_round_half_away_from_zero(-value)
+    whole, remainder = divmod(value.numerator, value.denominator)
+    if remainder * 2 >= value.denominator:
+        whole += 1
+    return whole
+
+
+def _format_fraction_cents(value: Fraction) -> str:
+    if value.denominator == 1:
+        return f"{value.numerator} 分"
+    return f"{value.numerator}/{value.denominator} 分"
+
+
+def _format_average_cents(revenue_cents: int, order_count: int) -> str:
+    average = Fraction(revenue_cents, order_count)
+    displayed = _format_cents_as_yuan(_round_half_away_from_zero(average))
+    if average.denominator == 1:
+        return displayed
+    return f"约 {displayed}（精确 {_format_fraction_cents(average)}）"
+
+
+def _sales_breakdown(earlier: dict, later: dict) -> dict:
+    earlier_orders = earlier["order_count"]
+    later_orders = later["order_count"]
+    earlier_revenue = earlier["revenue_cents"]
+    later_revenue = later["revenue_cents"]
+    contradictions = []
+    if earlier_orders == 0 and (earlier["units"] != 0 or earlier_revenue != 0):
+        contradictions.append("前日零笔但件数或销售额非零")
+    if later_orders == 0 and (later["units"] != 0 or later_revenue != 0):
+        contradictions.append("后日零笔但件数或销售额非零")
+    if earlier["units"] == 0 and earlier_revenue != 0:
+        contradictions.append("前日零件但销售额非零")
+    if later["units"] == 0 and later_revenue != 0:
+        contradictions.append("后日零件但销售额非零")
+    if contradictions:
+        return {
+            "status": "unavailable",
+            "reason": f"销售数据存在矛盾（{'；'.join(contradictions)}），不拆分",
+        }
+    if earlier_orders == 0 or later_orders == 0:
+        return {
+            "status": "unavailable",
+            "reason": "任一日订单笔数为零，无法计算平均每单金额，不拆分，不补零",
+        }
+    count_raw = Fraction((later_orders - earlier_orders) * earlier_revenue, earlier_orders)
+    total_difference = later_revenue - earlier_revenue
+    average_raw = Fraction(total_difference) - count_raw
+    count_cents = _round_half_away_from_zero(count_raw)
+    average_cents = total_difference - count_cents
+    tail_to_average = Fraction(average_cents) - average_raw
+    return {
+        "status": "ready",
+        "earlier_order_count": earlier_orders,
+        "later_order_count": later_orders,
+        "earlier_average_cents": Fraction(earlier_revenue, earlier_orders),
+        "later_average_cents": Fraction(later_revenue, later_orders),
+        "count_effect_raw_cents": count_raw,
+        "average_effect_raw_cents": average_raw,
+        "count_effect_cents": count_cents,
+        "average_effect_cents": average_cents,
+        "count_effect_yuan": _format_cents_as_yuan(count_cents),
+        "average_effect_yuan": _format_cents_as_yuan(average_cents),
+        "total_difference_cents": total_difference,
+        "tail_to_average_cents": tail_to_average,
     }
 
 
@@ -2504,6 +2577,48 @@ def show_sales_comparison(
         f"差额（后日−前日）：订单笔数 {_signed_integer(difference['order_count'])} 笔 · "
         f"件数 {_signed_integer(difference['units'])} 件 · 金额 {difference['revenue_yuan']}"
     )
+    breakdown = summary["breakdown"]
+    if breakdown["status"] == "ready":
+        st.caption(
+            "拆分来源沿用上方两日销售证据："
+            f"前日第 {earlier['section_number']} 节「{earlier['section_title']}」"
+            f" / 第 {earlier['call_number']} 条调用（sales_summary）；"
+            f"后日第 {later['section_number']} 节「{later['section_title']}」"
+            f" / 第 {later['call_number']} 条调用（sales_summary）。"
+        )
+        st.caption(
+            "平均每单金额（按订单，不按客户或 SKU）："
+            f"前日 {earlier['day']} = {_format_cents_as_yuan(earlier['revenue_cents'])} ÷ "
+            f"{earlier['order_count']} 笔 = "
+            f"{_format_average_cents(earlier['revenue_cents'], earlier['order_count'])}；"
+            f"后日 {later['day']} = {_format_cents_as_yuan(later['revenue_cents'])} ÷ "
+            f"{later['order_count']} 笔 = "
+            f"{_format_average_cents(later['revenue_cents'], later['order_count'])}。"
+            "分项按精确分数计算，未先舍入平均每单金额；展示值仅用于阅读。"
+        )
+        st.caption(
+            "销售额变化算术拆分（固定先变笔数、再变每单金额）："
+            f"笔数项 = (后日笔数 {later['order_count']} − 前日笔数 {earlier['order_count']}) × "
+            f"前日平均每单金额 = {breakdown['count_effect_yuan']}；"
+            f"每单金额项 = 后日笔数 {later['order_count']} × "
+            f"(后日平均每单金额 − 前日平均每单金额) = {breakdown['average_effect_yuan']}。"
+        )
+        tail = breakdown["tail_to_average_cents"]
+        tail_note = (
+            f"尾差 {_format_fraction_cents(tail)} 归入每单金额项；" if tail else "无尾差；"
+        )
+        st.caption(
+            f"分项核对：{breakdown['count_effect_yuan']} + ({breakdown['average_effect_yuan']}) = "
+            f"{difference['revenue_yuan']}（精确等于原金额差额）。"
+            "笔数项按半分远离零四舍五入到分，"
+            f"{tail_note}每单金额项 = 原金额差额 − 已展示笔数项。"
+        )
+        st.caption(
+            "拆分按订单（不按客户或 SKU）；固定先变笔数、再变每单金额的顺序会影响分摊结果；"
+            "仅为算术拆分，不推断因果关系、趋势或库存变化。"
+        )
+    else:
+        st.caption(f"销售额变化拆分：不拆分（{breakdown['reason']}）；保留上方原比较。")
     st.caption("仅比较同地区日销售汇总（不按 SKU）；不推断趋势、库存变化或因果关系，不发起业务请求。")
     st.caption(CONTENT_HASH_DISCLAIMER)
 
