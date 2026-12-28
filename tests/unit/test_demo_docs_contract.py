@@ -195,6 +195,39 @@ def test_demo_optional_sales_comparison_encore_preserves_three_minute_flow():
     assert "tests/unit/test_comparison_rehearsal.py" in demo
 
 
+def test_demo_optional_sales_breakdown_encore_locks_east_numbers_and_boundaries():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "可选加演：同线程销售变化算术拆分（华东）")
+
+    assert "不改变“三分钟演示”与“同线程销售比较”的既有步骤" in section
+    assert "deepseek-v4.1-flash" in section
+    assert "两项（订单笔数与平均每单金额）均发生变化" in section
+    assert "2026-06-02 华东：1 笔订单，共 4 件，销售额 ¥600.00。" in section
+    assert "比较口径：同地区 华东 · 2026-06-01 → 2026-06-02（后日减前日）。" in section
+    assert "订单笔数 -1 笔 · 件数 -8 件 · 金额 -¥850.00" in section
+    assert (
+        "平均每单金额（按订单，不按客户或 SKU）：前日 2026-06-01 = ¥1,450.00 ÷ 2 笔 = ¥725.00；"
+        "后日 2026-06-02 = ¥600.00 ÷ 1 笔 = ¥600.00。"
+    ) in section
+    assert "笔数项 = (后日笔数 1 − 前日笔数 2) × 前日平均每单金额 = -¥725.00" in section
+    assert "每单金额项 = 后日笔数 1 × (后日平均每单金额 − 前日平均每单金额) = -¥125.00" in section
+    assert "分项核对 -¥725.00 + (-¥125.00) = -¥850.00（精确等于原金额差额）" in section
+    assert "固定先变笔数、再变每单金额的顺序会影响分摊结果" in section
+    assert "按订单，不按客户或 SKU" in section
+    assert "不是模型自行归因" in section
+    assert "零笔边界" in section
+    assert "不拆分、不补零" in section
+    assert "销售报告比较：不出差额（地区不同（华南 / 华东），只能比较同地区）。" in section
+    assert "切换运行或身份会清空比较选择" in section
+    assert "不新增 PUT、resume、工具执行或记忆写入" in section
+
+    assert "固定先变笔数、再变每单金额" in ui
+    assert "拆分按订单（不按客户或 SKU）" in ui
+    assert "仅为算术拆分，不推断因果关系、趋势或库存变化" in ui
+    assert "任一日订单笔数为零，无法计算平均每单金额，不拆分，不补零" in ui
+
+
 def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
     demo = _read(DEMO)
     assert "销售汇总是按销售日期和地区聚合的字段" in demo
@@ -378,6 +411,7 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     assert "脱敏的预期/实际对照" in demo_offline
     assert "不包含令牌、UUID 或长哈希" in demo_offline
     assert "不当作浏览器、真实服务或时长实测" in demo_offline
+    assert "tests/unit/test_breakdown_rehearsal.py" in demo
     assert "RAG_RUN_LIVE=1" not in demo
     assert "skip 不计为通过" in readme
     assert "skip 不计为通过" in demo
