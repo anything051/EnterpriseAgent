@@ -968,6 +968,117 @@ def _code_label(value) -> str:
     return TOOL_CODE_NAMES.get(code, "其他状态码")
 
 
+def _safe_tool_label(value) -> str:
+    if not isinstance(value, str):
+        return TOOL_NAMES["unknown"]
+    try:
+        return TOOL_NAMES.get(value, TOOL_NAMES["unknown"])
+    except Exception:
+        return TOOL_NAMES["unknown"]
+
+
+def _missing_code_label(value) -> str:
+    if not isinstance(value, str) or not value.strip():
+        return "原因未记录"
+    try:
+        return TOOL_CODE_NAMES.get(value, "其他状态码")
+    except Exception:
+        return "其他状态码"
+
+
+def _missing_audit_record(index: int, step: dict) -> dict:
+    try:
+        status = step.get("status")
+        code = step.get("code")
+    except Exception:
+        status = code = None
+    if isinstance(status, str) and status == "ok":
+        return {
+            "order": index + 1,
+            "status": TOOL_STATUS_NAMES["ok"],
+            "reason": "成功记录与缺失声明矛盾，需核对，不认定失败",
+            "success": True,
+        }
+    if isinstance(status, str) and status in {"failed", "rejected"}:
+        return {
+            "order": index + 1,
+            "status": TOOL_STATUS_NAMES[status],
+            "reason": _missing_code_label(code),
+            "success": False,
+        }
+    return {
+        "order": index + 1,
+        "status": "未知状态",
+        "reason": "无法确认失败或拒绝",
+        "success": False,
+    }
+
+
+def missing_evidence_rows(missing_tools, audit) -> list[dict]:
+    """Link declared missing evidence to same-tool audit entries in original order."""
+    if not isinstance(missing_tools, list):
+        return []
+    steps = audit if isinstance(audit, list) else []
+    rows = []
+    for raw_tool in missing_tools:
+        known = isinstance(raw_tool, str) and raw_tool in TOOL_EVIDENCE_SOURCE
+        attempts = []
+        if known:
+            for index, raw_step in enumerate(steps):
+                if not isinstance(raw_step, dict):
+                    continue
+                try:
+                    step_tool = raw_step.get("tool")
+                except Exception:
+                    continue
+                if isinstance(step_tool, str) and step_tool == raw_tool:
+                    attempts.append(_missing_audit_record(index, raw_step))
+        rows.append({
+            "tool": raw_tool if known else None,
+            "label": _safe_tool_label(raw_tool),
+            "known": known,
+            "attempts": attempts,
+            "has_success": any(attempt["success"] for attempt in attempts),
+        })
+    return rows
+
+
+def _show_missing_evidence(report: dict, status: str) -> None:
+    missing_tools = report.get("missing_tools")
+    if missing_tools is None or not isinstance(missing_tools, list):
+        st.caption("缺少依据：未知")
+        return
+    if not missing_tools:
+        return
+    names = "、".join(_safe_tool_label(tool) for tool in missing_tools)
+    st.caption("缺少依据：" + names)
+    inventory_missing = any(
+        isinstance(tool, str) and tool == "inventory_status" for tool in missing_tools
+    )
+    if status == "completed":
+        st.caption("报告标记已完成但声明缺少依据，需核对，不认定失败。")
+    if status in {"partial", "incomplete", "completed"}:
+        for row in missing_evidence_rows(missing_tools, report.get("audit")):
+            if not row["known"]:
+                st.caption(f"缺失依据关联：{row['label']} · 无法确认对应审计记录")
+                continue
+            st.caption(f"缺失依据关联：{row['label']}")
+            if not row["attempts"]:
+                st.caption("没有可核记录，无法确认失败或拒绝原因。")
+                continue
+            for attempt in row["attempts"]:
+                st.caption(
+                    f"审计序号 {attempt['order']} · {attempt['status']} · {attempt['reason']}"
+                )
+        if status in {"partial", "incomplete"}:
+            st.caption("说明：全局停止原因仅描述任务整体，不等同于某个具体工具失败。")
+    if inventory_missing:
+        st.caption(
+            "库存依据缺失：无法判断是否低于安全库存，不给出补货结论；"
+            "报告中已有的销售与制度证据仍按原样保留。"
+        )
+
+
 def _index_evidence(evidence) -> dict[str, list[dict]]:
     index: dict[str, list[dict]] = {}
     for item in _as_list(evidence):
@@ -1965,12 +2076,7 @@ def show_report(token: str, result: dict, scope: str | None = None) -> None:
         label = STATUSES.get(status, "状态未知")
         message = STOP_MESSAGES.get(report.get("stop_reason"), "")
         st.warning(f"{label}。{message}" if message else label)
-    missing_tools = report.get("missing_tools")
-    if missing_tools is None or not isinstance(missing_tools, list):
-        st.caption("缺少依据：未知")
-    elif missing_tools:
-        names = "、".join(TOOL_NAMES.get(tool, TOOL_NAMES["unknown"]) for tool in missing_tools)
-        st.caption("缺少依据：" + names)
+    _show_missing_evidence(report, status)
 
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""

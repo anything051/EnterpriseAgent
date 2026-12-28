@@ -599,6 +599,8 @@ def test_apptest_permission_denied_does_not_leak_prior_data(monkeypatch):
     denied_text = _all_text(app)
     assert "当前角色无权执行。该任务超出当前角色的权限。" in denied_text
     assert "缺少依据：销售汇总、库存快照、仓库制度" in denied_text
+    assert "审计序号" not in denied_text
+    assert "缺失依据关联" not in denied_text
     assert "**1. 权限校验** · 已拒绝 · 0.00 ms" in [item.value for item in app.markdown]
     assert SALES_TEXT not in denied_text
     assert STOCK_TEXT not in denied_text
@@ -872,6 +874,10 @@ def test_apptest_inventory_timeout_recovery_contract_and_resume(monkeypatch, ser
     assert SALES_TEXT in recovered
     assert STOCK_TEXT in recovered
     assert POLICY_TEXT in recovered
+    assert "缺少依据：" not in recovered
+    assert "缺失依据关联" not in recovered
+    assert "库存依据缺失" not in recovered
+    assert "需核对" not in recovered
     captions = [caption.value for caption in app.caption]
     assert "共 5 条审计记录 · 成功 3 · 拒绝 1 · 失败 1 · 其中已确认复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
@@ -947,10 +953,20 @@ def test_apptest_permanent_inventory_failure_keeps_partial_and_missing(monkeypat
     partial = _all_text(app)
     assert "已取得部分结果。部分工具未能提供可核查的证据。" in partial
     assert "缺少依据：库存快照" in partial
+    assert "缺失依据关联：库存快照" in partial
+    assert "审计序号 2 · 失败 · 库存结果无效" in partial
+    assert "没有可核记录" not in partial
+    assert "全局停止原因仅描述任务整体，不等同于某个具体工具失败" in partial
+    assert "库存依据缺失：无法判断是否低于安全库存，不给出补货结论" in partial
     assert SALES_TEXT in partial
     assert POLICY_TEXT in partial
     assert STOCK_TEXT not in partial
     assert "可用 17 件" not in partial
+    for hidden in (
+        ANALYST_TOKEN, HIDDEN_EXECUTION_KEY, HIDDEN_CALL_ID, HIDDEN_VALUE,
+        HIDDEN_QUERY_TOKEN, SALES_ID, STOCK_ID, POLICY_ID,
+    ):
+        assert hidden not in partial
     captions = [caption.value for caption in app.caption]
     assert "共 3 条审计记录 · 成功 2 · 拒绝 0 · 失败 1 · 其中已确认复用 0 条" in captions
     assert "结果摘要：销售汇总结果已纳入报告" in captions
@@ -972,3 +988,181 @@ def test_apptest_permanent_inventory_failure_keeps_partial_and_missing(monkeypat
     assert fake.requests.count(("GET", "/agent/session")) == 4
     assert fake.requests.count(("GET", "/agent/threads")) == 4
     assert fake.requests.count(("GET", "/agent/threads/thread-a/runs")) == 4
+
+
+def test_apptest_missing_evidence_links_no_record_order_and_safe_degrade(monkeypatch):
+    report = _report(
+        "run-missing-links",
+        status="partial",
+        stop_reason="call_budget",
+        sections=[_sections()[0]],
+        evidence=[_sales_evidence()],
+        missing_tools=["inventory_status", "warehouse_policy", HIDDEN_VALUE],
+        audit=[
+            _audit("sales_summary", SALES_ID, HIDDEN_CALL_ID),
+            {
+                "call_id": HIDDEN_CALL_ID,
+                "tool": "inventory_status",
+                "status": "failed",
+                "code": "inventory_timeout",
+                "elapsed_ms": 300.0,
+                "attempt": 1,
+                "execution_key": HIDDEN_EXECUTION_KEY,
+            },
+            {
+                "call_id": HIDDEN_CALL_ID,
+                "tool": "inventory_status",
+                "status": "rejected",
+                "code": HIDDEN_VALUE,
+                "elapsed_ms": 0.0,
+                "attempt": 2,
+            },
+            "malformed-audit-row",
+        ],
+    )
+    fake = ScenarioAPI(runs={"thread-a": [{
+        "run_id": "run-missing-links",
+        "task": {"kind": "overview"},
+        "report": report,
+    }]})
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    _select(app, "会话记录", "run-missing-links")
+
+    assert not app.exception
+    assert not app.error
+    text = _all_text(app)
+    assert "缺少依据：库存快照、仓库制度、未知工具" in text
+    assert "缺失依据关联：库存快照" in text
+    assert "审计序号 2 · 失败 · 库存查询超时" in text
+    assert "审计序号 3 · 已拒绝 · 其他状态码" in text
+    assert text.index("审计序号 2") < text.index("审计序号 3")
+    assert "缺失依据关联：仓库制度" in text
+    assert "没有可核记录，无法确认失败或拒绝原因。" in text
+    assert "缺失依据关联：未知工具 · 无法确认对应审计记录" in text
+    assert "全局停止原因仅描述任务整体，不等同于某个具体工具失败" in text
+    assert "库存依据缺失：无法判断是否低于安全库存，不给出补货结论" in text
+    assert SALES_TEXT in text
+    assert STOCK_TEXT not in text
+    assert POLICY_TEXT not in text
+    for hidden in (
+        ANALYST_TOKEN, HIDDEN_EXECUTION_KEY, HIDDEN_CALL_ID, HIDDEN_VALUE,
+        HIDDEN_QUERY_TOKEN, SALES_ID, STOCK_ID, POLICY_ID, "malformed-audit-row",
+    ):
+        assert hidden not in text
+    assert not any(
+        method in {"POST", "PUT", "PATCH", "DELETE"} for method, _path in fake.requests
+    )
+
+
+def test_apptest_missing_evidence_contradiction_and_history_switch(monkeypatch):
+    partial = _report(
+        "run-contradiction",
+        status="partial",
+        stop_reason="missing_evidence",
+        sections=[_sections()[0], _sections()[2]],
+        evidence=[_sales_evidence(), _policy_evidence()],
+        missing_tools=["inventory_status"],
+        audit=[
+            _audit("sales_summary", SALES_ID, HIDDEN_CALL_ID),
+            {
+                "call_id": HIDDEN_CALL_ID,
+                "tool": "inventory_status",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": 12.0,
+                "attempt": 1,
+            },
+            _audit("warehouse_policy", POLICY_ID, HIDDEN_CALL_ID),
+        ],
+    )
+    complete = _report(
+        "run-complete-retry",
+        status="completed",
+        stop_reason="done",
+        missing_tools=[],
+        audit=[
+            _audit("sales_summary", SALES_ID, HIDDEN_CALL_ID),
+            {
+                "call_id": HIDDEN_CALL_ID,
+                "tool": "inventory_status",
+                "status": "failed",
+                "code": "inventory_timeout",
+                "elapsed_ms": 300.0,
+                "attempt": 1,
+            },
+            {
+                "call_id": HIDDEN_CALL_ID,
+                "tool": "inventory_status",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": 15.0,
+                "attempt": 2,
+                "evidence_id": STOCK_ID,
+            },
+            _audit("warehouse_policy", POLICY_ID, HIDDEN_CALL_ID),
+        ],
+    )
+    completed_missing = _report(
+        "run-completed-missing",
+        status="completed",
+        stop_reason="done",
+        sections=[_sections()[0], _sections()[2]],
+        evidence=[_sales_evidence(), _policy_evidence()],
+        missing_tools=["inventory_status"],
+        audit=[
+            _audit("sales_summary", SALES_ID, HIDDEN_CALL_ID),
+            {
+                "call_id": HIDDEN_CALL_ID,
+                "tool": "inventory_status",
+                "status": "ok",
+                "code": "ok",
+                "elapsed_ms": 12.0,
+                "attempt": 1,
+            },
+            _audit("warehouse_policy", POLICY_ID, HIDDEN_CALL_ID),
+        ],
+    )
+    fake = ScenarioAPI(runs={"thread-a": [
+        {"run_id": "run-contradiction", "task": {"kind": "overview"}, "report": partial},
+        {"run_id": "run-complete-retry", "task": {"kind": "overview"}, "report": complete},
+        {"run_id": "run-completed-missing", "task": {"kind": "overview"}, "report": completed_missing},
+    ]})
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+
+    _select(app, "会话记录", "run-contradiction")
+    assert not app.exception
+    assert not app.error
+    contradiction = _all_text(app)
+    assert "缺失依据关联：库存快照" in contradiction
+    assert "审计序号 2 · 成功 · 成功记录与缺失声明矛盾，需核对，不认定失败" in contradiction
+    captions = [caption.value for caption in app.caption]
+    assert "审计序号 2 · 成功 · 成功记录与缺失声明矛盾，需核对，不认定失败" in captions
+    assert not any("审计序号 2 · 失败" in caption for caption in captions)
+
+    _select(app, "会话记录", "run-complete-retry")
+    assert not app.exception
+    assert not app.error
+    recovered = _all_text(app)
+    assert "缺少依据：" not in recovered
+    assert "缺失依据关联" not in recovered
+    assert "库存依据缺失" not in recovered
+    assert "需核对" not in recovered
+    assert SALES_TEXT in recovered
+    assert STOCK_TEXT in recovered
+    assert POLICY_TEXT in recovered
+
+    _select(app, "会话记录", "run-completed-missing")
+    assert not app.exception
+    assert not app.error
+    completed_text = _all_text(app)
+    assert "报告标记已完成但声明缺少依据，需核对，不认定失败。" in completed_text
+    assert "审计序号 2 · 成功 · 成功记录与缺失声明矛盾，需核对，不认定失败" in completed_text
+    assert "库存依据缺失：无法判断是否低于安全库存，不给出补货结论" in completed_text
+
+    _select(app, "会话记录", "run-contradiction")
+    assert "审计序号 2 · 成功 · 成功记录与缺失声明矛盾，需核对，不认定失败" in _all_text(app)
+    assert not any(
+        method in {"POST", "PUT", "PATCH", "DELETE"} for method, _path in fake.requests
+    )
