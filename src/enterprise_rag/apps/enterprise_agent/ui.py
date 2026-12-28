@@ -1479,14 +1479,22 @@ def _sales_breakdown(earlier: dict, later: dict) -> dict:
     earlier_revenue = earlier["revenue_cents"]
     later_revenue = later["revenue_cents"]
     contradictions = []
-    if earlier_orders == 0 and (earlier["units"] != 0 or earlier_revenue != 0):
-        contradictions.append("前日零笔但件数或销售额非零")
-    if later_orders == 0 and (later["units"] != 0 or later_revenue != 0):
-        contradictions.append("后日零笔但件数或销售额非零")
-    if earlier["units"] == 0 and earlier_revenue != 0:
-        contradictions.append("前日零件但销售额非零")
-    if later["units"] == 0 and later_revenue != 0:
-        contradictions.append("后日零件但销售额非零")
+    for label, side in (("前日", earlier), ("后日", later)):
+        orders = side["order_count"]
+        units = side["units"]
+        revenue = side["revenue_cents"]
+        if orders == 0 and (units != 0 or revenue != 0):
+            contradictions.append(f"{label}零笔但件数或销售额非零")
+        if units == 0 and revenue != 0:
+            contradictions.append(f"{label}零件但销售额非零")
+        if orders > 0 and units < orders:
+            contradictions.append(
+                f"{label}件数少于订单笔数（daily_sales_v1 每笔一行且每笔件数为正整数）"
+            )
+        if orders == 1 and units > 0 and revenue % units != 0:
+            contradictions.append(
+                f"{label}单笔销售额分不能被件数整除（daily_sales_v1 单笔金额=件数×单价）"
+            )
     if contradictions:
         return {
             "status": "unavailable",

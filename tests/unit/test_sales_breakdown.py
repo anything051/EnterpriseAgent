@@ -395,3 +395,274 @@ def test_breakdown_history_switch_and_evidence_conflict_degrade(monkeypatch):
     assert "销售额变化拆分" not in rendered
     assert "笔数项" not in rendered
     _assert_no_business_writes(fake.requests)
+
+
+@pytest.mark.parametrize(
+    (
+        "earlier_orders",
+        "earlier_units",
+        "earlier_revenue",
+        "later_orders",
+        "later_units",
+        "later_revenue",
+        "expected",
+    ),
+    [
+        (2, 1, 10000, 2, 2, 20000, "前日件数少于订单笔数"),
+        (2, 2, 20000, 2, 1, 10000, "后日件数少于订单笔数"),
+        (1, 4, 145001, 1, 4, 60000, "前日单笔销售额分不能被件数整除"),
+        (1, 4, 60000, 1, 4, 145001, "后日单笔销售额分不能被件数整除"),
+    ],
+)
+def test_daily_sales_v1_contradictions_keep_comparison_without_breakdown(
+    monkeypatch,
+    earlier_orders,
+    earlier_units,
+    earlier_revenue,
+    later_orders,
+    later_units,
+    later_revenue,
+    expected,
+):
+    earlier, later = _pair(
+        earlier_orders,
+        earlier_revenue,
+        later_orders,
+        later_revenue,
+        earlier_units=earlier_units,
+        later_units=later_units,
+    )
+    result = workbench_ui._sales_comparison(earlier, later)
+
+    assert result["status"] == "ready"
+    assert result["difference"]["revenue_cents"] == later_revenue - earlier_revenue
+    breakdown = result["breakdown"]
+    assert breakdown["status"] == "unavailable"
+    assert "销售数据存在矛盾" in breakdown["reason"]
+    assert expected in breakdown["reason"]
+    assert "count_effect_cents" not in breakdown
+    assert "average_effect_cents" not in breakdown
+
+    app, fake = _app_with_pair(monkeypatch, earlier, later)
+    rendered = _rendered_text(app)
+    assert "比较口径：同地区 华东 · 2026-06-01 → 2026-06-02" in rendered
+    assert "对应第 1 节「销售汇总」 / 第 1 条调用（sales_summary）" in rendered
+    assert "差额（后日−前日）" in rendered
+    assert "销售额变化拆分：不拆分" in rendered
+    assert expected in rendered
+    assert "平均每单金额（按订单" not in rendered
+    assert "笔数项 = " not in rendered
+    assert "每单金额项 = " not in rendered
+    _assert_no_business_writes(fake.requests)
+
+
+@pytest.mark.parametrize(
+    (
+        "earlier_orders",
+        "earlier_units",
+        "earlier_revenue",
+        "later_orders",
+        "later_units",
+        "later_revenue",
+        "expected_status",
+        "expected_reason",
+    ),
+    [
+        (1, 4, 60000, 1, 6, 96000, "ready", None),
+        (1, 4, 60000, 1, 6, 96001, "unavailable", "后日单笔销售额分不能被件数整除"),
+        (1, 4, 145001, 1, 6, 96000, "unavailable", "前日单笔销售额分不能被件数整除"),
+    ],
+)
+def test_single_order_multi_unit_legal_and_illegal(
+    monkeypatch,
+    earlier_orders,
+    earlier_units,
+    earlier_revenue,
+    later_orders,
+    later_units,
+    later_revenue,
+    expected_status,
+    expected_reason,
+):
+    earlier, later = _pair(
+        earlier_orders,
+        earlier_revenue,
+        later_orders,
+        later_revenue,
+        earlier_units=earlier_units,
+        later_units=later_units,
+    )
+    result = workbench_ui._sales_comparison(earlier, later)
+
+    assert result["status"] == "ready"
+    assert result["breakdown"]["status"] == expected_status
+    app, fake = _app_with_pair(monkeypatch, earlier, later)
+    rendered = _rendered_text(app)
+    if expected_status == "ready":
+        assert "销售额变化算术拆分" in rendered
+        assert "平均每单金额（按订单，不按客户或 SKU）" in rendered
+        assert "销售额变化拆分：不拆分" not in rendered
+        assert result["breakdown"]["count_effect_cents"] + result["breakdown"]["average_effect_cents"] == (
+            result["difference"]["revenue_cents"]
+        )
+    else:
+        assert expected_reason in rendered
+        assert "销售额变化拆分：不拆分" in rendered
+        assert "差额（后日−前日）" in rendered
+        assert "平均每单金额（按订单" not in rendered
+        assert "笔数项 = " not in rendered
+    _assert_no_business_writes(fake.requests)
+
+
+@pytest.mark.parametrize(
+    (
+        "earlier_orders",
+        "earlier_units",
+        "earlier_revenue",
+        "later_orders",
+        "later_units",
+        "later_revenue",
+    ),
+    [
+        (1, 4, 0, 1, 4, 0),
+        (2, 5, 0, 3, 8, 0),
+        (1, 4, 0, 2, 6, 12000),
+    ],
+)
+def test_legal_zero_price_still_splits(
+    monkeypatch,
+    earlier_orders,
+    earlier_units,
+    earlier_revenue,
+    later_orders,
+    later_units,
+    later_revenue,
+):
+    earlier, later = _pair(
+        earlier_orders,
+        earlier_revenue,
+        later_orders,
+        later_revenue,
+        earlier_units=earlier_units,
+        later_units=later_units,
+    )
+    result = workbench_ui._sales_comparison(earlier, later)
+
+    assert result["status"] == "ready"
+    breakdown = result["breakdown"]
+    assert breakdown["status"] == "ready"
+    assert (
+        breakdown["count_effect_cents"] + breakdown["average_effect_cents"]
+        == result["difference"]["revenue_cents"]
+        == later_revenue - earlier_revenue
+    )
+
+    app, fake = _app_with_pair(monkeypatch, earlier, later)
+    rendered = _rendered_text(app)
+    assert "销售额变化算术拆分" in rendered
+    assert "平均每单金额（按订单，不按客户或 SKU）" in rendered
+    assert "销售数据存在矛盾" not in rendered
+    _assert_no_business_writes(fake.requests)
+
+
+@pytest.mark.parametrize(
+    (
+        "earlier_orders",
+        "earlier_units",
+        "earlier_revenue",
+        "later_orders",
+        "later_units",
+        "later_revenue",
+    ),
+    [
+        (2, 3, 302, 2, 5, 501),
+        (2, 3, 302, 3, 5, 502),
+    ],
+)
+def test_multi_order_non_divisible_still_splits(
+    monkeypatch,
+    earlier_orders,
+    earlier_units,
+    earlier_revenue,
+    later_orders,
+    later_units,
+    later_revenue,
+):
+    assert earlier_revenue % earlier_units != 0
+    assert later_revenue % later_units != 0
+    earlier, later = _pair(
+        earlier_orders,
+        earlier_revenue,
+        later_orders,
+        later_revenue,
+        earlier_units=earlier_units,
+        later_units=later_units,
+    )
+    result = workbench_ui._sales_comparison(earlier, later)
+
+    assert result["status"] == "ready"
+    breakdown = result["breakdown"]
+    assert breakdown["status"] == "ready"
+    assert (
+        breakdown["count_effect_cents"] + breakdown["average_effect_cents"]
+        == result["difference"]["revenue_cents"]
+        == later_revenue - earlier_revenue
+    )
+
+    app, fake = _app_with_pair(monkeypatch, earlier, later)
+    rendered = _rendered_text(app)
+    assert "销售额变化算术拆分" in rendered
+    assert "平均每单金额（按订单，不按客户或 SKU）" in rendered
+    assert "销售数据存在矛盾" not in rendered
+    later_average = breakdown["later_average_cents"]
+    assert (
+        f"精确 {later_average.numerator}/{later_average.denominator} 分" in rendered
+    )
+    _assert_no_business_writes(fake.requests)
+
+
+def test_apptest_contradiction_selection_switch_restores_breakdown(monkeypatch):
+    legal_earlier, legal_later = _pair(
+        1, 60000, 1, 96000, earlier_units=4, later_units=6,
+    )
+    bad = _sales_run(
+        "run-bad",
+        day="2026-06-02",
+        region="华东",
+        order_count=1,
+        units=4,
+        revenue_cents=145001,
+    )
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={"thread-demo": [legal_earlier, legal_later, bad]},
+    )
+    app = _open_analyst(monkeypatch, fake)
+
+    _select_comparison(app, "run-bad")
+    rendered = _rendered_text(app)
+    assert not app.exception
+    assert not app.error
+    assert "销售额变化拆分：不拆分" in rendered
+    assert "后日单笔销售额分不能被件数整除" in rendered
+    assert "差额（后日−前日）" in rendered
+    assert "平均每单金额（按订单" not in rendered
+    assert "笔数项 = " not in rendered
+
+    _select_comparison(app, "run-later")
+    rendered = _rendered_text(app)
+    assert not app.exception
+    assert not app.error
+    assert "销售额变化算术拆分" in rendered
+    assert "平均每单金额（按订单，不按客户或 SKU）" in rendered
+    assert "销售额变化拆分：不拆分" not in rendered
+
+    _select_comparison(app, "run-bad")
+    rendered = _rendered_text(app)
+    assert not app.exception
+    assert not app.error
+    assert "销售额变化拆分：不拆分" in rendered
+    assert "后日单笔销售额分不能被件数整除" in rendered
+    assert "差额（后日−前日）" in rendered
+    assert "平均每单金额（按订单" not in rendered
+    _assert_no_business_writes(fake.requests)
