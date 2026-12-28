@@ -1043,6 +1043,13 @@ def missing_evidence_rows(missing_tools, audit) -> list[dict]:
     return rows
 
 
+def _missing_inventory_declared(missing_tools) -> bool:
+    return (
+        isinstance(missing_tools, list)
+        and any(isinstance(tool, str) and tool == "inventory_status" for tool in missing_tools)
+    )
+
+
 def _show_missing_evidence(report: dict, status: str) -> None:
     missing_tools = report.get("missing_tools")
     if missing_tools is None or not isinstance(missing_tools, list):
@@ -1052,9 +1059,7 @@ def _show_missing_evidence(report: dict, status: str) -> None:
         return
     names = "、".join(_safe_tool_label(tool) for tool in missing_tools)
     st.caption("缺少依据：" + names)
-    inventory_missing = any(
-        isinstance(tool, str) and tool == "inventory_status" for tool in missing_tools
-    )
+    inventory_missing = _missing_inventory_declared(missing_tools)
     if status == "completed":
         st.caption("报告标记已完成但声明缺少依据，需核对，不认定失败。")
     if status in {"partial", "incomplete", "completed"}:
@@ -1560,7 +1565,8 @@ def _add_derived_evidence_fields(kind: str, item: dict, fields: dict) -> dict:
     return fields
 
 
-def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = False) -> None:
+def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = False,
+                   inventory_missing: bool = False) -> None:
     if not isinstance(item, dict):
         st.caption("依据内容未知。")
         return
@@ -1622,7 +1628,9 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
         source = dict(item)
         source["endpoint"] = item["endpoint"].split("?", 1)[0].split("#", 1)[0]
     fields = _add_derived_evidence_fields(kind, item, _pick_fields(source, spec))
-    inventory_summary, inventory_reason = _inventory_threshold_result(item, verified=verified)
+    inventory_summary, inventory_reason = _inventory_threshold_result(
+        item, verified=verified and not inventory_missing
+    )
     if inventory_summary is not None:
         business = fields.get("业务数据")
         business = dict(business) if isinstance(business, dict) else {}
@@ -1633,7 +1641,11 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
     else:
         st.caption("业务字段缺失。")
     if kind == "api":
-        if inventory_summary is None:
+        if inventory_missing and _suspected_inventory_api(item):
+            st.caption(
+                "安全库存对比：未形成肯定结论（库存依据声明缺失，与已展示快照冲突，需核对，不给出阈值结论）。"
+            )
+        elif inventory_summary is None:
             if _suspected_inventory_api(item):
                 reason = f"（{inventory_reason}）" if inventory_reason else ""
                 st.caption(f"安全库存对比：未形成肯定结论{reason}。")
@@ -1648,7 +1660,7 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
 
 def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
                     sections: list[dict] | None = None, scope: str | None = None,
-                    report_id: str | None = None) -> None:
+                    report_id: str | None = None, missing_tools=None) -> None:
     st.subheader("工具调用链")
     if not isinstance(audit, list):
         st.caption("未提供工具调用记录。")
@@ -1657,6 +1669,7 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
     if not rows:
         st.caption("本次任务没有工具调用记录。")
         return
+    inventory_missing = _missing_inventory_declared(missing_tools)
     counts = {label: sum(1 for row in rows if row["status"] == label) for label in TOOL_STATUS_NAMES.values()}
     unknown = sum(1 for row in rows if row["status"] not in TOOL_STATUS_NAMES.values())
     summary = f"共 {len(rows)} 条审计记录 · 成功 {counts['成功']} · 拒绝 {counts['已拒绝']} · 失败 {counts['失败']}"
@@ -1725,12 +1738,14 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
             _show_evidence(
                 token, selected["evidence"], f"{key_hash}-call-{selected['order']}",
                 verified=bool(selected_link and selected_link["matched"]),
+                inventory_missing=inventory_missing,
             )
         else:
             st.caption(f"未匹配到报告依据：{selected['match_reason']}")
 
 
-def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) -> None:
+def _show_sections(token: str, sections, evidence, key_hash: str, audit=None,
+                   missing_tools=None) -> None:
     if not isinstance(sections, list):
         st.caption("报告章节未知。")
         return
@@ -1739,6 +1754,7 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) ->
         return
     evidence_index = _index_evidence(evidence)
     links = evidence_links(audit, evidence, sections)["sections"]
+    inventory_missing = _missing_inventory_declared(missing_tools)
     focus = st.session_state.get(f"section-focus-{key_hash}")
     focused_index = (
         focus if isinstance(focus, int) and not isinstance(focus, bool) and 0 <= focus < len(sections)
@@ -1774,7 +1790,10 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) ->
                 for dup_index, item in enumerate(items, start=1):
                     kind = item.get("source_type") if isinstance(item, dict) else None
                     with st.expander(f"{SOURCE_NAME.get(kind, '未知来源')} · 重复记录 {dup_index}"):
-                        _show_evidence(token, item, f"{key_hash}-{index}-{dup_index}", verified=False)
+                        _show_evidence(
+                            token, item, f"{key_hash}-{index}-{dup_index}", verified=False,
+                            inventory_missing=inventory_missing,
+                        )
                 continue
             if link.get("matched"):
                 st.caption(f"关联工具调用：第 {link['call_order']} 条 · {link['tool']} · 成功")
@@ -1788,7 +1807,10 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None) ->
             item = items[0]
             kind = item.get("source_type") if isinstance(item, dict) else None
             with st.expander(SOURCE_NAME.get(kind, "未知来源"), expanded=is_focused):
-                _show_evidence(token, item, f"{key_hash}-{index}", verified=bool(link.get("matched")))
+                _show_evidence(
+                    token, item, f"{key_hash}-{index}", verified=bool(link.get("matched")),
+                    inventory_missing=inventory_missing,
+                )
 
 
 def _show_execution_record(report: dict) -> None:
@@ -2086,11 +2108,11 @@ def show_report(token: str, result: dict, scope: str | None = None) -> None:
     )
     _show_sections(
         token, report.get("sections"), report.get("evidence"), key_hash,
-        audit=report.get("audit"),
+        audit=report.get("audit"), missing_tools=report.get("missing_tools"),
     )
     show_tool_trace(
         token, report.get("audit"), report.get("evidence"), report.get("sections"),
-        scope=scope, report_id=report_id,
+        scope=scope, report_id=report_id, missing_tools=report.get("missing_tools"),
     )
     _show_execution_record(report)
 

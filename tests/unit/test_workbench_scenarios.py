@@ -35,6 +35,14 @@ HIDDEN_MEMORY_ID = "hidden-memory-id"
 SALES_TEXT = "2026-06-01 华东：4 笔订单，共 11 件，销售额 ¥2,380.00。"
 STOCK_TEXT = "A100 在库 24 件，预留 7 件，可用 17 件，安全库存 10 件。"
 POLICY_TEXT = "盘点差异须在 24 小时内登记。"
+C300_STOCK_ID = "ev-stock-c300"
+C300_STOCK_TEXT = "C300 在库 11 件，预留 1 件，可用 10 件，安全库存 9 件。"
+C300_COMPARISON = (
+    "安全库存对比：C300 · 可用量 10 · 安全库存 9 · 高于安全库存 1 · 固定快照 qh-2026-06-v1"
+)
+MISSING_INVENTORY_CONFLICT = (
+    "安全库存对比：未形成肯定结论（库存依据声明缺失，与已展示快照冲突，需核对，不给出阈值结论）。"
+)
 EMPTY_MEMORY = {"working": [], "episodic": [], "semantic": []}
 
 
@@ -90,6 +98,24 @@ def _policy_evidence() -> dict:
             },
         },
         "unknown_field": HIDDEN_VALUE,
+    }
+
+
+def _valid_c300_evidence() -> dict:
+    data = {
+        "sku": "C300",
+        "snapshot": "qh-2026-06-v1",
+        "on_hand": 11,
+        "reserved": 1,
+        "safety_stock": 9,
+    }
+    return {
+        "source_type": "api",
+        "evidence_id": C300_STOCK_ID,
+        "snapshot": "qh-2026-06-v1",
+        "endpoint": "/inventory/C300",
+        "data": data,
+        "content_hash": content_digest(InventoryData.model_validate(data)),
     }
 
 
@@ -179,6 +205,27 @@ def _denied_report(task_id: str) -> dict:
             "attempt": 1,
             "execution_key": HIDDEN_EXECUTION_KEY,
         }],
+    )
+
+
+def _c300_report(task_id: str, *, status: str = "completed", stop_reason: str = "done",
+                 missing_tools=None) -> dict:
+    return _report(
+        task_id,
+        status=status,
+        stop_reason=stop_reason,
+        sections=[
+            _sections()[0],
+            {"title": "库存快照", "text": C300_STOCK_TEXT, "evidence_id": C300_STOCK_ID},
+            _sections()[2],
+        ],
+        evidence=[_sales_evidence(), _valid_c300_evidence(), _policy_evidence()],
+        missing_tools=[] if missing_tools is None else missing_tools,
+        audit=[
+            _audit("sales_summary", SALES_ID, HIDDEN_CALL_ID),
+            _audit("inventory_status", C300_STOCK_ID, HIDDEN_CALL_ID),
+            _audit("warehouse_policy", POLICY_ID, HIDDEN_CALL_ID),
+        ],
     )
 
 
@@ -358,6 +405,59 @@ def _json_objects(app) -> list[dict]:
         if isinstance(value, dict):
             objects.append(value)
     return objects
+
+
+def _all_json_objects(app) -> list[dict]:
+    objects = list(_json_objects(app))
+    for expander in app.expander:
+        for element in getattr(expander, "json", []):
+            value = element.value
+            if isinstance(value, str):
+                try:
+                    value = json.loads(value)
+                except ValueError:
+                    continue
+            if isinstance(value, dict):
+                objects.append(value)
+    return objects
+
+
+def _block_text(block) -> str:
+    chunks = []
+    for attribute in ("caption", "markdown", "text", "warning", "info", "error", "json"):
+        for element in getattr(block, attribute, []):
+            value = getattr(element, "value", None)
+            if value is not None:
+                if isinstance(value, (dict, list)):
+                    value = json.dumps(value, ensure_ascii=False)
+                chunks.append(str(value))
+    return "\n".join(chunks)
+
+
+def _call_entry_block(app):
+    return next(
+        block for block in app.container
+        if any(markdown.value.startswith("**第 ") for markdown in block.markdown)
+    )
+
+
+def _section_blocks(app) -> list:
+    return [
+        block for block in app.container
+        if any(
+            caption.value.startswith("关联工具调用：")
+            or caption.value.startswith("未匹配到唯一工具调用：")
+            for caption in block.caption
+        )
+    ]
+
+
+def _assert_no_affirmative_threshold(text: str) -> None:
+    cleaned = text.replace("无法判断是否低于安全库存", "")
+    assert "安全库存对比：C300" not in cleaned
+    assert C300_COMPARISON not in cleaned
+    for phrase in ("高于安全库存", "低于安全库存", "等于安全库存"):
+        assert phrase not in cleaned
 
 
 def _open_app(monkeypatch, fake: ScenarioAPI):
@@ -1165,4 +1265,199 @@ def test_apptest_missing_evidence_contradiction_and_history_switch(monkeypatch):
     assert "审计序号 2 · 成功 · 成功记录与缺失声明矛盾，需核对，不认定失败" in _all_text(app)
     assert not any(
         method in {"POST", "PUT", "PATCH", "DELETE"} for method, _path in fake.requests
+    )
+
+
+def test_apptest_missing_inventory_declaration_suppresses_threshold_in_section_and_trace(monkeypatch):
+    partial = _c300_report(
+        "run-partial-c300",
+        status="partial",
+        stop_reason="missing_evidence",
+        missing_tools=["inventory_status"],
+    )
+    completed_missing = _c300_report(
+        "run-completed-c300",
+        status="completed",
+        stop_reason="done",
+        missing_tools=["inventory_status"],
+    )
+    fake = ScenarioAPI(runs={"thread-a": [
+        {"run_id": "run-partial-c300", "task": {"kind": "overview"}, "report": partial},
+        {"run_id": "run-completed-c300", "task": {"kind": "overview"}, "report": completed_missing},
+    ]})
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+
+    for run_id, expected_status_text in (
+        ("run-partial-c300", "已取得部分结果。部分工具未能提供可核查的证据。"),
+        ("run-completed-c300", "报告标记已完成但声明缺少依据，需核对，不认定失败。"),
+    ):
+        _select(app, "会话记录", run_id)
+        assert not app.exception
+        assert not app.error
+        text = _all_text(app)
+        assert expected_status_text in text
+        assert "库存依据缺失：无法判断是否低于安全库存，不给出补货结论" in text
+        assert "审计序号 2 · 成功 · 成功记录与缺失声明矛盾，需核对，不认定失败" in text
+        assert MISSING_INVENTORY_CONFLICT in text
+        _assert_no_affirmative_threshold(text)
+        assert not [
+            item for item in _all_json_objects(app)
+            if "安全库存对比" in (item.get("业务数据") or {})
+        ]
+        assert any(
+            (item.get("业务数据") or {}).get("商品") == "C300"
+            and (item.get("业务数据") or {}).get("在库") == 11
+            for item in _all_json_objects(app)
+        )
+
+        stock_block = next(
+            block for block in _section_blocks(app) if C300_STOCK_TEXT in _block_text(block)
+        )
+        stock_text = _block_text(stock_block)
+        assert "关联工具调用：第 2 条 · 库存快照 · 成功" in stock_text
+        assert C300_STOCK_TEXT in stock_text
+        assert MISSING_INVENTORY_CONFLICT in stock_text
+        _assert_no_affirmative_threshold(stock_text)
+        assert "安全库存对比" not in stock_text.replace(MISSING_INVENTORY_CONFLICT, "")
+        assert "在库" in stock_text
+
+        sales_block = next(
+            block for block in _section_blocks(app) if SALES_TEXT in _block_text(block)
+        )
+        sales_text = _block_text(sales_block)
+        assert "关联工具调用：第 1 条 · 销售汇总 · 成功" in sales_text
+        assert MISSING_INVENTORY_CONFLICT not in sales_text
+
+        _select_index(app, "查看单次调用依据", 1)
+        assert not app.exception
+        assert not app.error
+        call_text = _block_text(_call_entry_block(app))
+        assert "对应依据：库存 HTTP API" in call_text
+        assert "对应报告章节：第 2 节 · 库存快照" in call_text
+        assert "C300" in call_text
+        assert "数据快照 qh-2026-06-v1" in call_text
+        assert MISSING_INVENTORY_CONFLICT in call_text
+        _assert_no_affirmative_threshold(call_text)
+        assert "安全库存对比" not in call_text.replace(MISSING_INVENTORY_CONFLICT, "")
+
+    assert not any(
+        method in {"POST", "PUT", "PATCH", "DELETE"} for method, _path in fake.requests
+    )
+
+
+def test_apptest_missing_inventory_declaration_history_switch_and_recovery(monkeypatch):
+    partial = _c300_report(
+        "run-part-switch",
+        status="partial",
+        stop_reason="missing_evidence",
+        missing_tools=["inventory_status"],
+    )
+    complete = _c300_report(
+        "run-good-switch",
+        status="completed",
+        stop_reason="done",
+        missing_tools=[],
+    )
+    completed_missing = _c300_report(
+        "run-conflict-switch",
+        status="completed",
+        stop_reason="done",
+        missing_tools=["inventory_status"],
+    )
+    original = json.loads(json.dumps([partial, complete, completed_missing]))
+    fake = ScenarioAPI(runs={"thread-a": [
+        {"run_id": "run-part-switch", "task": {"kind": "overview"}, "report": partial},
+        {"run_id": "run-good-switch", "task": {"kind": "overview"}, "report": complete},
+        {
+            "run_id": "run-conflict-switch",
+            "task": {"kind": "overview"},
+            "report": completed_missing,
+        },
+    ]})
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(ANALYST_TOKEN).run()
+
+    for run_id in (
+        "run-part-switch",
+        "run-good-switch",
+        "run-conflict-switch",
+        "run-good-switch",
+        "run-part-switch",
+    ):
+        _select(app, "会话记录", run_id)
+        assert not app.exception
+        assert not app.error
+        text = _all_text(app)
+        if run_id == "run-good-switch":
+            assert C300_COMPARISON in text
+            assert MISSING_INVENTORY_CONFLICT not in text
+            assert "库存依据缺失" not in text
+            assert "缺少依据：" not in text
+            assert "需核对" not in text
+            _select_index(app, "查看单次调用依据", 1)
+            call_text = _block_text(_call_entry_block(app))
+            assert C300_COMPARISON in call_text
+            assert MISSING_INVENTORY_CONFLICT not in call_text
+        else:
+            assert MISSING_INVENTORY_CONFLICT in text
+            _assert_no_affirmative_threshold(text)
+            _select_index(app, "查看单次调用依据", 1)
+            call_text = _block_text(_call_entry_block(app))
+            assert MISSING_INVENTORY_CONFLICT in call_text
+            assert C300_COMPARISON not in call_text
+
+    assert json.loads(json.dumps([partial, complete, completed_missing])) == original
+    assert not any(
+        method in {"POST", "PUT", "PATCH", "DELETE"} for method, _path in fake.requests
+    )
+
+    recovered = _c300_report(
+        "run-recovery-c300",
+        status="completed",
+        stop_reason="done",
+        missing_tools=[],
+    )
+    recovery_fake = ScenarioAPI(
+        runs={"thread-a": [
+            {"run_id": "run-recovery-c300", "task": {"kind": "overview"}, "report": None},
+            {
+                "run_id": "run-part-switch",
+                "task": {"kind": "overview"},
+                "report": partial,
+            },
+        ]},
+        resume_reports={"run-recovery-c300": recovered},
+    )
+    recovery_app = _open_app(monkeypatch, recovery_fake)
+    recovery_app.text_input[0].input(ANALYST_TOKEN).run()
+    assert not recovery_app.exception
+    assert not recovery_app.error
+    assert "继续任务" in [button.label for button in recovery_app.button]
+
+    _click(recovery_app, "继续任务")
+    assert not recovery_app.exception
+    assert not recovery_app.error
+    recovered_text = _all_text(recovery_app)
+    assert "已完成" in recovered_text
+    assert C300_COMPARISON in recovered_text
+    assert MISSING_INVENTORY_CONFLICT not in recovered_text
+    assert "库存依据缺失" not in recovered_text
+    assert "缺少依据：" not in recovered_text
+    _select_index(recovery_app, "查看单次调用依据", 1)
+    assert C300_COMPARISON in _block_text(_call_entry_block(recovery_app))
+
+    _select(recovery_app, "会话记录", "run-part-switch")
+    assert MISSING_INVENTORY_CONFLICT in _all_text(recovery_app)
+    assert C300_COMPARISON not in _all_text(recovery_app)
+
+    _select(recovery_app, "会话记录", "run-recovery-c300")
+    assert C300_COMPARISON in _all_text(recovery_app)
+    assert MISSING_INVENTORY_CONFLICT not in _all_text(recovery_app)
+    assert recovery_fake.requests.count(
+        ("POST", "/agent/threads/thread-a/runs/run-recovery-c300/resume")
+    ) == 1
+    assert not any(method == "PUT" for method, _path in recovery_fake.requests)
+    assert not any(
+        method == "POST" and path == "/agent/tasks" for method, path in recovery_fake.requests
     )
