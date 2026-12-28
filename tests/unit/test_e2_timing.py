@@ -8,7 +8,9 @@ import json
 import math
 from pathlib import Path
 import re
+import shlex
 import sys
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +21,7 @@ ARCHIVE = ROOT / "docs/evaluation_runs/enterprise/ea-042-e2-timing-20261227"
 LEGACY_RUN_ID = "ea-042-e2-timing-20261227"
 HANDOFF = ROOT / "docs/handoff/042-e2-timing.md"
 NEW_HANDOFF = ROOT / "docs/handoff/EA-057-timing-archive.md"
+FOLLOWUP_HANDOFF = ROOT / "docs/handoff/EA-057F-timing-archive.md"
 
 
 def load_timing():
@@ -742,7 +745,7 @@ def test_archived_measurement_has_thirty_valid_samples_and_consistent_metrics():
     metrics = json.loads((ARCHIVE / "metrics.json").read_text(encoding="utf-8"))
 
     assert config["run_id"] == LEGACY_RUN_ID
-    assert config["run_id"] != timing.RUN_ID
+    assert config["run_id"] != timing.PROTOCOL_VERSION
     assert config["measurement"]["samples_per_group"] >= 30
     assert config["measurement"]["warmup_per_group"] >= 1
     assert config["measurement"]["warmup_included_in_stats"] is False
@@ -872,15 +875,28 @@ def _snapshot(directory: Path) -> dict[str, bytes]:
     }
 
 
-def test_default_output_and_run_id_are_new_independent_archives():
-    assert timing.RUN_ID == "ea-057-e2-timing-20261228"
-    assert timing.RUN_ID != LEGACY_RUN_ID
-    assert timing.DEFAULT_OUTPUT == timing.ARCHIVE_ROOT / timing.RUN_ID
-    assert timing.DEFAULT_OUTPUT.parent == timing.ARCHIVE_ROOT
-    assert timing.DEFAULT_OUTPUT.name not in timing.LEGACY_OUTPUT_NAMES
-    assert timing.BASE_SHORT_SHA != "e5e5de3"
-    assert "ea-042" not in timing.DEFAULT_OUTPUT.name
-    assert "ea-054" not in timing.DEFAULT_OUTPUT.name
+def test_new_run_id_and_default_allocation_are_unique_and_protocol_is_fixed(tmp_path, monkeypatch):
+    fixed = datetime(2026, 12, 28, 10, 0, 0, tzinfo=timezone.utc)
+    first_id = timing.new_run_id(now=fixed, token="1a2b3c4d")
+    second_id = timing.new_run_id(now=fixed, token="1a2b3c4e")
+    assert first_id != second_id
+    assert first_id.startswith(timing.RUN_ID_PREFIX)
+    assert timing.PROTOCOL_VERSION != first_id
+    assert all(len(part) < 16 for part in first_id.split("-"))
+
+    archive_root = tmp_path / "archive-root"
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
+    first_run, first_path = timing.allocate_default_output(now=fixed, token="1a2b3c4d")
+    second_run, second_path = timing.allocate_default_output(now=fixed, token="1a2b3c4e")
+    assert first_run == first_path.name
+    assert second_run == second_path.name
+    assert first_path != second_path
+    assert first_path.parent == archive_root.resolve()
+    assert first_run not in timing.LEGACY_OUTPUT_NAMES
+    assert second_run not in timing.LEGACY_OUTPUT_NAMES
+    assert "ea-042" not in first_run and "ea-054" not in first_run
+    with pytest.raises(timing.ArchiveConflictError):
+        timing.allocate_default_output(now=fixed, token="1a2b3c4d")
 
 
 def test_output_guard_rejects_legacy_archives_and_equivalent_paths(tmp_path, monkeypatch):
@@ -904,8 +920,17 @@ def test_output_guard_rejects_legacy_archives_and_equivalent_paths(tmp_path, mon
         with pytest.raises(timing.ArchiveConflictError):
             timing.validate_output_dir(candidate)
 
-    fresh = archive_root / "ea-057-e2-timing-20261228"
+    fresh = archive_root / "ea-057f-e2-timing-20261228-100000-1a2b3c4d"
     assert timing.validate_output_dir(fresh) == fresh.resolve()
+
+
+def test_output_guard_rejects_broken_symlinks_before_resolve(tmp_path):
+    dangling = tmp_path / "dangling-link"
+    dangling.symlink_to(tmp_path / "missing-target")
+    with pytest.raises(timing.ArchiveConflictError, match="broken symlink"):
+        timing.validate_output_dir(dangling)
+    with pytest.raises(timing.ArchiveConflictError, match="broken symlink"):
+        timing.validate_output_dir(dangling / "nested")
 
 
 def test_output_guard_rejects_non_empty_targets_without_touching_files(tmp_path, monkeypatch):
@@ -917,29 +942,102 @@ def test_output_guard_rejects_non_empty_targets_without_touching_files(tmp_path,
     (populated / "config.json").write_text("original", encoding="utf-8")
     before = _snapshot(populated)
     with pytest.raises(timing.ArchiveConflictError):
-        timing.write_outputs(populated, samples=1, warmup=0, command="cmd")
+        timing.write_outputs(populated, samples=1, warmup=0)
     assert _snapshot(populated) == before
 
     file_target = tmp_path / "not-a-dir"
     file_target.write_text("keep", encoding="utf-8")
     with pytest.raises(timing.ArchiveConflictError):
-        timing.write_outputs(file_target, samples=1, warmup=0, command="cmd")
+        timing.write_outputs(file_target, samples=1, warmup=0)
     assert file_target.read_text(encoding="utf-8") == "keep"
 
     empty = tmp_path / "empty-run"
     empty.mkdir()
-    timing.write_outputs(empty, samples=1, warmup=0, command="cmd")
+    timing.write_outputs(empty, samples=1, warmup=0)
     assert (empty / "config.json").exists()
 
 
-def test_default_output_can_only_be_written_once(tmp_path, monkeypatch, capsys):
+def test_default_runs_allocate_distinct_directories_and_run_ids(tmp_path, monkeypatch):
     archive_root = tmp_path / "docs/evaluation_runs/enterprise"
     monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
-    monkeypatch.setattr(timing, "DEFAULT_OUTPUT", archive_root / timing.RUN_ID)
     monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
 
     assert timing.main(["--samples", "1", "--warmup", "0"]) == 0
-    target = archive_root / timing.RUN_ID
+    first_targets = list(archive_root.iterdir())
+    assert len(first_targets) == 1
+    first_target = first_targets[0]
+    first_config = json.loads((first_target / "config.json").read_text(encoding="utf-8"))
+    first_snapshot = _snapshot(first_target)
+    assert first_config["run_id"] == first_target.name
+    assert first_config["protocol_version"] == timing.PROTOCOL_VERSION
+
+    assert timing.main(["--samples", "1", "--warmup", "0"]) == 0
+    second_targets = [path for path in archive_root.iterdir() if path != first_target]
+    assert len(second_targets) == 1
+    second_target = second_targets[0]
+    second_config = json.loads((second_target / "config.json").read_text(encoding="utf-8"))
+    assert second_config["run_id"] == second_target.name
+    assert second_config["run_id"] != first_config["run_id"]
+    assert second_config["protocol_version"] == timing.PROTOCOL_VERSION
+    assert _snapshot(first_target) == first_snapshot
+    assert sorted(path.name for path in second_target.iterdir()) == [
+        "config.json",
+        "metrics.json",
+        "report.md",
+        "samples.jsonl",
+        "warmup.jsonl",
+    ]
+
+
+def test_explicit_same_output_path_is_refused_without_touching_files(tmp_path, monkeypatch, capsys):
+    archive_root = tmp_path / "docs/evaluation_runs/enterprise"
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
+    target = archive_root / "explicit-same-run"
+
+    assert timing.main(["--output", str(target), "--samples", "1", "--warmup", "0"]) == 0
+    before = _snapshot(target)
+    capsys.readouterr()
+    assert timing.main(["--output", str(target), "--samples", "1", "--warmup", "0"]) == 2
+    assert _snapshot(target) == before
+    assert "refusing to overwrite non-empty output" in capsys.readouterr().err
+
+
+def test_concurrent_writers_to_same_empty_output_cannot_overwrite(tmp_path, monkeypatch):
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", tmp_path / "archive-root")
+    monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
+    target = tmp_path / "race-run"
+    target.mkdir()
+    original_validate = timing.validate_output_dir
+    barrier = threading.Barrier(2)
+    local = threading.local()
+
+    def gated_validate(path):
+        result = original_validate(path)
+        if not getattr(local, "waited", False):
+            local.waited = True
+            barrier.wait(timeout=5)
+        return result
+
+    monkeypatch.setattr(timing, "validate_output_dir", gated_validate)
+    outcomes: list[str] = []
+    errors: list[str] = []
+
+    def writer() -> None:
+        try:
+            timing.write_outputs(target, samples=1, warmup=0)
+            outcomes.append("written")
+        except timing.ArchiveConflictError as error:
+            errors.append(str(error))
+
+    threads = [threading.Thread(target=writer) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert outcomes == ["written"]
+    assert len(errors) == 1
     assert sorted(path.name for path in target.iterdir()) == [
         "config.json",
         "metrics.json",
@@ -947,38 +1045,48 @@ def test_default_output_can_only_be_written_once(tmp_path, monkeypatch, capsys):
         "samples.jsonl",
         "warmup.jsonl",
     ]
-    before = _snapshot(target)
-    capsys.readouterr()
-
-    assert timing.main(["--samples", "1", "--warmup", "0"]) == 2
-    assert _snapshot(target) == before
-    assert "refusing to overwrite non-empty output" in capsys.readouterr().err
+    config = json.loads((target / "config.json").read_text(encoding="utf-8"))
+    assert config["run_id"].startswith(timing.RUN_ID_PREFIX)
+    assert config["run_id"] != timing.PROTOCOL_VERSION
 
 
 def test_explicit_new_output_writes_consistent_metadata_without_local_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(timing, "ARCHIVE_ROOT", tmp_path / "archive-root")
     monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
-    target = tmp_path / "explicit-new-run"
-    metrics = timing.write_outputs(target, samples=2, warmup=1, command="cmd-placeholder")
+    target = tmp_path / "alice-private-run"
+    run_id = "ea-057f-e2-timing-20261228-101010-1a2b3c4d"
+    metrics = timing.write_outputs(target, samples=2, warmup=1, run_id=run_id)
 
     config = json.loads((target / "config.json").read_text(encoding="utf-8"))
     report = (target / "report.md").read_text(encoding="utf-8")
     samples = _read_jsonl(target / "samples.jsonl")
     warmup = _read_jsonl(target / "warmup.jsonl")
+    expected_command = timing.build_reproduce_command(samples=2, warmup=1)
 
-    assert config["run_id"] == metrics["run_id"] == timing.RUN_ID
+    assert config["run_id"] == metrics["run_id"] == run_id
+    assert config["run_id"] != target.name
+    assert config["protocol_version"] == metrics["protocol_version"] == timing.PROTOCOL_VERSION
     assert config["base_short_sha"] == metrics["base_short_sha"] == timing.BASE_SHORT_SHA
     assert config["branch"] == metrics["branch"] == timing.BRANCH
-    assert config["output"] == metrics["output"] == "<external>/explicit-new-run"
-    assert config["reproduce_command"] == metrics["reproduce_command"] == "cmd-placeholder"
+    assert config["output"] == metrics["output"] == "<external>"
+    assert config["reproduce_parameters"] == {"samples": 2, "warmup": 1}
+    assert config["reproduce_command"] == metrics["reproduce_command"] == expected_command
+    assert "--output" not in expected_command
+    assert "cmd-placeholder" not in json.dumps(config)
     assert config["legacy_archives_read_only"] == list(timing.LEGACY_OUTPUT_NAMES)
-    assert timing.RUN_ID in report
+    assert run_id in report
+    assert timing.PROTOCOL_VERSION in report
     assert config["base_short_sha"] in report
     assert config["output"] in report
     assert len(samples) == 2 * len(timing.GROUPS)
     assert len(warmup) == len(timing.GROUPS)
 
-    forbidden = (str(tmp_path), str(Path.home()))
+    tokens = shlex.split(expected_command)
+    cli_args = tokens[tokens.index("--samples"):]
+    parsed = timing.parse_args(cli_args)
+    assert parsed.samples == 2 and parsed.warmup == 1 and parsed.output is None
+
+    forbidden = (str(tmp_path), str(Path.home()), target.name)
     for path in target.iterdir():
         content = path.read_text(encoding="utf-8")
         for needle in forbidden:
@@ -986,14 +1094,35 @@ def test_explicit_new_output_writes_consistent_metadata_without_local_paths(tmp_
         assert path.stat().st_size < 1_000_000
 
 
-def test_display_output_path_keeps_repo_relative_paths(tmp_path, monkeypatch):
+def test_reproduce_command_is_directly_runnable_and_allocates_fresh_archive(tmp_path, monkeypatch):
+    archive_root = tmp_path / "docs/evaluation_runs/enterprise"
+    monkeypatch.setattr(timing, "ARCHIVE_ROOT", archive_root)
+    monkeypatch.setattr(timing, "measure_group", _fake_measure_group)
+    command = timing.build_reproduce_command(samples=1, warmup=0)
+    tokens = shlex.split(command)
+    cli_args = tokens[tokens.index("--samples"):]
+    parsed = timing.parse_args(cli_args)
+    assert parsed.output is None
+
+    assert timing.main(cli_args) == 0
+    targets = list(archive_root.iterdir())
+    assert len(targets) == 1
+    config = json.loads((targets[0] / "config.json").read_text(encoding="utf-8"))
+    assert config["reproduce_command"] == command
+    assert config["run_id"] == targets[0].name
+    assert config["protocol_version"] == timing.PROTOCOL_VERSION
+
+
+def test_display_output_path_keeps_repo_relative_paths_and_hides_external_leaf(tmp_path, monkeypatch):
     monkeypatch.setattr(timing, "ROOT", tmp_path)
-    relative = tmp_path / "docs/evaluation_runs/enterprise/ea-057-e2-timing-20261228"
+    relative = tmp_path / "docs/evaluation_runs/enterprise/ea-057f-e2-timing-20261228"
     assert timing.display_output_path(relative) == (
-        "docs/evaluation_runs/enterprise/ea-057-e2-timing-20261228"
+        "docs/evaluation_runs/enterprise/ea-057f-e2-timing-20261228"
     )
-    external = tmp_path.parent / "outside-root" / "run"
-    assert timing.display_output_path(external) == "<external>/run"
+    external = tmp_path.parent / "outside-root" / "alice-username"
+    rendered = timing.display_output_path(external)
+    assert rendered == "<external>"
+    assert "alice-username" not in rendered
 
 
 def test_new_deliverables_have_no_sensitive_literal_patterns():
@@ -1018,6 +1147,7 @@ def test_new_deliverables_have_no_sensitive_literal_patterns():
         ARCHIVE / "report.md",
         HANDOFF,
         NEW_HANDOFF,
+        FOLLOWUP_HANDOFF,
     ]
     for path in files:
         assert path.exists(), path

@@ -25,7 +25,7 @@ import statistics
 import sys
 import time
 from typing import Callable, Sequence
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import httpx
 from streamlit.testing.v1 import AppTest
@@ -53,10 +53,11 @@ from test_workbench_evidence import (  # noqa: E402
 )
 
 ARCHIVE_ROOT = ROOT / "docs/evaluation_runs/enterprise"
-DEFAULT_OUTPUT = ARCHIVE_ROOT / "ea-057-comparison-timing-20261228"
-RUN_ID = "ea-057-comparison-timing-20261228"
-BRANCH = "sol/ea-057-timing-archive"
+PROTOCOL_VERSION = "ea-057f-comparison-timing-v1"
+RUN_ID_PREFIX = "ea-057f-comparison-timing"
+BRANCH = "sol/ea-057f-timing-archive"
 BASE_SHORT_SHA = "0e02e0a7"
+OUTPUT_LOCK_NAME = ".archive-lock"
 LEGACY_OUTPUT_NAMES = (
     "ea-042-e2-timing-20261227",
     "ea-054-comparison-timing-20261228",
@@ -73,6 +74,21 @@ class ArchiveConflictError(ValueError):
 
 def _normalized_path(path: Path) -> Path:
     return path.expanduser().resolve(strict=False)
+
+
+def _reject_broken_symlinks(output: Path) -> None:
+    """Reject dangling links before resolve() hides their original link state."""
+    absolute = Path(os.path.abspath(Path(output).expanduser()))
+    for candidate in (absolute, *absolute.parents):
+        try:
+            if candidate.is_symlink() and not candidate.exists():
+                raise ArchiveConflictError(
+                    f"refusing to write through broken symlink: {output}"
+                )
+        except OSError as error:
+            raise ArchiveConflictError(
+                f"refusing to write through inaccessible symlink: {output}"
+            ) from error
 
 
 def _path_is_within(path: Path, parent: Path) -> bool:
@@ -92,10 +108,32 @@ def legacy_archive_dirs() -> tuple[Path, ...]:
     return tuple(ARCHIVE_ROOT / name for name in LEGACY_OUTPUT_NAMES)
 
 
+def new_run_id(
+    now: datetime | None = None,
+    token: str | None = None,
+) -> str:
+    moment = now if now is not None else datetime.now(timezone.utc)
+    stamp = moment.strftime("%Y%m%d-%H%M%S")
+    suffix = token if token is not None else uuid4().hex[:8]
+    if len(suffix) != 8 or any(
+        character not in "0123456789abcdef" for character in suffix
+    ):
+        raise ValueError("run token must be 8 lowercase hexadecimal characters")
+    return f"{RUN_ID_PREFIX}-{stamp}-{suffix}"
+
+
 def validate_output_dir(output: Path) -> Path:
     """Reject legacy archives, equivalent paths, files, and non-empty targets."""
-    target = _normalized_path(Path(output))
+    raw = Path(output)
+    _reject_broken_symlinks(raw)
+    try:
+        target = _normalized_path(raw)
+    except (OSError, RuntimeError) as error:
+        raise ArchiveConflictError(
+            f"refusing to use inaccessible output path: {output}"
+        ) from error
     for protected in legacy_archive_dirs():
+        _reject_broken_symlinks(protected)
         protected_path = _normalized_path(protected)
         if (
             _path_is_within(target, protected_path)
@@ -105,8 +143,6 @@ def validate_output_dir(output: Path) -> Path:
             raise ArchiveConflictError(
                 f"refusing to write into legacy archive path: {output}"
             )
-    if target.is_symlink() and not target.exists():
-        raise ArchiveConflictError(f"refusing to write through broken symlink: {output}")
     if target.exists():
         if not target.is_dir():
             raise ArchiveConflictError(
@@ -119,10 +155,93 @@ def validate_output_dir(output: Path) -> Path:
     return target
 
 
-def prepare_output_dir(output: Path) -> Path:
+def allocate_default_output(
+    *,
+    now: datetime | None = None,
+    token: str | None = None,
+) -> tuple[str, Path]:
+    """Reserve a fresh archive directory and matching per-run identifier."""
+    _reject_broken_symlinks(ARCHIVE_ROOT)
+    root = _normalized_path(ARCHIVE_ROOT)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise ArchiveConflictError(f"unable to create archive root: {error}") from error
+    for _ in range(64):
+        run_id = new_run_id(now=now, token=token)
+        target = root / run_id
+        try:
+            validate_output_dir(target)
+            os.mkdir(target)
+        except FileExistsError:
+            if token is not None:
+                break
+            continue
+        except ArchiveConflictError:
+            if token is not None:
+                break
+            continue
+        return run_id, target
+    raise ArchiveConflictError("unable to allocate a unique default output directory")
+
+
+@contextmanager
+def _exclusive_output_dir(output: Path):
     target = validate_output_dir(output)
-    target.mkdir(parents=True, exist_ok=True)
-    return target
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.mkdir(target)
+        except FileExistsError:
+            pass
+    except OSError as error:
+        raise ArchiveConflictError(
+            f"refusing to create output directory: {output}"
+        ) from error
+    target = validate_output_dir(output)
+    lock_path = target / OUTPUT_LOCK_NAME
+    try:
+        descriptor = os.open(
+            lock_path,
+            os.O_CREAT | os.O_EXCL | os.O_WRONLY,
+            0o600,
+        )
+    except FileExistsError as error:
+        raise ArchiveConflictError(
+            f"refusing to overwrite concurrently claimed output: {output}"
+        ) from error
+    except OSError as error:
+        raise ArchiveConflictError(
+            f"refusing to create output lock: {output}"
+        ) from error
+    os.close(descriptor)
+    try:
+        if any(path.name != OUTPUT_LOCK_NAME for path in target.iterdir()):
+            raise ArchiveConflictError(
+                f"refusing to overwrite non-empty output: {output}"
+            )
+        yield target
+    finally:
+        try:
+            lock_path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def build_reproduce_command(*, samples: int, warmup: int) -> str:
+    if (
+        isinstance(samples, bool)
+        or not isinstance(samples, int)
+        or samples < DEFAULT_SAMPLES
+    ):
+        raise ValueError(f"samples must be at least {DEFAULT_SAMPLES}")
+    if isinstance(warmup, bool) or not isinstance(warmup, int) or warmup < 0:
+        raise ValueError("warmup must be a non-negative integer")
+    return (
+        "UV_CACHE_DIR=/tmp/uv-cache2 uv run --offline --no-sync "
+        "python scripts/comparison_timing.py "
+        f"--samples {samples} --warmup {warmup}"
+    )
 
 
 def display_output_path(output: Path) -> str:
@@ -131,7 +250,7 @@ def display_output_path(output: Path) -> str:
     try:
         return resolved.relative_to(_normalized_path(ROOT)).as_posix()
     except ValueError:
-        return f"<external>/{resolved.name or 'output'}"
+        return "<external>"
 
 
 SUCCESS_CAPTION = "比较口径：同地区 华东 · 2026-06-01 → 2026-06-02（后日减前日）。"
@@ -861,10 +980,11 @@ def build_config(
     warmup: int,
     metadata: dict[str, dict],
     output: Path,
-    command: str,
+    run_id: str,
 ) -> dict:
     return {
-        "run_id": RUN_ID,
+        "protocol_version": PROTOCOL_VERSION,
+        "run_id": run_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "base_short_sha": BASE_SHORT_SHA,
         "branch": BRANCH,
@@ -904,7 +1024,11 @@ def build_config(
             "timed_request_contract": "read-only GETs; no task submission, resume, memory write, or source fetch",
         },
         "environment": environment_info(),
-        "reproduce_command": command,
+        "reproduce_parameters": {"samples": samples, "warmup": warmup},
+        "reproduce_command": build_reproduce_command(
+            samples=samples,
+            warmup=warmup,
+        ),
         "output": display_output_path(output),
     }
 
@@ -927,7 +1051,8 @@ def build_metrics(
         for group in GROUPS for record in warmup_records[group] if not record["valid"]
     ]
     return {
-        "schema": "ea-057-comparison-timing-v1",
+        "schema": PROTOCOL_VERSION,
+        "protocol_version": config["protocol_version"],
         "run_id": config["run_id"],
         "created_at": config["created_at"],
         "base_short_sha": config["base_short_sha"],
@@ -946,6 +1071,7 @@ def build_metrics(
         "history_payload_bytes_definition": HISTORY_PAYLOAD_DEFINITION,
         "timed_requests_definition": TIMED_REQUESTS_DEFINITION,
         "environment": config["environment"],
+        "reproduce_parameters": config["reproduce_parameters"],
         "reproduce_command": config["reproduce_command"],
     }
 
@@ -968,7 +1094,8 @@ def build_report_md(config: dict, metrics: dict) -> str:
         f"日期：{created.date().isoformat()}（Asia/Shanghai）",
         f"分支：`{config['branch']}`",
         f"基准短 SHA：`{config['base_short_sha']}`（完整 40 位 SHA 见最终回执）",
-        f"运行标识：`{config['run_id']}`；输出目录：`{config['output']}`。",
+        f"固定口径版本：`{config['protocol_version']}`；运行标识：`{config['run_id']}`；"
+        f"输出目录：`{config['output']}`（外部路径不记录目录名）。",
         "范围：更新离线测量脚本的默认输出与防覆盖校验，新增独立脱敏归档与交接；未修改产品代码、依赖、种子或历史归档。断网合成，未触碰 holdout。",
         "旧档案（" + "、".join(f"`{name}`" for name in config["legacy_archives_read_only"]) + "）"
         "仅只读保留，脚本拒绝写入旧目录及其子目录、等价路径、非空目标。",
@@ -1063,37 +1190,45 @@ def write_archive(
     records: dict[str, list[dict]],
     warmup_records: dict[str, list[dict]],
 ) -> None:
-    target = prepare_output_dir(output)
-    (target / "config.json").write_text(
-        json.dumps(config, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    (target / "metrics.json").write_text(
-        json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    samples = sorted(
-        (record for group in GROUPS for record in records[group]),
-        key=lambda record: (record.get("round", 0), record.get("order_position", 0)),
-    )
-    warmups = sorted(
-        (record for group in GROUPS for record in warmup_records[group]),
-        key=lambda record: (record.get("warmup", 0), record.get("order_position", 0)),
-    )
-    (target / "samples.jsonl").write_text(
-        "".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in samples),
-        encoding="utf-8",
-    )
-    (target / "warmup.jsonl").write_text(
-        "".join(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n" for record in warmups),
-        encoding="utf-8",
-    )
-    (target / "report.md").write_text(build_report_md(config, metrics), encoding="utf-8")
+    with _exclusive_output_dir(output) as target:
+        (target / "config.json").write_text(
+            json.dumps(config, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (target / "metrics.json").write_text(
+            json.dumps(metrics, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        samples = sorted(
+            (record for group in GROUPS for record in records[group]),
+            key=lambda record: (record.get("round", 0), record.get("order_position", 0)),
+        )
+        warmups = sorted(
+            (record for group in GROUPS for record in warmup_records[group]),
+            key=lambda record: (record.get("warmup", 0), record.get("order_position", 0)),
+        )
+        (target / "samples.jsonl").write_text(
+            "".join(
+                json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+                for record in samples
+            ),
+            encoding="utf-8",
+        )
+        (target / "warmup.jsonl").write_text(
+            "".join(
+                json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n"
+                for record in warmups
+            ),
+            encoding="utf-8",
+        )
+        (target / "report.md").write_text(
+            build_report_md(config, metrics), encoding="utf-8"
+        )
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--samples", type=int, default=DEFAULT_SAMPLES)
     parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
     args = parser.parse_args(argv)
@@ -1106,27 +1241,27 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    output = args.output if args.output.is_absolute() else ROOT / args.output
+    allocated_default = args.output is None
+    if allocated_default:
+        run_id, output = allocate_default_output()
+    else:
+        output = args.output if args.output.is_absolute() else ROOT / args.output
+        try:
+            validate_output_dir(output)
+        except ArchiveConflictError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
+        run_id = new_run_id()
     try:
-        validate_output_dir(output)
-    except ArchiveConflictError as error:
-        print(f"error: {error}", file=sys.stderr)
-        return 2
-    command = (
-        "UV_CACHE_DIR=/tmp/uv-cache2 uv run --offline --no-sync python scripts/comparison_timing.py "
-        f"--output {display_output_path(output)} "
-        f"--samples {args.samples} --warmup {args.warmup}"
-    )
-    records, warmup_records, metadata = run_measurement(args.samples, args.warmup)
-    config = build_config(
-        samples=args.samples,
-        warmup=args.warmup,
-        metadata=metadata,
-        output=output,
-        command=command,
-    )
-    metrics = build_metrics(config, records, warmup_records)
-    try:
+        records, warmup_records, metadata = run_measurement(args.samples, args.warmup)
+        config = build_config(
+            samples=args.samples,
+            warmup=args.warmup,
+            metadata=metadata,
+            output=output,
+            run_id=run_id,
+        )
+        metrics = build_metrics(config, records, warmup_records)
         write_archive(
             output,
             config=config,
@@ -1135,8 +1270,20 @@ def main(argv: Sequence[str] | None = None) -> int:
             warmup_records=warmup_records,
         )
     except ArchiveConflictError as error:
+        if allocated_default:
+            try:
+                output.rmdir()
+            except OSError:
+                pass
         print(f"error: {error}", file=sys.stderr)
         return 2
+    except Exception:
+        if allocated_default:
+            try:
+                output.rmdir()
+            except OSError:
+                pass
+        raise
     print(json.dumps(metrics["groups"], ensure_ascii=False, indent=2))
     return 0 if not metrics["failures"] and not metrics["warmup"]["failures"] else 1
 
