@@ -1,0 +1,117 @@
+{
+  "protocol_version": "ea-071-overview-submit-timing-v1",
+  "run_id": "ea-071-overview-submit-timing-20261229-035312-7d148db1",
+  "created_at": "2026-12-29T03:54:04.883705+00:00",
+  "base_short_sha": "2f785577",
+  "branch": "sol/ea-071-overview-submit-timing",
+  "legacy_archives_read_only": [
+    "ea-042-e2-timing-20261227",
+    "ea-054-comparison-timing-20261228",
+    "ea-063f-failure-timing-20261228-165622-c3fce5e6"
+  ],
+  "scope": "offline AppTest timing of the second-round overview form submission on the EA-070F cross-day path (2026-06-01 华南 C300 success, then 2026-06-02 华南 C300 with normal inventory or persistent inventory failure); independent fresh state per sample; no real model, database, network, browser, or holdout; independent archive that never overwrites legacy EA-042/EA-054/EA-063F runs",
+  "first_round": {
+    "kind": "overview",
+    "question": "核对 2026-06-01 华南销售与 C300 库存，并引用盘点差异制度。",
+    "day": "2026-06-01",
+    "region": "华南",
+    "sku": "C300",
+    "expected_status": "completed",
+    "expected_sales_text": "2026-06-01 华南：1 笔订单，共 3 件，销售额 ¥300.00。",
+    "timed": false
+  },
+  "second_round": {
+    "kind": "overview",
+    "question": "核对 2026-06-02 华南销售与 C300 库存，并引用盘点差异制度。",
+    "day": "2026-06-02",
+    "region": "华南",
+    "sku": "C300",
+    "expected_sales_text": "2026-06-02 华南：1 笔订单，共 6 件，销售额 ¥480.00。",
+    "timed": true
+  },
+  "groups": {
+    "normal": {
+      "label": "次轮库存正常",
+      "expected_business_status": "completed",
+      "expected_tool_sequence": [
+        "sales_summary",
+        "inventory_status",
+        "warehouse_policy"
+      ],
+      "expected_planner_call_delta": 2,
+      "expected_tool_call_delta": 3,
+      "expected_attempt_delta": 3,
+      "expected_run_delta": 1,
+      "expect_inventory": true,
+      "expect_partial": false
+    },
+    "failure": {
+      "label": "次轮库存持续失败",
+      "expected_business_status": "partial_missing_inventory",
+      "expected_tool_sequence": [
+        "sales_summary",
+        "inventory_status",
+        "inventory_status",
+        "warehouse_policy"
+      ],
+      "expected_planner_call_delta": 2,
+      "expected_tool_call_delta": 4,
+      "expected_attempt_delta": 4,
+      "expected_run_delta": 1,
+      "expect_inventory": false,
+      "expect_partial": true
+    }
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before clicking the second-round form submit button '生成报告'",
+    "end": "immediately after that AppTest rerun returns",
+    "timed_window": "monotonic clock reads only immediately before the second-round form submit button '生成报告' click through the AppTest rerun return",
+    "preparation_excluded": [
+      "AppTest startup, token login, demo policy load and new-thread creation",
+      "first-round overview submission (2026-06-01 华南 C300) and its validation",
+      "fault injection switch for the second round",
+      "second-round form field selection and question input",
+      "report, evidence, audit, stale-output and request validation",
+      "archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "independent_initial_state": "each sample builds a fresh in-process FastAPI app, session store, memory store, AppTest workbench, analyst login, demo policy and thread",
+    "order": "balanced rotation across two groups; each round alternates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "validity_definition": "valid = measurement_ok and business_contract_ok; a contract-compliant partial missing-inventory report counts as a valid failure-group sample; invalid samples stay in the per-group denominator",
+    "business_status_definition": "completed = second round completed with inventory; partial_missing_inventory = contract-compliant partial report with two failed inventory attempts; business status is reported separately from measurement failures",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true,
+    "no_real_timeout_wait": true,
+    "retry_delay_note": "the failure group's timed window includes the production retry path's fixed 0.15 s retry interval (sessions.RETRY_DELAY) between the two synthetic inventory attempts; this is a local fixed backoff, not a real network timeout wait, and must not be extrapolated to online latency"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory session/memory stores, in-process FastAPI TestClient)",
+    "model": "synthetic DemoPlanner",
+    "base_short_sha": "2f785577"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/overview_submit_timing.py --samples 30 --warmup 3",
+  "output": "docs/evaluation_runs/enterprise/ea-071-overview-submit-timing-20261229-035312-7d148db1"
+}

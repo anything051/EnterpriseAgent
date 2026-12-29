@@ -1,0 +1,311 @@
+{
+  "schema": "ea-071-overview-submit-timing-v1",
+  "protocol_version": "ea-071-overview-submit-timing-v1",
+  "run_id": "ea-071-overview-submit-timing-20261229-035312-7d148db1",
+  "created_at": "2026-12-29T03:54:04.883705+00:00",
+  "base_short_sha": "2f785577",
+  "branch": "sol/ea-071-overview-submit-timing",
+  "output": "docs/evaluation_runs/enterprise/ea-071-overview-submit-timing-20261229-035312-7d148db1",
+  "groups": {
+    "normal": {
+      "group": "normal",
+      "label": "次轮库存正常",
+      "expected_business_status": "completed",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 79.62,
+        "p95": 111.98,
+        "min": 72.95,
+        "max": 112.69
+      },
+      "business_status": {
+        "completed": 30
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "business_contract_ok": 30,
+      "business_contract_failed": 0,
+      "checks": {
+        "submit_increment_ok": 30,
+        "same_thread_new_run_ok": 30,
+        "second_task_ok": 30,
+        "sales_480_evidence_ok": 30,
+        "policy_evidence_ok": 30,
+        "inventory_result_ok": 30,
+        "no_stale_inventory_ok": 30,
+        "no_inventory_reuse_ok": 30,
+        "call_increment_ok": 30,
+        "attempt_tools_ok": 30,
+        "reuse_absent_ok": 30,
+        "ui_sales_ok": 30,
+        "ui_policy_ok": 30,
+        "ui_old_sales_absent": 30,
+        "ui_status_ok": 30,
+        "ui_inventory_ok": 30,
+        "ui_sections_ok": 30
+      },
+      "timed_request_count": {
+        "min": 7,
+        "max": 7,
+        "total": 210
+      },
+      "delta_means": {
+        "planner_call": 2.0,
+        "tool_call": 3.0,
+        "attempt": 3.0,
+        "run": 1.0
+      }
+    },
+    "failure": {
+      "group": "failure",
+      "label": "次轮库存持续失败",
+      "expected_business_status": "partial_missing_inventory",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 324.79,
+        "p95": 436.51,
+        "min": 239.96,
+        "max": 438.15
+      },
+      "business_status": {
+        "partial_missing_inventory": 30
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "business_contract_ok": 30,
+      "business_contract_failed": 0,
+      "checks": {
+        "submit_increment_ok": 30,
+        "same_thread_new_run_ok": 30,
+        "second_task_ok": 30,
+        "sales_480_evidence_ok": 30,
+        "policy_evidence_ok": 30,
+        "inventory_result_ok": 30,
+        "no_stale_inventory_ok": 30,
+        "no_inventory_reuse_ok": 30,
+        "call_increment_ok": 30,
+        "attempt_tools_ok": 30,
+        "reuse_absent_ok": 30,
+        "ui_sales_ok": 30,
+        "ui_policy_ok": 30,
+        "ui_old_sales_absent": 30,
+        "ui_status_ok": 30,
+        "ui_inventory_ok": 30,
+        "ui_sections_ok": 30
+      },
+      "timed_request_count": {
+        "min": 7,
+        "max": 7,
+        "total": 210
+      },
+      "delta_means": {
+        "planner_call": 2.0,
+        "tool_call": 4.0,
+        "attempt": 4.0,
+        "run": 1.0
+      }
+    }
+  },
+  "business_status": {
+    "normal": {
+      "completed": 30
+    },
+    "failure": {
+      "partial_missing_inventory": 30
+    }
+  },
+  "measurement_failures": [],
+  "business_contract_failures": [],
+  "warmup": {
+    "per_group": 3,
+    "total": 6,
+    "included_in_stats": false,
+    "groups": {
+      "normal": {
+        "group": "normal",
+        "label": "次轮库存正常",
+        "expected_business_status": "completed",
+        "attempts": 3,
+        "total": 3,
+        "n": 3,
+        "valid": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 73.2,
+          "p95": 78.77,
+          "min": 72.51,
+          "max": 78.77
+        },
+        "business_status": {
+          "completed": 3
+        },
+        "measurement_ok": 3,
+        "measurement_failed": 0,
+        "business_contract_ok": 3,
+        "business_contract_failed": 0,
+        "checks": {
+          "submit_increment_ok": 3,
+          "same_thread_new_run_ok": 3,
+          "second_task_ok": 3,
+          "sales_480_evidence_ok": 3,
+          "policy_evidence_ok": 3,
+          "inventory_result_ok": 3,
+          "no_stale_inventory_ok": 3,
+          "no_inventory_reuse_ok": 3,
+          "call_increment_ok": 3,
+          "attempt_tools_ok": 3,
+          "reuse_absent_ok": 3,
+          "ui_sales_ok": 3,
+          "ui_policy_ok": 3,
+          "ui_old_sales_absent": 3,
+          "ui_status_ok": 3,
+          "ui_inventory_ok": 3,
+          "ui_sections_ok": 3
+        },
+        "timed_request_count": {
+          "min": 7,
+          "max": 7,
+          "total": 21
+        },
+        "delta_means": {
+          "planner_call": 2.0,
+          "tool_call": 3.0,
+          "attempt": 3.0,
+          "run": 1.0
+        }
+      },
+      "failure": {
+        "group": "failure",
+        "label": "次轮库存持续失败",
+        "expected_business_status": "partial_missing_inventory",
+        "attempts": 3,
+        "total": 3,
+        "n": 3,
+        "valid": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 319.6,
+          "p95": 341.54,
+          "min": 267.91,
+          "max": 341.54
+        },
+        "business_status": {
+          "partial_missing_inventory": 3
+        },
+        "measurement_ok": 3,
+        "measurement_failed": 0,
+        "business_contract_ok": 3,
+        "business_contract_failed": 0,
+        "checks": {
+          "submit_increment_ok": 3,
+          "same_thread_new_run_ok": 3,
+          "second_task_ok": 3,
+          "sales_480_evidence_ok": 3,
+          "policy_evidence_ok": 3,
+          "inventory_result_ok": 3,
+          "no_stale_inventory_ok": 3,
+          "no_inventory_reuse_ok": 3,
+          "call_increment_ok": 3,
+          "attempt_tools_ok": 3,
+          "reuse_absent_ok": 3,
+          "ui_sales_ok": 3,
+          "ui_policy_ok": 3,
+          "ui_old_sales_absent": 3,
+          "ui_status_ok": 3,
+          "ui_inventory_ok": 3,
+          "ui_sections_ok": 3
+        },
+        "timed_request_count": {
+          "min": 7,
+          "max": 7,
+          "total": 21
+        },
+        "delta_means": {
+          "planner_call": 2.0,
+          "tool_call": 4.0,
+          "attempt": 4.0,
+          "run": 1.0
+        }
+      }
+    },
+    "failures": []
+  },
+  "failures": [],
+  "quantile_algorithm": {
+    "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+    "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+    "empty": "null"
+  },
+  "validity_definition": "valid = measurement_ok and business_contract_ok; a contract-compliant partial missing-inventory report counts as a valid failure-group sample; invalid samples stay in the per-group denominator",
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before clicking the second-round form submit button '生成报告'",
+    "end": "immediately after that AppTest rerun returns",
+    "timed_window": "monotonic clock reads only immediately before the second-round form submit button '生成报告' click through the AppTest rerun return",
+    "preparation_excluded": [
+      "AppTest startup, token login, demo policy load and new-thread creation",
+      "first-round overview submission (2026-06-01 华南 C300) and its validation",
+      "fault injection switch for the second round",
+      "second-round form field selection and question input",
+      "report, evidence, audit, stale-output and request validation",
+      "archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "independent_initial_state": "each sample builds a fresh in-process FastAPI app, session store, memory store, AppTest workbench, analyst login, demo policy and thread",
+    "order": "balanced rotation across two groups; each round alternates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "validity_definition": "valid = measurement_ok and business_contract_ok; a contract-compliant partial missing-inventory report counts as a valid failure-group sample; invalid samples stay in the per-group denominator",
+    "business_status_definition": "completed = second round completed with inventory; partial_missing_inventory = contract-compliant partial report with two failed inventory attempts; business status is reported separately from measurement failures",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true,
+    "no_real_timeout_wait": true,
+    "retry_delay_note": "the failure group's timed window includes the production retry path's fixed 0.15 s retry interval (sessions.RETRY_DELAY) between the two synthetic inventory attempts; this is a local fixed backoff, not a real network timeout wait, and must not be extrapolated to online latency"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.2.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory session/memory stores, in-process FastAPI TestClient)",
+    "model": "synthetic DemoPlanner",
+    "base_short_sha": "2f785577"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/overview_submit_timing.py --samples 30 --warmup 3"
+}
