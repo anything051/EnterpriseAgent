@@ -1,0 +1,594 @@
+{
+  "schema": "ea-072-overview-submit-breakdown-v1",
+  "protocol_version": "ea-072-overview-submit-breakdown-v1",
+  "run_id": "ea-072-overview-submit-breakdown-20261229-052741-c34d45a7",
+  "created_at": "2026-12-29T05:28:34.544912+00:00",
+  "base_short_sha": "2f80e6b5",
+  "branch": "sol/ea-072-overview-submit-breakdown",
+  "output": "docs/evaluation_runs/enterprise/ea-072-overview-submit-breakdown-20261229-052741-c34d45a7",
+  "new_measurement_only": true,
+  "ea071_values_reused": false,
+  "groups": {
+    "normal": {
+      "group": "normal",
+      "label": "次轮库存正常",
+      "expected_business_status": "completed",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 83.21,
+        "p95": 122.13,
+        "min": 79.16,
+        "max": 123.72
+      },
+      "business_status": {
+        "completed": 30
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "business_contract_ok": 30,
+      "business_contract_failed": 0,
+      "checks": {
+        "submit_increment_ok": 30,
+        "same_thread_new_run_ok": 30,
+        "second_task_ok": 30,
+        "sales_480_evidence_ok": 30,
+        "policy_evidence_ok": 30,
+        "inventory_result_ok": 30,
+        "no_stale_inventory_ok": 30,
+        "no_inventory_reuse_ok": 30,
+        "call_increment_ok": 30,
+        "attempt_tools_ok": 30,
+        "reuse_absent_ok": 30,
+        "ui_sales_ok": 30,
+        "ui_policy_ok": 30,
+        "ui_old_sales_absent": 30,
+        "ui_status_ok": 30,
+        "ui_inventory_ok": 30,
+        "ui_sections_ok": 30,
+        "put_count_ok": 30,
+        "retry_sleep_count_ok": 30,
+        "interval_containment_ok": 30,
+        "retry_sleep_requested_ok": 30,
+        "retry_sleep_actual_ok": 30,
+        "add_back_ok": 30
+      },
+      "timed_request_count": {
+        "min": 7,
+        "max": 7,
+        "total": 210
+      },
+      "delta_means": {
+        "planner_call": 2.0,
+        "tool_call": 3.0,
+        "attempt": 3.0,
+        "run": 1.0
+      },
+      "components_ms": {
+        "click_to_rerun": {
+          "n": 30,
+          "p50": 83.21,
+          "p95": 122.13,
+          "min": 79.16,
+          "max": 123.72
+        },
+        "put_roundtrip": {
+          "n": 30,
+          "p50": 4.83,
+          "p95": 5.28,
+          "min": 4.62,
+          "max": 5.53
+        },
+        "retry_sleep_actual": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "retry_sleep_requested": {
+          "n": 30,
+          "p50": 0.0,
+          "p95": 0.0,
+          "min": 0.0,
+          "max": 0.0
+        },
+        "residual_click": {
+          "n": 30,
+          "p50": 78.38,
+          "p95": 117.27,
+          "min": 74.47,
+          "max": 118.59
+        },
+        "residual_put": {
+          "n": 30,
+          "p50": 4.83,
+          "p95": 5.28,
+          "min": 4.62,
+          "max": 5.53
+        }
+      },
+      "retry_sleep_count": {
+        "min": 0,
+        "max": 0,
+        "total": 0
+      },
+      "put_count": {
+        "min": 1,
+        "max": 1,
+        "total": 30
+      },
+      "add_back": {
+        "samples_checked": 30,
+        "all_add_back_ok": true,
+        "max_click_error_ms": 0.0,
+        "max_put_error_ms": 0.0
+      }
+    },
+    "failure": {
+      "group": "failure",
+      "label": "次轮库存持续失败",
+      "expected_business_status": "partial_missing_inventory",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 274.79,
+        "p95": 351.14,
+        "min": 242.0,
+        "max": 361.73
+      },
+      "business_status": {
+        "partial_missing_inventory": 30
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "business_contract_ok": 30,
+      "business_contract_failed": 0,
+      "checks": {
+        "submit_increment_ok": 30,
+        "same_thread_new_run_ok": 30,
+        "second_task_ok": 30,
+        "sales_480_evidence_ok": 30,
+        "policy_evidence_ok": 30,
+        "inventory_result_ok": 30,
+        "no_stale_inventory_ok": 30,
+        "no_inventory_reuse_ok": 30,
+        "call_increment_ok": 30,
+        "attempt_tools_ok": 30,
+        "reuse_absent_ok": 30,
+        "ui_sales_ok": 30,
+        "ui_policy_ok": 30,
+        "ui_old_sales_absent": 30,
+        "ui_status_ok": 30,
+        "ui_inventory_ok": 30,
+        "ui_sections_ok": 30,
+        "put_count_ok": 30,
+        "retry_sleep_count_ok": 30,
+        "interval_containment_ok": 30,
+        "retry_sleep_requested_ok": 30,
+        "retry_sleep_actual_ok": 30,
+        "add_back_ok": 30
+      },
+      "timed_request_count": {
+        "min": 7,
+        "max": 7,
+        "total": 210
+      },
+      "delta_means": {
+        "planner_call": 2.0,
+        "tool_call": 4.0,
+        "attempt": 4.0,
+        "run": 1.0
+      },
+      "components_ms": {
+        "click_to_rerun": {
+          "n": 30,
+          "p50": 274.79,
+          "p95": 351.14,
+          "min": 242.0,
+          "max": 361.73
+        },
+        "put_roundtrip": {
+          "n": 30,
+          "p50": 170.8,
+          "p95": 217.58,
+          "min": 157.51,
+          "max": 230.58
+        },
+        "retry_sleep_actual": {
+          "n": 30,
+          "p50": 162.95,
+          "p95": 208.5,
+          "min": 150.65,
+          "max": 220.28
+        },
+        "retry_sleep_requested": {
+          "n": 30,
+          "p50": 150.0,
+          "p95": 150.0,
+          "min": 150.0,
+          "max": 150.0
+        },
+        "residual_click": {
+          "n": 30,
+          "p50": 91.48,
+          "p95": 131.15,
+          "min": 80.07,
+          "max": 133.56
+        },
+        "residual_put": {
+          "n": 30,
+          "p50": 7.39,
+          "p95": 9.79,
+          "min": 6.82,
+          "max": 10.3
+        }
+      },
+      "retry_sleep_count": {
+        "min": 1,
+        "max": 1,
+        "total": 30
+      },
+      "put_count": {
+        "min": 1,
+        "max": 1,
+        "total": 30
+      },
+      "add_back": {
+        "samples_checked": 30,
+        "all_add_back_ok": true,
+        "max_click_error_ms": 0.0,
+        "max_put_error_ms": 0.0
+      }
+    }
+  },
+  "business_status": {
+    "normal": {
+      "completed": 30
+    },
+    "failure": {
+      "partial_missing_inventory": 30
+    }
+  },
+  "measurement_failures": [],
+  "business_contract_failures": [],
+  "warmup": {
+    "per_group": 3,
+    "total": 6,
+    "included_in_stats": false,
+    "groups": {
+      "normal": {
+        "group": "normal",
+        "label": "次轮库存正常",
+        "expected_business_status": "completed",
+        "attempts": 3,
+        "total": 3,
+        "n": 3,
+        "valid": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 78.26,
+          "p95": 106.1,
+          "min": 77.84,
+          "max": 106.1
+        },
+        "business_status": {
+          "completed": 3
+        },
+        "measurement_ok": 3,
+        "measurement_failed": 0,
+        "business_contract_ok": 3,
+        "business_contract_failed": 0,
+        "checks": {
+          "submit_increment_ok": 3,
+          "same_thread_new_run_ok": 3,
+          "second_task_ok": 3,
+          "sales_480_evidence_ok": 3,
+          "policy_evidence_ok": 3,
+          "inventory_result_ok": 3,
+          "no_stale_inventory_ok": 3,
+          "no_inventory_reuse_ok": 3,
+          "call_increment_ok": 3,
+          "attempt_tools_ok": 3,
+          "reuse_absent_ok": 3,
+          "ui_sales_ok": 3,
+          "ui_policy_ok": 3,
+          "ui_old_sales_absent": 3,
+          "ui_status_ok": 3,
+          "ui_inventory_ok": 3,
+          "ui_sections_ok": 3,
+          "put_count_ok": 3,
+          "retry_sleep_count_ok": 3,
+          "interval_containment_ok": 3,
+          "retry_sleep_requested_ok": 3,
+          "retry_sleep_actual_ok": 3,
+          "add_back_ok": 3
+        },
+        "timed_request_count": {
+          "min": 7,
+          "max": 7,
+          "total": 21
+        },
+        "delta_means": {
+          "planner_call": 2.0,
+          "tool_call": 3.0,
+          "attempt": 3.0,
+          "run": 1.0
+        },
+        "components_ms": {
+          "click_to_rerun": {
+            "n": 3,
+            "p50": 78.26,
+            "p95": 106.1,
+            "min": 77.84,
+            "max": 106.1
+          },
+          "put_roundtrip": {
+            "n": 3,
+            "p50": 4.65,
+            "p95": 4.92,
+            "min": 4.6,
+            "max": 4.92
+          },
+          "retry_sleep_actual": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "retry_sleep_requested": {
+            "n": 3,
+            "p50": 0.0,
+            "p95": 0.0,
+            "min": 0.0,
+            "max": 0.0
+          },
+          "residual_click": {
+            "n": 3,
+            "p50": 73.66,
+            "p95": 101.45,
+            "min": 72.91,
+            "max": 101.45
+          },
+          "residual_put": {
+            "n": 3,
+            "p50": 4.65,
+            "p95": 4.92,
+            "min": 4.6,
+            "max": 4.92
+          }
+        },
+        "retry_sleep_count": {
+          "min": 0,
+          "max": 0,
+          "total": 0
+        },
+        "put_count": {
+          "min": 1,
+          "max": 1,
+          "total": 3
+        },
+        "add_back": {
+          "samples_checked": 3,
+          "all_add_back_ok": true,
+          "max_click_error_ms": 0.0,
+          "max_put_error_ms": 0.0
+        }
+      },
+      "failure": {
+        "group": "failure",
+        "label": "次轮库存持续失败",
+        "expected_business_status": "partial_missing_inventory",
+        "attempts": 3,
+        "total": 3,
+        "n": 3,
+        "valid": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 267.31,
+          "p95": 270.33,
+          "min": 253.23,
+          "max": 270.33
+        },
+        "business_status": {
+          "partial_missing_inventory": 3
+        },
+        "measurement_ok": 3,
+        "measurement_failed": 0,
+        "business_contract_ok": 3,
+        "business_contract_failed": 0,
+        "checks": {
+          "submit_increment_ok": 3,
+          "same_thread_new_run_ok": 3,
+          "second_task_ok": 3,
+          "sales_480_evidence_ok": 3,
+          "policy_evidence_ok": 3,
+          "inventory_result_ok": 3,
+          "no_stale_inventory_ok": 3,
+          "no_inventory_reuse_ok": 3,
+          "call_increment_ok": 3,
+          "attempt_tools_ok": 3,
+          "reuse_absent_ok": 3,
+          "ui_sales_ok": 3,
+          "ui_policy_ok": 3,
+          "ui_old_sales_absent": 3,
+          "ui_status_ok": 3,
+          "ui_inventory_ok": 3,
+          "ui_sections_ok": 3,
+          "put_count_ok": 3,
+          "retry_sleep_count_ok": 3,
+          "interval_containment_ok": 3,
+          "retry_sleep_requested_ok": 3,
+          "retry_sleep_actual_ok": 3,
+          "add_back_ok": 3
+        },
+        "timed_request_count": {
+          "min": 7,
+          "max": 7,
+          "total": 21
+        },
+        "delta_means": {
+          "planner_call": 2.0,
+          "tool_call": 4.0,
+          "attempt": 4.0,
+          "run": 1.0
+        },
+        "components_ms": {
+          "click_to_rerun": {
+            "n": 3,
+            "p50": 267.31,
+            "p95": 270.33,
+            "min": 253.23,
+            "max": 270.33
+          },
+          "put_roundtrip": {
+            "n": 3,
+            "p50": 175.09,
+            "p95": 182.1,
+            "min": 169.7,
+            "max": 182.1
+          },
+          "retry_sleep_actual": {
+            "n": 3,
+            "p50": 168.01,
+            "p95": 174.1,
+            "min": 162.56,
+            "max": 174.1
+          },
+          "retry_sleep_requested": {
+            "n": 3,
+            "p50": 150.0,
+            "p95": 150.0,
+            "min": 150.0,
+            "max": 150.0
+          },
+          "residual_click": {
+            "n": 3,
+            "p50": 88.23,
+            "p95": 92.22,
+            "min": 83.53,
+            "max": 92.22
+          },
+          "residual_put": {
+            "n": 3,
+            "p50": 7.15,
+            "p95": 7.99,
+            "min": 7.08,
+            "max": 7.99
+          }
+        },
+        "retry_sleep_count": {
+          "min": 1,
+          "max": 1,
+          "total": 3
+        },
+        "put_count": {
+          "min": 1,
+          "max": 1,
+          "total": 3
+        },
+        "add_back": {
+          "samples_checked": 3,
+          "all_add_back_ok": true,
+          "max_click_error_ms": 0.0,
+          "max_put_error_ms": 0.0
+        }
+      }
+    },
+    "failures": []
+  },
+  "failures": [],
+  "quantile_algorithm": {
+    "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+    "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+    "empty": "null"
+  },
+  "quantile_independence": "each component (click_to_rerun, put_roundtrip, retry_sleep_actual, retry_sleep_requested, residual_click, residual_put) is summarized with its own median and nearest-rank P95; quantiles are never added or subtracted across components",
+  "validity_definition": "valid = measurement_ok and business_contract_ok; a contract-compliant partial missing-inventory report counts as a valid failure-group sample; invalid samples stay in the per-group denominator",
+  "measurement": {
+    "clock": "time.perf_counter (monotonic), one clock for all nested windows",
+    "start": "immediately before clicking the second-round form submit button '生成报告'",
+    "end": "immediately after that AppTest rerun returns",
+    "timed_window": "monotonic clock reads only immediately before the second-round form submit button '生成报告' click through the AppTest rerun return",
+    "nested_windows": "outer = click on second-round '生成报告' through AppTest rerun return; middle = the unique submit PUT in-process round-trip inside that click; inner = the production retry sleep inside that PUT",
+    "breakdown": "test-side wrappers observe httpx PUT and sessions.sleep only; they call the original unchanged, restore in finally on exceptions, and never skip the wait; normal samples must record 0 retry sleeps and failure samples exactly 1; each sample's residual_click + put_roundtrip = click_to_rerun and residual_put + retry_sleep_actual = put_roundtrip",
+    "quantile_independence": "each component (click_to_rerun, put_roundtrip, retry_sleep_actual, retry_sleep_requested, residual_click, residual_put) is summarized with its own median and nearest-rank P95; quantiles are never added or subtracted across components",
+    "quantiles_are_independent": true,
+    "no_quantile_arithmetic": true,
+    "wrapping": "test-side only: httpx.Client.request PUT wrapper and sessions.sleep wrapper call the original unchanged, restore in finally even on exceptions, and never skip the real wait",
+    "put_window": "the unique submit PUT in-process round-trip inside the click window; normal and failure groups must both record exactly 1 PUT",
+    "retry_sleep_window": "sessions.sleep calls inside the submit PUT; requested value and actual monotonic elapsed are recorded separately; normal must record 0 sleeps and failure exactly 1",
+    "expected_retry_sleeps": {
+      "normal": 0,
+      "failure": 1
+    },
+    "retry_delay_seconds": 0.15,
+    "retry_sleep_requested_tolerance_seconds": 1e-09,
+    "retry_sleep_actual_tolerance_seconds": 0.005,
+    "add_back_tolerance_ms": 1e-05,
+    "preparation_excluded": [
+      "AppTest startup, token login, demo policy load and new-thread creation",
+      "first-round overview submission (2026-06-01 华南 C300) and its validation",
+      "fault injection switch for the second round",
+      "second-round form field selection and question input",
+      "report, evidence, audit, stale-output and request validation",
+      "archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "independent_initial_state": "each sample builds a fresh in-process FastAPI app, session store, memory store, AppTest workbench, analyst login, demo policy and thread",
+    "order": "balanced rotation across two groups; each round alternates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample durations rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "validity_definition": "valid = measurement_ok and business_contract_ok; a contract-compliant partial missing-inventory report counts as a valid failure-group sample; invalid samples stay in the per-group denominator",
+    "business_status_definition": "completed = second round completed with inventory; partial_missing_inventory = contract-compliant partial report with two failed inventory attempts; business status is reported separately from measurement failures",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true,
+    "no_real_timeout_wait": true,
+    "retry_delay_note": "the failure group's timed window includes the production retry path's fixed 0.15 s retry interval (sessions.RETRY_DELAY) between the two synthetic inventory attempts; this is a local fixed backoff, not a real network timeout wait, and must not be extrapolated to online latency"
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory session/memory stores, in-process FastAPI TestClient)",
+    "model": "synthetic DemoPlanner",
+    "base_short_sha": "2f80e6b5"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/overview_submit_breakdown.py --samples 30 --warmup 3"
+}
