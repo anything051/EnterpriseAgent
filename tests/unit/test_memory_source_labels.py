@@ -26,7 +26,6 @@ from test_memory_trace_rehearsal import (
     _prepare_two_runs,
     _selected_record,
     _thread_id,
-    _unique_visible_index,
 )
 from test_overview_failure_rehearsal import OverviewFailureHarness, _runs
 from test_workbench_api import (
@@ -92,6 +91,37 @@ def _current_run_box(app):
 
 def _locate_buttons(app):
     return [button for button in app.button if button.label == "定位来源运行"]
+
+
+def _visible_memory_card(app, *, tier_label: str, summary: str, label: str):
+    marker = f"**{tier_label} "
+    matches = []
+    for block in app.container:
+        markdowns = [
+            str(getattr(markdown, "value", ""))
+            for markdown in getattr(block, "markdown", [])
+        ]
+        text = _block_text(block)
+        if (
+            any(markdown.startswith(marker) for markdown in markdowns)
+            and summary in text
+            and label in text
+        ):
+            matches.append(block)
+    assert len(matches) == 1, (
+        f"expected one visible {tier_label} card for {summary!r} with label "
+        f"{label!r}, got {len(matches)}"
+    )
+    return matches[0]
+
+
+def _click_card_locate(app, card):
+    buttons = [button for button in card.button if button.label == "定位来源运行"]
+    assert len(buttons) == 1, (
+        f"expected one locate button in selected card, got {len(buttons)}"
+    )
+    buttons[0].click().run()
+    return app
 
 
 def _assert_read_only_requests(fake: FakeWorkbenchAPI, before: int) -> None:
@@ -186,6 +216,33 @@ def test_source_label_degrades_missing_or_invalid_fields_without_echo():
         "已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
     )
 
+    no_report_missing_runs = [{
+        "run_id": RUN_C,
+        "task": {"kind": "sales", "day": "not-a-day", "region": "秘密区域"},
+        "report": None,
+    }]
+    no_report_missing_label = workbench_ui._memory_source_label(
+        _memory_item("episodic", "摘要", thread_id=THREAD, run_id=RUN_C),
+        THREAD, workbench_ui._memory_window_runs(no_report_missing_runs), None,
+    )
+    assert no_report_missing_label == (
+        "来源运行（尚未生成报告）：销售汇总 · 日期未知 · 区域未知 · "
+        "已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
+    )
+    assert "来源报告" not in no_report_missing_label
+    for hidden in ("not-a-day", "秘密区域"):
+        assert hidden not in no_report_missing_label
+
+    mismatch_missing_runs = [{
+        "run_id": RUN_C,
+        "task": {"kind": "sales"},
+        "report": _report("other-task"),
+    }]
+    assert workbench_ui._memory_source_label(
+        _memory_item("episodic", "摘要", thread_id=THREAD, run_id=RUN_C),
+        THREAD, workbench_ui._memory_window_runs(mismatch_missing_runs), None,
+    ) is None
+
     mismatch_runs = [_run(RUN_C, report_task_id="other-task")]
     assert workbench_ui._memory_source_label(
         _memory_item("episodic", "摘要", thread_id=THREAD, run_id=RUN_C),
@@ -198,6 +255,38 @@ def test_source_label_degrades_missing_or_invalid_fields_without_echo():
     assert workbench_ui._memory_source_label(
         _memory_item("episodic", "摘要", thread_id=THREAD, run_id="run-missing"),
         THREAD, window, None,
+    ) is None
+
+
+def test_source_label_no_report_keeps_locate_label_and_excludes_ambiguity():
+    runs = [
+        _run(RUN_A, report=False),
+        _run(RUN_B, report_task_id="other-task"),
+        _run(RUN_C, report=False),
+        _run(RUN_C, kind="sales", report=False),
+    ]
+    locatable, mismatched = workbench_ui._history_run_binding_sets(runs)
+    window = workbench_ui._memory_window_runs(runs)
+
+    assert locatable == {RUN_A}
+    assert mismatched == {RUN_B}
+    assert RUN_C not in window
+    label = workbench_ui._memory_source_label(
+        _memory_item("episodic", "无报告摘要", thread_id=THREAD, run_id=RUN_A),
+        THREAD, window, RUN_A,
+    )
+    assert label == (
+        "来源运行（尚未生成报告）：业务概览 · 2026-06-01 · 华东 · "
+        "已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳"
+    )
+    assert "来源报告" not in label
+    assert workbench_ui._memory_source_label(
+        _memory_item("episodic", "错配摘要", thread_id=THREAD, run_id=RUN_B),
+        THREAD, window, RUN_A,
+    ) is None
+    assert workbench_ui._memory_source_label(
+        _memory_item("episodic", "歧义摘要", thread_id=THREAD, run_id=RUN_C),
+        THREAD, window, RUN_A,
     ) is None
 
 
@@ -253,29 +342,48 @@ def test_apptest_labels_distinguish_same_summary_and_selected_run(monkeypatch):
     _click(app, "加载记忆")
     assert not app.exception and not app.error
 
-    working_card = _card_text(app, "工作记忆", 1)
-    episodic_current = _card_text(app, "情景记忆", 1)
-    episodic_other = _card_text(app, "情景记忆", 2)
-    assert "相同摘要" in working_card
-    assert "已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳" in working_card
-    assert "已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳" in episodic_current
-    assert "已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳" in episodic_other
+    working_other = (
+        "来源报告：销售汇总 · 2026-06-01 · 华东 · "
+        "已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳"
+    )
+    episodic_current = (
+        "来源报告：业务概览 · 2026-06-02 · 华南 · "
+        "已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳"
+    )
+    working_card = _visible_memory_card(
+        app, tier_label="工作记忆", summary="相同摘要", label=working_other,
+    )
+    _visible_memory_card(
+        app, tier_label="情景记忆", summary="相同摘要", label=episodic_current,
+    )
+    _visible_memory_card(
+        app, tier_label="情景记忆", summary="相同摘要", label=working_other,
+    )
+    assert "相同摘要" in _block_text(working_card)
     assert len(_locate_buttons(app)) == 3
 
     requests_before = len(fake.requests)
-    _click_key(app, "memory-locate-working-1")
+    _click_card_locate(app, working_card)
     assert not app.exception and not app.error
     assert _current_run_box(app).value == RUN_B
     assert workbench_ui.MEMORY_PENDING_RUN_KEY not in app.session_state
     assert len(fake.memory_requests) == 1
-    assert "已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳" in _card_text(
-        app, "工作记忆", 1,
+    working_selected = (
+        "来源报告：销售汇总 · 2026-06-01 · 华东 · "
+        "已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳"
     )
-    assert "已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳" in _card_text(
-        app, "情景记忆", 1,
+    episodic_other = (
+        "来源报告：业务概览 · 2026-06-02 · 华南 · "
+        "已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
     )
-    assert "已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳" in _card_text(
-        app, "情景记忆", 2,
+    _visible_memory_card(
+        app, tier_label="工作记忆", summary="相同摘要", label=working_selected,
+    )
+    _visible_memory_card(
+        app, tier_label="情景记忆", summary="相同摘要", label=episodic_other,
+    )
+    _visible_memory_card(
+        app, tier_label="情景记忆", summary="相同摘要", label=working_selected,
     )
     _assert_read_only_requests(fake, requests_before)
     _assert_no_memory_writes(fake)
@@ -322,9 +430,10 @@ def test_apptest_mismatch_cross_session_and_missing_fields_never_mislabel(monkey
     assert "来源不属于当前会话，不可跨会话定位。" in cross_card
     assert "来源报告：" not in cross_card
     assert (
-        "来源报告：库存快照 · 日期未知 · 区域未知 · "
+        "来源运行（尚未生成报告）：库存快照 · 日期未知 · 区域未知 · "
         "已加载窗口第 3 条 · 其他运行；仅可回查，不代表本轮采纳"
     ) in missing_card
+    assert "来源报告" not in missing_card
     assert (
         "来源报告：业务概览 · 2026-06-02 · 华南 · "
         "已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳"
@@ -437,28 +546,26 @@ def test_075f_path_visible_labels_actual_runs_cleanup_and_read_only(
     _click(app, "加载记忆")
     assert not app.exception and not app.error
 
-    working_index = _unique_visible_index(
-        memory_before["working"], run_id=second_run,
-    )
-    episodic_index = _unique_visible_index(
-        memory_before["episodic"], run_id=first_run,
-    )
-    working_card = _card_text(app, "工作记忆", working_index)
-    episodic_card = _card_text(app, "情景记忆", episodic_index)
-    assert FIRST_QUESTION in working_card
-    assert STOCK_C300_TEXT in episodic_card
-    assert (
+    working_other = (
         "来源报告：销售汇总 · 2026-06-01 · 华东 · "
         "已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
-    ) in working_card
-    assert (
+    )
+    episodic_current = (
         "来源报告：业务概览 · 2026-06-02 · 华南 · "
         "已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳"
-    ) in episodic_card
+    )
+    working_card = _visible_memory_card(
+        app, tier_label="工作记忆", summary=FIRST_QUESTION, label=working_other,
+    )
+    episodic_card = _visible_memory_card(
+        app, tier_label="情景记忆", summary=STOCK_C300_TEXT, label=episodic_current,
+    )
+    assert FIRST_QUESTION in _block_text(working_card)
+    assert STOCK_C300_TEXT in _block_text(episodic_card)
     assert _real_all_text(app).count("仅可回查，不代表本轮采纳") >= 4
     _assert_read_only(rehearsal_harness, baseline, memory_before)
 
-    _click_key(app, f"memory-locate-working-{working_index}")
+    _click_card_locate(app, working_card)
     assert not app.exception and not app.error
     assert _selected_record(app) == second_run
     assert workbench_ui.MEMORY_PENDING_RUN_KEY not in app.session_state
@@ -468,19 +575,25 @@ def test_075f_path_visible_labels_actual_runs_cleanup_and_read_only(
     assert SALES_FIRST_TEXT in working_section_text
     assert STOCK_C300_TEXT not in working_section_text
     assert POLICY_PASSAGE not in working_section_text
-    assert (
+    working_selected = (
         "来源报告：销售汇总 · 2026-06-01 · 华东 · "
         "已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳"
-    ) in _card_text(app, "工作记忆", working_index)
-    assert (
+    )
+    episodic_other = (
         "来源报告：业务概览 · 2026-06-02 · 华南 · "
         "已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳"
-    ) in _card_text(app, "情景记忆", episodic_index)
+    )
+    working_card = _visible_memory_card(
+        app, tier_label="工作记忆", summary=FIRST_QUESTION, label=working_selected,
+    )
+    episodic_card = _visible_memory_card(
+        app, tier_label="情景记忆", summary=STOCK_C300_TEXT, label=episodic_other,
+    )
     _assert_read_only(rehearsal_harness, baseline, memory_before)
     assert len(rehearsal_harness.requests("GET", "/agent/memories")) == 1
     assert len(rehearsal_harness.requests("GET", "/agent/memories/context")) == 0
 
-    _click_key(app, f"memory-locate-episodic-{episodic_index}")
+    _click_card_locate(app, episodic_card)
     assert not app.exception and not app.error
     assert _selected_record(app) == first_run
     assert workbench_ui.MEMORY_PENDING_RUN_KEY not in app.session_state
@@ -493,10 +606,16 @@ def test_075f_path_visible_labels_actual_runs_cleanup_and_read_only(
     assert STOCK_C300_TEXT in historical_text
     assert POLICY_PASSAGE in historical_text
     assert SALES_FIRST_TEXT not in historical_text
-    assert (
+    episodic_selected = (
         "来源报告：业务概览 · 2026-06-02 · 华南 · "
         "已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳"
-    ) in _card_text(app, "情景记忆", episodic_index)
+    )
+    _visible_memory_card(
+        app, tier_label="工作记忆", summary=FIRST_QUESTION, label=working_other,
+    )
+    _visible_memory_card(
+        app, tier_label="情景记忆", summary=STOCK_C300_TEXT, label=episodic_selected,
+    )
     _assert_read_only(rehearsal_harness, baseline, memory_before)
     assert len(rehearsal_harness.requests("GET", "/agent/memories")) == 1
 
@@ -519,4 +638,3 @@ def test_075f_path_visible_labels_actual_runs_cleanup_and_read_only(
     _assert_read_only(rehearsal_harness, baseline, memory_before)
     assert len(rehearsal_harness.requests("GET", "/agent/memories")) == 1
     assert len(rehearsal_harness.requests("GET", "/agent/memories/context")) == 0
-

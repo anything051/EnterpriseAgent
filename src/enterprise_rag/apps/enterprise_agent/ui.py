@@ -669,7 +669,12 @@ def _memory_source_label(
     if not _nonempty_str(run_id) or run_id not in window_runs:
         return None
     position, run = window_runs[run_id]
-    if _report_binding_mismatch(run):
+    report = run.get("report")
+    if report is None:
+        label_prefix = "来源运行（尚未生成报告）"
+    elif _report_matches_run(run):
+        label_prefix = "来源报告"
+    else:
         return None
     task = run.get("task") if isinstance(run.get("task"), dict) else {}
     kind = task.get("kind")
@@ -680,7 +685,7 @@ def _memory_source_label(
     region_label = region if isinstance(region, str) and region in BUSINESS_REGIONS else "区域未知"
     selection_label = "当前选中" if current_run_id == run_id else "其他运行"
     return (
-        f"来源报告：{kind_label} · {day_label} · {region_label} · "
+        f"{label_prefix}：{kind_label} · {day_label} · {region_label} · "
         f"已加载窗口第 {position} 条 · {selection_label}；仅可回查，不代表本轮采纳"
     )
 
