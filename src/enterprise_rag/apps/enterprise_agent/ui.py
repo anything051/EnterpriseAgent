@@ -46,6 +46,9 @@ AGENT_STEP_ROLES = {
     "supervisor": "主管", "data_agent": "数据", "knowledge_agent": "知识", "report_agent": "报告",
 }
 TOOL_STATUS_NAMES = {"ok": "成功", "rejected": "已拒绝", "failed": "失败"}
+RETRYABLE_FAILURE_CODES = frozenset({
+    "inventory_timeout", "inventory_unavailable", "sql_timeout", "interrupted",
+})
 TOOL_EVIDENCE_SOURCE = {
     "sales_summary": "sql",
     "inventory_status": "api",
@@ -1632,22 +1635,19 @@ def _retry_result(step: dict) -> str:
 
 
 def _valid_retry_group(members: list[tuple[int, dict, int | None]]) -> bool:
-    previous_attempt = 0
-    previous_status = None
-    for index, (_order, step, attempt) in enumerate(members):
-        status = step.get("status")
-        if attempt is None:
-            return False
-        if index == 0:
-            if attempt != 1 or status != "failed":
-                return False
-        else:
-            if attempt != previous_attempt + 1 or previous_status != "failed":
-                return False
-            if status not in {"failed", "ok"}:
-                return False
-        previous_attempt, previous_status = attempt, status
-    return True
+    if len(members) != 2:
+        return False
+    (_first_order, first_step, first_attempt), (_retry_order, retry_step, retry_attempt) = members
+    first_status = first_step.get("status")
+    retry_status = retry_step.get("status")
+    first_code = first_step.get("code")
+    if first_attempt != 1 or retry_attempt != 2:
+        return False
+    if not isinstance(first_status, str) or first_status != "failed":
+        return False
+    if not isinstance(first_code, str) or first_code not in RETRYABLE_FAILURE_CODES:
+        return False
+    return isinstance(retry_status, str) and retry_status in {"failed", "ok"}
 
 
 def _retry_links(steps: list) -> dict[int, dict]:

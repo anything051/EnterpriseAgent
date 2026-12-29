@@ -108,6 +108,21 @@ def test_retry_links_require_exact_identity_and_contiguous_failure_start():
         _retry_step("inventory_status", "ok", 2, execution_key="no-call-key"),
         _retry_step("inventory_status", "failed", "1", execution_key="text-attempt-key", call_id="text-attempt-call", code="inventory_timeout"),
         _retry_step("inventory_status", "ok", "2", execution_key="text-attempt-key", call_id="text-attempt-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="three-key", call_id="three-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="three-key", call_id="three-call", code="inventory_unavailable"),
+        _retry_step("inventory_status", "ok", 3, execution_key="three-key", call_id="three-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="invalid-code-key", call_id="invalid-code-call", code="inventory_invalid"),
+        _retry_step("inventory_status", "ok", 2, execution_key="invalid-code-key", call_id="invalid-code-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="dict-status-key", call_id="dict-status-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="dict-status-key", call_id="dict-status-call") | {"status": {"ok": True}},
+        _retry_step("inventory_status", "failed", 1, execution_key="list-status-key", call_id="list-status-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="list-status-key", call_id="list-status-call") | {"status": ["ok"]},
+        _retry_step("inventory_status", "failed", 1, execution_key="list-code-key", call_id="list-code-call") | {"code": ["inventory_timeout"]},
+        _retry_step("inventory_status", "ok", 2, execution_key="list-code-key", call_id="list-code-call"),
+        _retry_step("inventory_status", "failed", True, execution_key="bool-first-key", call_id="bool-first-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="bool-first-key", call_id="bool-first-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="bool-retry-key", call_id="bool-retry-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", True, execution_key="bool-retry-key", call_id="bool-retry-call"),
     ]
 
     rows = workbench_ui.tool_trace_rows(audit)
@@ -135,6 +150,10 @@ def test_retry_links_require_exact_identity_and_contiguous_failure_start():
         "valid-key", "valid-call", "same-key-call", "call-one", "key-one",
         "shared-call", "tool-key", "tool-call", "gap-key", "reject-key",
         "dup-key", "reuse-key", "break-key", "no-call-key", "text-attempt-key", "ev-stock",
+        "three-key", "three-call", "invalid-code-key", "invalid-code-call",
+        "dict-status-key", "dict-status-call", "list-status-key", "list-status-call",
+        "list-code-key", "list-code-call", "bool-first-key", "bool-first-call",
+        "bool-retry-key", "bool-retry-call",
     ):
         assert hidden not in serialized
     assert all(
@@ -281,3 +300,185 @@ def test_apptest_070f_workflow_marks_first_failure_and_retry(
         *_evidence_hidden([{"report": report}]),
     ]
     _assert_no_leak(app, hidden)
+
+
+def test_apptest_abnormal_retry_groups_stay_unlinked_and_redact(monkeypatch):
+    hidden_keys = [
+        "private-three-key", "private-three-call",
+        "private-invalid-key", "private-invalid-call",
+        "private-list-key", "private-list-call",
+        "private-dict-key", "private-dict-call",
+        "private-bool-key", "private-bool-call",
+    ]
+    report = _report(
+        task_id="report-retry-abnormal",
+        audit=[
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[0], call_id=hidden_keys[1], code="inventory_timeout"),
+            _retry_step("inventory_status", "failed", 2, execution_key=hidden_keys[0], call_id=hidden_keys[1], code="inventory_unavailable"),
+            _retry_step("inventory_status", "ok", 3, execution_key=hidden_keys[0], call_id=hidden_keys[1]),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[2], call_id=hidden_keys[3], code="inventory_invalid"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[2], call_id=hidden_keys[3]),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[4], call_id=hidden_keys[5], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[4], call_id=hidden_keys[5]) | {"status": ["ok"]},
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[6], call_id=hidden_keys[7], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[6], call_id=hidden_keys[7]) | {"status": {"ok": True}},
+            _retry_step("inventory_status", "failed", True, execution_key=hidden_keys[8], call_id=hidden_keys[9], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[8], call_id=hidden_keys[9]),
+        ],
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(TRACE_ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    markdown = [item.value for item in app.markdown]
+    assert not any(
+        line.endswith(" · 首次失败") or line.endswith(" · 重试")
+        for line in markdown
+    )
+    rendered = _all_text(app)
+    assert "重试关联：" not in rendered
+    for hidden in (
+        *hidden_keys,
+        "inventory_invalid", "inventory_timeout", "inventory_unavailable",
+        "['ok']", "{'ok': True}",
+    ):
+        assert hidden not in rendered
+
+    _select_call(app, 0)
+    selected = _rendered_text(app)
+    assert "重试关联：" not in selected
+
+
+def test_apptest_reused_retry_marks_reuse_without_leaking_keys(monkeypatch):
+    hidden_key = "private-reuse-key"
+    hidden_call = "private-reuse-call"
+    report = _report(
+        task_id="report-retry-reuse",
+        audit=[
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_key, call_id=hidden_call, code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_key, call_id=hidden_call, reused=True, evidence_id="ev-stock"),
+        ],
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(TRACE_ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    markdown = [item.value for item in app.markdown]
+    assert "**1. 库存快照** · 失败 · 10.00 ms · 首次失败" in markdown
+    assert "**2. 库存快照** · 成功 · 已复用 · 原记录耗时 10.00 ms · 重试" in markdown
+    rendered = _all_text(app)
+    assert (
+        "重试关联：首次失败（审计序号 1 · 失败 · 库存查询超时）；"
+        "后续重试审计序号 2（成功 · 正常 · 已复用）"
+    ) in rendered
+
+    _select_call(app, 1)
+    selected = _rendered_text(app)
+    assert (
+        "重试关联：首次失败审计序号 1（失败 · 库存查询超时）；"
+        "本次重试审计序号 2（成功 · 正常 · 已复用）"
+    ) in selected
+    for hidden in (hidden_key, hidden_call):
+        assert hidden not in rendered
+        assert hidden not in selected
+
+
+def test_apptest_retry_markers_isolated_across_call_selection_and_runs(monkeypatch):
+    run_a = _report(
+        task_id="run-a",
+        audit=[
+            _retry_step("inventory_status", "failed", 1, execution_key="a-key", call_id="a-call", code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key="a-key", call_id="a-call", evidence_id="ev-stock"),
+            _retry_step("sales_summary", "ok", 1, execution_key="a-other-key", call_id="a-other-call", evidence_id="ev-sales"),
+        ],
+    )
+    run_b = _report(
+        task_id="run-b",
+        audit=[
+            _retry_step("inventory_status", "failed", 1, execution_key="b-key", call_id="b-call", code="inventory_invalid"),
+            _retry_step("inventory_status", "ok", 2, execution_key="b-key", call_id="b-call", evidence_id="ev-stock"),
+        ],
+    )
+    run_c = _report(
+        task_id="run-c",
+        audit=[
+            _retry_step("inventory_status", "failed", 1, execution_key="c-key", call_id="c-call", code="inventory_timeout"),
+        ],
+    )
+    runs = {
+        "thread-demo": [
+            {"run_id": "run-a", "task": {"kind": "overview"}, "report": run_a},
+            {"run_id": "run-b", "task": {"kind": "overview"}, "report": run_b},
+        ],
+        "thread-two": [
+            {"run_id": "run-c", "task": {"kind": "overview"}, "report": run_c},
+        ],
+    }
+    fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(TRACE_ANALYST_TOKEN).run()
+
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "重试关联：" in rendered
+    markdown = [item.value for item in app.markdown]
+    assert "**1. 库存快照** · 失败 · 10.00 ms · 首次失败" in markdown
+    assert "**2. 库存快照** · 成功 · 10.00 ms · 重试" in markdown
+    assert "**3. 销售汇总** · 成功 · 10.00 ms" in markdown
+
+    _select_call(app, 2)
+    selected = _rendered_text(app)
+    assert "**第 3 条调用依据** · 销售汇总 · 成功" in selected
+    captions = [item.value for item in app.caption]
+    last_summary = max(index for index, value in enumerate(captions) if value.startswith("结果摘要："))
+    assert not any(
+        value.startswith("重试关联：") for value in captions[last_summary + 1:]
+    )
+
+    _select_call(app, 1)
+    selected = _rendered_text(app)
+    panel_link = (
+        "重试关联：首次失败审计序号 1（失败 · 库存查询超时）；"
+        "本次重试审计序号 2（成功 · 正常）"
+    )
+    captions = [item.value for item in app.caption]
+    last_summary = max(index for index, value in enumerate(captions) if value.startswith("结果摘要："))
+    assert panel_link in captions[last_summary + 1:]
+
+    next(box for box in app.selectbox if box.label == "会话记录").select("run-b").run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "重试关联：" not in rendered
+    markdown = [item.value for item in app.markdown]
+    assert not any(
+        line.endswith(" · 首次失败") or line.endswith(" · 重试")
+        for line in markdown
+    )
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-two").run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "重试关联：" not in rendered
+
+    next(box for box in app.selectbox if box.label == "当前会话").select("thread-demo").run()
+    assert not app.exception
+    assert not app.error
+    next(box for box in app.selectbox if box.label == "会话记录").select("run-a").run()
+    assert not app.exception
+    assert not app.error
+    rendered = _rendered_text(app)
+    assert "重试关联：" in rendered
+    for hidden in (
+        "a-key", "a-call", "a-other-key", "a-other-call",
+        "b-key", "b-call", "c-key", "c-call",
+    ):
+        assert hidden not in rendered
