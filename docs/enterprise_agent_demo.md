@@ -112,6 +112,22 @@ uv run --locked --extra agent streamlit run src/enterprise_rag/apps/enterprise_a
 
 本加演由 `tests/unit/test_memory_rehearsal.py` 锁定，复用 `DemoHarness` 的真实 AppTest、进程内 API 与隔离 SQLite 记忆存储；不重复已有单点测试。
 
+
+## 可选加演：同线程同 SKU 概览的库存持续失败
+
+本加演是可选项，不改变“三分钟演示”及其余加演的既有步骤；只在断网合成 AppTest 演练中注入库存持续失败，不在真实演示环境停止服务或制造故障。卡面执行模型为 `deepseek-v4.1-flash`（按任务卡指定；本加演为断网合成，不调用任何模型服务）。
+
+前置：当前分析员会话已有首轮 2026-06-02 华南、C300 业务概览（或任意已完成的同 SKU 概览）。本加演复用同一条线程，用相同日期、区域与 SKU 再提交一次概览，并让离线替身中的库存工具从第二轮起持续失败，销售与制度工具保持成功。
+
+1. **同线程连续第二次同 SKU 概览**：保持“当前会话”不变，将“任务类型”选为“业务概览”，问题填写“核对 2026-06-02 华南销售与 C300 库存，并引用盘点差异制度。”，选择“销售日期” `2026-06-02`、“区域”为“华南”、“商品”为 `C300`，点击“生成报告”。预期“会话记录”变为两条，第二轮自动选中，状态为“已取得部分结果。部分工具未能提供可核查的证据。”。
+2. **部分报告与缺失工具**：第二轮只保留“销售汇总”和“仓库制度原文”两章，显示“缺少依据：库存快照”“缺失依据关联：库存快照”，并逐条列出“审计序号 2 · 失败 · 库存服务不可用”和“审计序号 3 · 失败 · 库存服务不可用”；不出现“库存快照”章节，也不给出肯定或否定的安全库存阈值结论，并提示“库存依据缺失：无法判断是否低于安全库存，不给出补货结论；报告中已有的销售与制度证据仍按原样保留。”。
+3. **尝试审计与证据定位**：第二轮“工具调用链”应有 4 条审计记录（成功 2、拒绝 0、失败 2、其中已确认复用 0 条）；两条失败的库存调用均显示“结果摘要：库存服务暂不可用，未取得有效结果”，选中时分别显示“第 1 次尝试 · 状态码 库存服务不可用”和“第 2 次尝试 · 状态码 库存服务不可用”，以及“采纳判定：未采纳（该次调用未成功）”“未匹配到报告依据：该次调用未成功，不参与报告采纳”。销售与制度调用仍分别对应第 1 节“销售汇总”和第 2 节“仓库制度原文”，可点击“定位对应章节”“定位对应调用”。
+4. **首轮库存不得作次轮依据**：切回首轮记录，仍显示 C300 库存与安全库存阈值对比；切到第二轮，第二轮报告的证据、章节与审计不得引用首轮库存证据或执行键。两轮执行键按 `run_id` 隔离，第二轮库存两次尝试均为失败，不因同 SKU 复用首轮结果。
+5. **往返切换不重复执行**：在“会话记录”中往返切换首轮与第二轮，以及点击“定位对应章节”“定位对应调用”，都不新增 PUT、resume、工具执行、模型调用或记忆写入；切换只做只读展示。
+6. **边界**：本加演验证的是离线合成 AppTest、进程内 FastAPI 路由、真实会话存储与 LangGraph 工作流，不代表真实浏览器、真实 PostgreSQL/Redis/库存服务、真实模型采纳或同版双 job 验收。真实演示环境不注入该故障。
+
+本加演由 `tests/unit/test_overview_failure_rehearsal.py` 锁定，复用 `DemoHarness` 与 `ComparisonHarness` 的进程内 API/AppTest 路径；不重复已有单点测试。
+
 ## 重复提交、只读核对与手动继续
 
 **服务端契约**：`POST /agent/threads` 创建会话；`PUT /agent/threads/{thread_id}/runs/{run_id}` 提交任务，`run_id` 由客户端生成。幂等键是“同一线程 + 同一 `run_id` + 同一载荷”，不是“相同任务文本”：
@@ -179,12 +195,13 @@ uv run --offline --locked --extra agent pytest -q \
   tests/unit/test_comparison_rehearsal.py \
   tests/unit/test_breakdown_rehearsal.py \
   tests/unit/test_memory_rehearsal.py \
+  tests/unit/test_overview_failure_rehearsal.py \
   tests/unit/test_workbench_reconcile.py \
   tests/unit/test_workbench_resume.py \
   tests/unit/test_workbench_scenarios.py
 ~~~
 
-`tests/unit/test_demo_rehearsal.py` 以只读方式解析 `005_business_snapshot.sql`、`inventory.json` 与制度原文，并按本页按钮顺序演练空白查阅身份与已有本人会话两种条件；输出只含脱敏的预期/实际对照，不包含令牌、UUID 或长哈希，不当作浏览器、真实服务或时长实测。同线程销售比较加演由 `tests/unit/test_comparison_rehearsal.py` 锁定：复用 EA-048 的 DemoHarness，通过真实 AppTest 与进程内 API 提交三轮任务，核对跨区拒算、两向 300→480 比较、C300 阈值与只读边界。同线程销售变化拆分加演由 `tests/unit/test_breakdown_rehearsal.py` 锁定：复用 EA-048/EA-052 的 DemoHarness，通过真实 AppTest 与进程内 API 在同一线程提交华东两日销售汇总，核对两条 SQL 证据、摘要、审计、章节、正反向 1450→600（-725/-125/-850）拆分、切换清除、跨区拒算与只读边界。记忆显式列表与固定题预览加演由 `tests/unit/test_memory_rehearsal.py` 锁定：复用 DemoHarness，核对第二轮提交前无需界面加载、规划器载荷 `memory_context` 与 `thread_history` 分列且允许真实空结果，再加载列表并点击固定题预览一次，按实际响应核对返回顺序与可见序号，以及来源跳转、刷新、身份切换清理和预览只读边界。
+`tests/unit/test_demo_rehearsal.py` 以只读方式解析 `005_business_snapshot.sql`、`inventory.json` 与制度原文，并按本页按钮顺序演练空白查阅身份与已有本人会话两种条件；输出只含脱敏的预期/实际对照，不包含令牌、UUID 或长哈希，不当作浏览器、真实服务或时长实测。同线程销售比较加演由 `tests/unit/test_comparison_rehearsal.py` 锁定：复用 EA-048 的 DemoHarness，通过真实 AppTest 与进程内 API 提交三轮任务，核对跨区拒算、两向 300→480 比较、C300 阈值与只读边界。同线程销售变化拆分加演由 `tests/unit/test_breakdown_rehearsal.py` 锁定：复用 EA-048/EA-052 的 DemoHarness，通过真实 AppTest 与进程内 API 在同一线程提交华东两日销售汇总，核对两条 SQL 证据、摘要、审计、章节、正反向 1450→600（-725/-125/-850）拆分、切换清除、跨区拒算与只读边界。记忆显式列表与固定题预览加演由 `tests/unit/test_memory_rehearsal.py` 锁定：复用 DemoHarness，核对第二轮提交前无需界面加载、规划器载荷 `memory_context` 与 `thread_history` 分列且允许真实空结果，再加载列表并点击固定题预览一次，按实际响应核对返回顺序与可见序号，以及来源跳转、刷新、身份切换清理和预览只读边界。同线程同 SKU 概览库存持续失败加演由 `tests/unit/test_overview_failure_rehearsal.py` 锁定：复用 DemoHarness 与 ComparisonHarness，在同一线程连续提交两次 C300 概览，第二轮仅库存工具持续失败，核对部分报告、两次失败审计、缺失工具、证据定位、首轮库存不作为次轮依据，以及往返切换与定位不重复执行。
 
 需要复核全部非 live 用例时，使用离线缓存并分别列出通过、跳过与失败；缺少测试数据库导致的 skip 不计为通过：
 

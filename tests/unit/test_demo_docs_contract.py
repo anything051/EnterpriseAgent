@@ -273,6 +273,50 @@ def test_demo_optional_memory_rehearsal_encore_locks_three_paths_and_preview_bou
     assert "刷新记忆" in ui
 
 
+def test_demo_optional_overview_inventory_failure_encore_locks_partial_report_and_boundaries():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "可选加演：同线程同 SKU 概览的库存持续失败")
+
+    assert "不改变“三分钟演示”及其余加演的既有步骤" in section
+    assert "只在断网合成 AppTest 演练中注入库存持续失败" in section
+    assert "不在真实演示环境停止服务或制造故障" in section
+    assert "deepseek-v4.1-flash" in section
+    assert "2026-06-02" in section and "华南" in section and "C300" in section
+    assert "已取得部分结果。部分工具未能提供可核查的证据。" in section
+    assert "缺少依据：库存快照" in section
+    assert "缺失依据关联：库存快照" in section
+    assert "审计序号 2 · 失败 · 库存服务不可用" in section
+    assert "审计序号 3 · 失败 · 库存服务不可用" in section
+    assert (
+        "库存依据缺失：无法判断是否低于安全库存，不给出补货结论；"
+        "报告中已有的销售与制度证据仍按原样保留。"
+    ) in section
+    assert "应有 4 条审计记录（成功 2、拒绝 0、失败 2、其中已确认复用 0 条）" in section
+    assert "结果摘要：库存服务暂不可用，未取得有效结果" in section
+    assert "第 1 次尝试 · 状态码 库存服务不可用" in section
+    assert "第 2 次尝试 · 状态码 库存服务不可用" in section
+    assert "采纳判定：未采纳（该次调用未成功）" in section
+    assert "未匹配到报告依据：该次调用未成功，不参与报告采纳" in section
+    assert "第 1 节“销售汇总”和第 2 节“仓库制度原文”" in section
+    assert "定位对应章节" in section and "定位对应调用" in section
+    assert "首轮库存不得作次轮依据" in section
+    assert "两轮执行键按 `run_id` 隔离" in section
+    assert "不因同 SKU 复用首轮结果" in section
+    assert "往返切换不重复执行" in section
+    assert "不新增 PUT、resume、工具执行、模型调用或记忆写入" in section
+    assert "不代表真实浏览器、真实 PostgreSQL/Redis/库存服务、真实模型采纳或同版双 job 验收" in section
+    assert "tests/unit/test_overview_failure_rehearsal.py" in section
+    assert "不重复已有单点测试" in section
+
+    assert "已取得部分结果" in ui
+    assert "缺少依据：" in ui
+    assert "缺失依据关联：" in ui
+    assert "库存依据缺失：无法判断是否低于安全库存，不给出补货结论；" in ui
+    assert "该次调用未成功，不参与报告采纳" in ui
+    assert "未匹配到报告依据" in ui
+
+
 def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
     demo = _read(DEMO)
     assert "销售汇总是按销售日期和地区聚合的字段" in demo
@@ -424,6 +468,7 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
         "tests/unit/test_comparison_rehearsal.py "
         "tests/unit/test_breakdown_rehearsal.py "
         "tests/unit/test_memory_rehearsal.py "
+        "tests/unit/test_overview_failure_rehearsal.py "
         "tests/unit/test_workbench_reconcile.py "
         "tests/unit/test_workbench_resume.py "
         "tests/unit/test_workbench_scenarios.py"
@@ -450,6 +495,7 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
         "tests/unit/test_comparison_rehearsal.py",
         "tests/unit/test_breakdown_rehearsal.py",
         "tests/unit/test_memory_rehearsal.py",
+        "tests/unit/test_overview_failure_rehearsal.py",
         "tests/unit/test_workbench_reconcile.py",
         "tests/unit/test_workbench_resume.py",
         "tests/unit/test_workbench_scenarios.py",
@@ -465,6 +511,7 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     assert "tests/unit/test_breakdown_rehearsal.py" in demo
     assert "tests/unit/test_comparison_rehearsal.py" in demo
     assert "tests/unit/test_memory_rehearsal.py" in demo
+    assert "tests/unit/test_overview_failure_rehearsal.py" in demo
     assert "RAG_RUN_LIVE=1" not in demo
     assert "skip 不计为通过" in readme
     assert "skip 不计为通过" in demo

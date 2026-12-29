@@ -115,7 +115,7 @@ UV_CACHE_DIR=/tmp/uv-cache uv run python scripts/demo_course_rag.py
 
 EnterpriseAgent 本地演示需要先按[主项目启动说明](#本地启动)启动 PostgreSQL，并准备本地 Chat/Embedding 与库存 HTTP 服务。实际按钮顺序、首轮销售汇总/次轮业务概览、制度查阅权限切换、记忆显式读取与服务端读取边界、只读核对和报告状态差异见 [EnterpriseAgent 三分钟演示](docs/enterprise_agent_demo.md#三分钟演示)。
 
-断网合成验证不启动模型、数据库或库存服务，只验证文档契约、演示/比较/拆分/记忆连贯演练与现有内存替身工作台链路。命令复用本机已按 `uv.lock` 准备的 `uv` 缓存，不要求固定缓存目录；若默认缓存目录不可写，可将 `UV_CACHE_DIR` 指向可写目录并在其中准备或复用缓存：
+断网合成验证不启动模型、数据库或库存服务，只验证文档契约、演示/比较/拆分/记忆/概览失败连贯演练与现有内存替身工作台链路。命令复用本机已按 `uv.lock` 准备的 `uv` 缓存，不要求固定缓存目录；若默认缓存目录不可写，可将 `UV_CACHE_DIR` 指向可写目录并在其中准备或复用缓存：
 
 ~~~bash
 uv run --offline --locked --extra agent pytest -q \
@@ -124,6 +124,7 @@ uv run --offline --locked --extra agent pytest -q \
   tests/unit/test_comparison_rehearsal.py \
   tests/unit/test_breakdown_rehearsal.py \
   tests/unit/test_memory_rehearsal.py \
+  tests/unit/test_overview_failure_rehearsal.py \
   tests/unit/test_workbench_reconcile.py \
   tests/unit/test_workbench_resume.py \
   tests/unit/test_workbench_scenarios.py
