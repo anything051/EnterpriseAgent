@@ -24,6 +24,8 @@ from enterprise_rag.apps.enterprise_agent.tools import content_digest
 load_dotenv()
 API = os.environ.get("ENTERPRISE_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
 MODES = {"overview": "业务概览", "sales": "销售汇总", "inventory": "库存快照", "policy": "仓库制度"}
+BUSINESS_DAYS = ("2026-06-01", "2026-06-02")
+BUSINESS_REGIONS = ("华东", "华南")
 SOURCE_NAME = {"sql": "PostgreSQL 销售汇总", "api": "库存 HTTP API", "document": "仓库制度原文"}
 STATUSES = {"completed": "已完成", "partial": "已取得部分结果", "incomplete": "未取得有效结果", "denied": "当前角色无权执行"}
 STOP_MESSAGES = {
@@ -310,11 +312,11 @@ def _valid_task_shape(task) -> bool:
         return False
     if ("day" in task and
             (not isinstance(task["day"], str)
-             or task["day"] not in {"2026-06-01", "2026-06-02"})):
+             or task["day"] not in BUSINESS_DAYS)):
         return False
     if ("region" in task and
             (not isinstance(task["region"], str)
-             or task["region"] not in {"华东", "华南"})):
+             or task["region"] not in BUSINESS_REGIONS)):
         return False
     if ("sku" in task and
             (not isinstance(task["sku"], str)
@@ -640,6 +642,47 @@ def _memory_run_id(raw, current_thread: str | None, current_run_ids: set[str]) -
     if _nonempty_str(run_id) and run_id in current_run_ids:
         return run_id
     return None
+
+
+def _memory_window_runs(runs) -> dict[str, tuple[int, dict]]:
+    grouped: dict[str, list[tuple[int, dict]]] = {}
+    for position, run in enumerate(_as_list(runs), start=1):
+        if not isinstance(run, dict):
+            continue
+        run_id = run.get("run_id")
+        if _nonempty_str(run_id):
+            grouped.setdefault(run_id, []).append((position, run))
+    return {
+        run_id: entries[0]
+        for run_id, entries in grouped.items()
+        if len(entries) == 1
+    }
+
+
+def _memory_source_label(
+    raw, current_thread: str | None, window_runs: dict[str, tuple[int, dict]],
+    current_run_id: str | None,
+) -> str | None:
+    if not isinstance(raw, dict) or not _memory_thread_matches(raw.get("thread_id"), current_thread):
+        return None
+    run_id = raw.get("run_id")
+    if not _nonempty_str(run_id) or run_id not in window_runs:
+        return None
+    position, run = window_runs[run_id]
+    if _report_binding_mismatch(run):
+        return None
+    task = run.get("task") if isinstance(run.get("task"), dict) else {}
+    kind = task.get("kind")
+    kind_label = MODES.get(kind, "未知任务") if isinstance(kind, str) else "未知任务"
+    day = task.get("day")
+    day_label = day if isinstance(day, str) and day in BUSINESS_DAYS else "日期未知"
+    region = task.get("region")
+    region_label = region if isinstance(region, str) and region in BUSINESS_REGIONS else "区域未知"
+    selection_label = "当前选中" if current_run_id == run_id else "其他运行"
+    return (
+        f"来源报告：{kind_label} · {day_label} · {region_label} · "
+        f"已加载窗口第 {position} 条 · {selection_label}；仅可回查，不代表本轮采纳"
+    )
 
 
 def _memory_row(
@@ -2715,6 +2758,12 @@ def show_memory(
         st.caption("记忆数据未知。")
         return
     current_run_ids, mismatched_run_ids = _history_run_binding_sets(runs)
+    window_runs = _memory_window_runs(runs)
+    selected_run_id = (
+        st.session_state.get(_history_run_key(thread)) if _nonempty_str(thread) else None
+    )
+    if not _nonempty_str(selected_run_id):
+        selected_run_id = None
     sections = memory_sections(
         payload, current_thread=thread, current_run_ids=current_run_ids,
     )
@@ -2793,7 +2842,11 @@ def show_memory(
                 raw_thread_id = raw.get("thread_id") if isinstance(raw, dict) else None
                 raw_run_id = raw.get("run_id") if isinstance(raw, dict) else None
                 run_id = _memory_run_id(raw, thread, current_run_ids)
-                if row["locatable"] and run_id is not None:
+                source_label = _memory_source_label(
+                    raw, thread, window_runs, selected_run_id,
+                )
+                if row["locatable"] and run_id is not None and source_label is not None:
+                    st.caption(source_label)
                     if st.button("定位来源运行", key=f"memory-locate-{tier}-{index}"):
                         st.session_state[MEMORY_PENDING_RUN_KEY] = {
                             "identity": identity,
@@ -2919,10 +2972,15 @@ def _report_binding_mismatch(run) -> bool:
 def _history_run_binding_sets(runs) -> tuple[set[str], set[str]]:
     locatable: set[str] = set()
     mismatched: set[str] = set()
+    grouped: dict[str, list[dict]] = {}
     for run in _as_list(runs):
         if not isinstance(run, dict) or not _nonempty_str(run.get("run_id")):
             continue
-        run_id = run["run_id"]
+        grouped.setdefault(run["run_id"], []).append(run)
+    for run_id, rows in grouped.items():
+        if len(rows) != 1:
+            continue
+        run = rows[0]
         if _report_binding_mismatch(run):
             mismatched.add(run_id)
         else:
@@ -3249,8 +3307,8 @@ def _render_workbench() -> None:
             payload = {"kind": kind, "question": question}
             if kind in {"overview", "sales"}:
                 date_col, region_col = st.columns(2)
-                payload["day"] = date_col.selectbox("销售日期", ["2026-06-01", "2026-06-02"])
-                payload["region"] = region_col.selectbox("区域", ["华东", "华南"])
+                payload["day"] = date_col.selectbox("销售日期", list(BUSINESS_DAYS))
+                payload["region"] = region_col.selectbox("区域", list(BUSINESS_REGIONS))
             if kind in {"overview", "inventory"}:
                 payload["sku"] = st.selectbox("商品", ["A100", "B200", "C300"])
             if st.form_submit_button("生成报告", type="primary", disabled=busy):

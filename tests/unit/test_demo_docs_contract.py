@@ -160,6 +160,14 @@ def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
     assert "加载记忆" in memory
     assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in memory
     assert "定位来源运行" in memory
+    assert (
+        "来源报告：业务概览 · 2026-06-02 · 华南 · "
+        "已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳"
+    ) in memory
+    assert "当前选中" in memory and "其他运行" in memory
+    assert "相同摘要可用已加载窗口第 N 条核对" in memory
+    assert "缺字段显示“日期未知”或“区域未知”" in memory
+    assert "不新增原始问题、内部编号或载荷回显" in memory
     assert "如首轮销售" in memory
     assert "不触发新提交、恢复或记忆写入" in memory
     assert "其他历史会话的记忆即使可列出，也不能跨会话定位" in memory
@@ -349,10 +357,18 @@ def test_demo_optional_memory_trace_rehearsal_encore_locks_chain_and_boundaries(
     assert "工作记忆 2 条、情景记忆 2 条" in section
     assert "GET /agent/memories/context?query=<固定示例问题>&thread_id=<当前会话>&limit=8" in section
     assert "本次示例问题未召回记忆。" in section
-    assert "memory-locate-working-<序号>" in section
-    assert "按当前会话工作记忆条目的可见序号" in section
-    assert "从真实 `GET /agent/memories` 的 episodic 列表按首轮 `run_id` 确认唯一条目与可见序号" in section
-    assert "memory-locate-episodic-<序号>" in section
+    assert "工作记忆区按可见层级和摘要找到次轮销售条目" in section
+    assert (
+        "来源报告：销售汇总 · 2026-06-01 · 华东 · "
+        "已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
+    ) in section
+    assert "情景记忆区按可见层级和摘要找到首轮概览条目" in section
+    assert (
+        "来源报告：业务概览 · 2026-06-02 · 华南 · "
+        "已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳"
+    ) in section
+    assert "memory-locate-" not in section
+    assert "按首轮 `run_id`" not in section
     assert "不得按全局按钮次序猜，也不得预置记忆载荷" in section
     assert "不触发新提交、恢复、工具执行、模型调用或记忆写入" in section
     assert "关联工具调用：第 3 条 · 库存快照 · 成功" in section
@@ -366,10 +382,14 @@ def test_demo_optional_memory_trace_rehearsal_encore_locks_chain_and_boundaries(
     assert "▶ 当前定位章节" in section
     assert "确认次轮报告、工具调用链与章节焦点均无首轮库存证据、焦点、重试关联或跳转残留" in section
     assert "记忆区仍保留历史来源" in section
+    assert "来源标签随当前选中更新为“当前选中/其他运行”" in section
+    assert "来源标签只对当前加载窗口内同身份、同会话、归属已核且唯一可定位的运行生成" in section
+    assert "切换会话或身份、窗口移出、重复歧义、报告错配与跨会话来源均不得误标或保留旧定位" in section
     assert "不新增 PUT、resume、工具执行、模型调用、任务尝试或记忆写入" in section
     assert "记忆列表与预览不因导航重新请求" in section
     assert "不代表真实浏览器、真实 PostgreSQL/Redis/库存服务、真实模型采纳或同版双 job 验收" in section
     assert "tests/unit/test_memory_trace_rehearsal.py" in section
+    assert "tests/unit/test_memory_source_labels.py" in section
     assert "不重复已有单点测试" in section
 
     assert "查看首次失败" in ui and "查看重试记录" in ui
