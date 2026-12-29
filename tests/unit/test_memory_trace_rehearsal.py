@@ -1,4 +1,4 @@
-"""EA-075: offline rehearsal from memory recall to trace retry navigation.
+"""EA-075F: offline rehearsal from episodic recall to trace retry navigation.
 
 Reuses EA-048/EA-070F's OverviewFailureHarness so the workbench runs through
 the real AppTest UI, in-process FastAPI routes, bearer authentication, thread
@@ -10,6 +10,8 @@ preloaded.
 
 from __future__ import annotations
 
+from hashlib import sha256
+
 from fastapi.testclient import TestClient
 import httpx
 import pytest
@@ -17,6 +19,7 @@ import pytest
 from enterprise_rag.apps.enterprise_agent.contracts import inventory_status
 from enterprise_rag.apps.enterprise_agent.tools import ToolFailure
 from enterprise_rag.apps.enterprise_agent.ui import (
+    MEMORY_PENDING_RUN_KEY,
     MEMORY_PREVIEW_BUTTON,
     MEMORY_PREVIEW_LIMIT,
     MEMORY_PREVIEW_QUERY,
@@ -46,7 +49,7 @@ from test_workbench_api import (
     _memory_values,
     _select,
 )
-from test_workbench_scenarios import _block_text, _section_blocks
+from test_workbench_scenarios import _block_text, _call_entry_block, _section_blocks
 
 FIRST_QUESTION = "汇总 2026-06-01 华东销售。"
 HISTORICAL_INVENTORY_ABSENT = "库存快照"
@@ -88,6 +91,31 @@ def _button_labels(app) -> list[str]:
     return [button.label for button in app.button]
 
 
+def _button_with_key(app, key: str):
+    matches = [button for button in app.button if button.key == key]
+    assert len(matches) == 1, f"expected one button with key {key!r}, got {len(matches)}"
+    return matches[0]
+
+
+def _click_key(app, key: str):
+    _button_with_key(app, key).click().run()
+    return app
+
+
+def _unique_visible_index(items: list[dict], *, run_id: str) -> int:
+    matches = [
+        index for index, item in enumerate(items, start=1)
+        if isinstance(item, dict) and item.get("run_id") == run_id
+    ]
+    assert len(matches) == 1, f"expected one visible memory row for {run_id}, got {matches}"
+    return matches[0]
+
+
+def _report_key_hash(thread_id: str, run_id: str, report: dict) -> str:
+    task_id = str(report.get("task_id") or "")
+    return sha256(f"{thread_id}:{run_id}|{task_id}".encode()).hexdigest()[:16]
+
+
 def _selected_call_index(app) -> int:
     return next(box for box in app.selectbox if box.label == "查看单次调用依据").value
 
@@ -117,19 +145,18 @@ def _prepare_two_runs(harness, monkeypatch):
     _click(app, "新建会话")
     assert not app.exception and not app.error
 
-    _submit(app, kind="sales", day="2026-06-01", region="华东", question=FIRST_QUESTION)
-    assert not app.exception and not app.error
-    assert SALES_FIRST_TEXT in _all_text(app)
-    first_put = harness.requests("PUT")[0]
-    thread_id = first_put["path"].split("/")[3]
-    first_run = first_put["path"].split("/")[5]
-
     _submit(
         app, kind="overview", day="2026-06-02", region="华南",
         question=OVERVIEW_QUESTION, sku="C300",
     )
     assert not app.exception and not app.error
     assert failed_once["value"] is True
+    first_put = harness.requests("PUT")[0]
+    thread_id = first_put["path"].split("/")[3]
+    first_run = first_put["path"].split("/")[5]
+
+    _submit(app, kind="sales", day="2026-06-01", region="华东", question=FIRST_QUESTION)
+    assert not app.exception and not app.error
     puts = harness.requests("PUT")
     assert len(puts) == 2
     assert {entry["path"].split("/")[3] for entry in puts} == {thread_id}
@@ -138,13 +165,13 @@ def _prepare_two_runs(harness, monkeypatch):
     return app, thread_id, first_run, second_run
 
 
-def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkeypatch):
+def test_apptest_episodic_recall_to_trace_retry_chain_is_read_only(harness, monkeypatch):
     app, thread_id, first_run, second_run = _prepare_two_runs(harness, monkeypatch)
     current_text = _all_text(app)
-    assert SALES_SECOND_TEXT in current_text
-    assert STOCK_C300_TEXT in current_text
-    assert POLICY_PASSAGE in current_text
-    assert SALES_FIRST_TEXT not in current_text
+    assert SALES_FIRST_TEXT in current_text
+    assert STOCK_C300_TEXT not in current_text
+    assert POLICY_PASSAGE not in current_text
+    assert SALES_SECOND_TEXT not in current_text
     assert _selected_record(app) == second_run
 
     runs = _runs(harness, thread_id)
@@ -154,41 +181,56 @@ def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkey
     second_report = by_id[second_run]["report"]
 
     assert first_report["status"] == "completed"
-    assert [item["source_type"] for item in first_report["evidence"]] == ["sql"]
-    assert second_report["status"] == "completed"
-    assert second_report["retries"] == 1
-    assert second_report["reused_results"] == 0
+    assert first_report["retries"] == 1
+    assert first_report["reused_results"] == 0
     assert [
         (step["tool"], step["status"], step["code"], step["attempt"], step["reused"])
-        for step in second_report["audit"]
+        for step in first_report["audit"]
     ] == [
         ("sales_summary", "ok", "ok", 1, False),
         ("inventory_status", "failed", "inventory_timeout", 1, False),
         ("inventory_status", "ok", "ok", 2, False),
         ("warehouse_policy", "ok", "ok", 1, False),
     ]
-    assert [item["source_type"] for item in second_report["evidence"]] == [
+    assert [item["source_type"] for item in first_report["evidence"]] == [
         "sql", "api", "document",
     ]
-    assert [section["title"] for section in second_report["sections"]] == [
+    assert [section["title"] for section in first_report["sections"]] == [
         "销售汇总", "库存快照", "仓库制度原文",
     ]
-    assert [section["text"] for section in second_report["sections"]] == [
+    assert [section["text"] for section in first_report["sections"]] == [
         SALES_SECOND_TEXT, STOCK_C300_TEXT, POLICY_PASSAGE,
     ]
-    sales_evidence = next(
-        item for item in second_report["evidence"] if item["source_type"] == "sql"
+    overview_sales_evidence = next(
+        item for item in first_report["evidence"] if item["source_type"] == "sql"
     )
-    inventory_evidence = next(
-        item for item in second_report["evidence"] if item["source_type"] == "api"
+    overview_inventory_evidence = next(
+        item for item in first_report["evidence"] if item["source_type"] == "api"
     )
-    assert sales_evidence["data"] == {
+    assert overview_sales_evidence["data"] == {
         "order_count": 1, "units": 6, "revenue_cents": 48000,
     }
-    assert inventory_evidence["data"] == {
+    assert overview_inventory_evidence["data"] == {
         "sku": "C300", "snapshot": "qh-2026-06-v1",
         "on_hand": 11, "reserved": 1, "safety_stock": 9,
     }
+
+    assert second_report["status"] == "completed"
+    assert second_report["retries"] == 0
+    assert second_report["reused_results"] == 0
+    assert [
+        (step["tool"], step["status"], step["code"], step["attempt"], step["reused"])
+        for step in second_report["audit"]
+    ] == [("sales_summary", "ok", "ok", 1, False)]
+    assert [item["source_type"] for item in second_report["evidence"]] == ["sql"]
+    assert [section["title"] for section in second_report["sections"]] == ["销售汇总"]
+    assert [section["text"] for section in second_report["sections"]] == [
+        SALES_FIRST_TEXT,
+    ]
+    assert second_report["evidence"][0]["data"] == {
+        "order_count": 2, "units": 12, "revenue_cents": 145000,
+    }
+
     first_evidence_ids = {item["evidence_id"] for item in first_report["evidence"]}
     second_evidence_ids = {item["evidence_id"] for item in second_report["evidence"]}
     assert first_evidence_ids.isdisjoint(second_evidence_ids)
@@ -208,18 +250,23 @@ def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkey
     assert {item["run_id"] for item in memory_before["episodic"]} == {
         first_run, second_run,
     }
-    assert any(
-        SALES_FIRST_TEXT in item["content"] for item in memory_before["episodic"]
+    first_episodic = next(
+        item for item in memory_before["episodic"] if item["run_id"] == first_run
     )
+    assert STOCK_C300_TEXT in first_episodic["content"]
+    assert SALES_SECOND_TEXT in first_episodic["content"]
+    assert SALES_FIRST_TEXT not in first_episodic["content"]
 
     _select(app, "会话记录", first_run)
     assert not app.exception and not app.error
     historical_text = _all_text(app)
-    assert SALES_FIRST_TEXT in historical_text
-    assert STOCK_C300_TEXT not in historical_text
-    assert HISTORICAL_INVENTORY_ABSENT not in [
-        section.value for section in app.subheader
-    ]
+    assert SALES_SECOND_TEXT in historical_text
+    assert STOCK_C300_TEXT in historical_text
+    assert POLICY_PASSAGE in historical_text
+    assert SALES_FIRST_TEXT not in historical_text
+    historical_sections = _section_blocks(app)
+    assert len(historical_sections) == 3
+    assert HISTORICAL_INVENTORY_ABSENT in _block_text(historical_sections[1])
     _assert_read_only(harness, baseline, memory_before)
 
     _click(app, "加载记忆")
@@ -229,10 +276,13 @@ def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkey
     assert memory_gets[0]["params"] == {
         "include_inactive": "true", "thread_id": thread_id,
     }
+    loaded_payload = _memory_api(harness, thread_id)
+    assert loaded_payload == memory_before
     loaded_text = _all_text(app)
     assert "工作记忆 2 条" in loaded_text
     assert "情景记忆 2 条" in loaded_text
-    assert SALES_FIRST_TEXT in loaded_text
+    assert STOCK_C300_TEXT in loaded_text
+    assert SALES_SECOND_TEXT in loaded_text
     assert "定位来源运行" in _button_labels(app)
     _assert_read_only(harness, baseline, memory_before)
 
@@ -252,16 +302,43 @@ def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkey
     )
     _assert_read_only(harness, baseline, memory_before)
 
-    locate_buttons = [button for button in app.button if button.label == "定位来源运行"]
-    assert len(locate_buttons) >= 4
-    _click(app, "定位来源运行", index=1)
+    working_items = loaded_payload["working"]
+    assert all(item["thread_id"] == thread_id for item in working_items)
+    working_index = _unique_visible_index(working_items, run_id=second_run)
+    assert f"工作记忆 {working_index}" in loaded_text
+    _click_key(app, f"memory-locate-working-{working_index}")
     assert not app.exception and not app.error
     assert _selected_record(app) == second_run
-    located_text = _all_text(app)
-    assert SALES_SECOND_TEXT in located_text
-    assert STOCK_C300_TEXT in located_text
-    assert POLICY_PASSAGE in located_text
-    assert SALES_FIRST_TEXT in located_text
+    assert MEMORY_PENDING_RUN_KEY not in app.session_state
+    working_sections = _section_blocks(app)
+    assert len(working_sections) == 1
+    working_section_text = _block_text(working_sections[0])
+    assert SALES_FIRST_TEXT in working_section_text
+    assert STOCK_C300_TEXT not in working_section_text
+    assert POLICY_PASSAGE not in working_section_text
+    assert HISTORICAL_INVENTORY_ABSENT not in [section.value for section in app.subheader]
+    assert "查看首次失败" not in _button_labels(app)
+    assert "查看重试记录" not in _button_labels(app)
+    _assert_read_only(harness, baseline, memory_before)
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    assert len(harness.requests("GET", "/agent/memories/context")) == 1
+
+    assert _selected_record(app) == second_run
+    episodic_items = loaded_payload["episodic"]
+    episodic_index = _unique_visible_index(episodic_items, run_id=first_run)
+    target_episodic = episodic_items[episodic_index - 1]
+    assert target_episodic["thread_id"] == thread_id
+    assert STOCK_C300_TEXT in target_episodic["content"]
+    assert SALES_SECOND_TEXT in target_episodic["content"]
+    assert SALES_FIRST_TEXT not in target_episodic["content"]
+    assert f"情景记忆 {episodic_index}" in loaded_text
+    assert len([button for button in app.button if button.label == "定位来源运行"]) == (
+        len(working_items) + len(episodic_items)
+    )
+    _click_key(app, f"memory-locate-episodic-{episodic_index}")
+    assert not app.exception and not app.error
+    assert _selected_record(app) == first_run
+    assert MEMORY_PENDING_RUN_KEY not in app.session_state
     _assert_read_only(harness, baseline, memory_before)
     assert len(harness.requests("GET", "/agent/memories")) == 1
     assert len(harness.requests("GET", "/agent/memories/context")) == 1
@@ -274,7 +351,8 @@ def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkey
     assert "关联工具调用：第 3 条 · 库存快照 · 成功" in inventory_section
     assert "关联工具调用：第 2 条" not in inventory_section
 
-    _click(app, "定位对应调用", index=1)
+    first_key_hash = _report_key_hash(thread_id, first_run, first_report)
+    _click_key(app, f"jump-call-{first_key_hash}-1")
     assert not app.exception and not app.error
     assert _selected_call_index(app) == 2
     success_text = _all_text(app)
@@ -319,6 +397,38 @@ def test_apptest_memory_recall_to_trace_retry_chain_is_read_only(harness, monkey
     assert next(
         expander for expander in app.expander if expander.label == "库存 HTTP API"
     ).proto.expanded is True
+    assert app.session_state.get(f"section-focus-{first_key_hash}") == 1
+    _assert_read_only(harness, baseline, memory_before)
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    assert len(harness.requests("GET", "/agent/memories/context")) == 1
+    assert not harness.requests("POST", "/agent/tasks")
+
+    _select(app, "会话记录", second_run)
+    assert not app.exception and not app.error
+    assert _selected_record(app) == second_run
+    back_sections = _section_blocks(app)
+    assert len(back_sections) == 1
+    back_section_text = _block_text(back_sections[0])
+    assert SALES_FIRST_TEXT in back_section_text
+    assert STOCK_C300_TEXT not in back_section_text
+    assert POLICY_PASSAGE not in back_section_text
+    assert HISTORICAL_INVENTORY_ABSENT not in [section.value for section in app.subheader]
+    assert "▶ 当前定位章节" not in [caption.value for caption in app.caption]
+    assert all(expander.label != "库存 HTTP API" for expander in app.expander)
+    assert "查看首次失败" not in _button_labels(app)
+    assert "查看重试记录" not in _button_labels(app)
+    assert "重试关联" not in _all_text(app)
+    assert _selected_call_index(app) == 0
+    call_text = _block_text(_call_entry_block(app))
+    assert "**第 1 条调用依据** · 销售汇总 · 成功" in call_text
+    assert "库存快照" not in call_text
+    assert "重试关联" not in call_text
+    assert not any(first_key_hash in str(key) for key in app.session_state.keys())
+    assert not any(
+        isinstance(key, str) and key.startswith(("source-", "section-focus-", "trace-nav-"))
+        for key in app.session_state.keys()
+    )
+    assert "情景记忆 2 条" in _all_text(app)
     _assert_read_only(harness, baseline, memory_before)
     assert len(harness.requests("GET", "/agent/memories")) == 1
     assert len(harness.requests("GET", "/agent/memories/context")) == 1

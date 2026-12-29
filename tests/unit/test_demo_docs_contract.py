@@ -337,20 +337,24 @@ def test_demo_optional_memory_trace_rehearsal_encore_locks_chain_and_boundaries(
     assert "只在断网合成 AppTest 演练中让库存工具首次超时、同一次运行内自动重试成功" in section
     assert "不在真实演示环境制造故障" in section
     assert "deepseek-v4.1-flash" in section
-    assert "2026-06-01" in section and "华东" in section
-    assert "2026-06-02" in section and "华南" in section and "C300" in section
+    assert "先提交首轮 `2026-06-02` 华南、`C300` 的业务概览，再提交次轮 `2026-06-01` 华东销售汇总" in section
     assert "inventory_timeout" in section
     assert "4 条审计记录（成功 3、拒绝 0、失败 1、其中已确认复用 0 条）" in section
     assert "重试 1 次 · 恢复时复用结果 0 条" in section
-    assert "首轮销售汇总的证据标识与执行键不得出现在本轮概览报告" in section
-    assert "记忆条目只作为历史来源，不进入本轮报告依据、章节或审计" in section
-    assert "情景摘要包含首轮销售正文" in section
+    assert "次轮销售报告只含销售证据，不继承首轮库存" in section
+    assert "首轮概览的证据标识与执行键不得出现在次轮销售报告" in section
+    assert "记忆条目只作为历史来源，不进入次轮报告依据、章节或审计" in section
+    assert "首轮情景摘要包含 `2026-06-02` 华南销售、C300 库存与仓库制度正文" in section
     assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in section
     assert "工作记忆 2 条、情景记忆 2 条" in section
     assert "GET /agent/memories/context?query=<固定示例问题>&thread_id=<当前会话>&limit=8" in section
     assert "本次示例问题未召回记忆。" in section
-    assert "定位来源运行" in section
-    assert "显示原报告且不触发新提交、恢复、工具执行、模型调用或记忆写入" in section
+    assert "memory-locate-working-<序号>" in section
+    assert "按当前会话工作记忆条目的可见序号" in section
+    assert "从真实 `GET /agent/memories` 的 episodic 列表按首轮 `run_id` 确认唯一条目与可见序号" in section
+    assert "memory-locate-episodic-<序号>" in section
+    assert "不得按全局按钮次序猜，也不得预置记忆载荷" in section
+    assert "不触发新提交、恢复、工具执行、模型调用或记忆写入" in section
     assert "关联工具调用：第 3 条 · 库存快照 · 成功" in section
     assert "对应报告章节：第 2 节 · 库存快照" in section
     assert "对应依据：库存 HTTP API" in section
@@ -360,6 +364,8 @@ def test_demo_optional_memory_trace_rehearsal_encore_locks_chain_and_boundaries(
     assert "查看重试记录" in section
     assert "双向重试关联" in section
     assert "▶ 当前定位章节" in section
+    assert "确认次轮报告、工具调用链与章节焦点均无首轮库存证据、焦点、重试关联或跳转残留" in section
+    assert "记忆区仍保留历史来源" in section
     assert "不新增 PUT、resume、工具执行、模型调用、任务尝试或记忆写入" in section
     assert "记忆列表与预览不因导航重新请求" in section
     assert "不代表真实浏览器、真实 PostgreSQL/Redis/库存服务、真实模型采纳或同版双 job 验收" in section
@@ -368,6 +374,7 @@ def test_demo_optional_memory_trace_rehearsal_encore_locks_chain_and_boundaries(
 
     assert "查看首次失败" in ui and "查看重试记录" in ui
     assert "定位来源运行" in ui and "定位对应章节" in ui
+    assert "memory-locate-{tier}-{index}" in ui
     assert "MEMORY_PREVIEW_BUTTON" in ui
 
 
