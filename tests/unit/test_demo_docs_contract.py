@@ -328,6 +328,49 @@ def test_demo_optional_overview_inventory_failure_encore_locks_partial_report_an
     assert "未匹配到报告依据" in ui
 
 
+def test_demo_optional_memory_trace_rehearsal_encore_locks_chain_and_boundaries():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "可选加演：记忆回查、来源运行与重试记录串联")
+
+    assert "不改变“三分钟演示”及其余加演的既有步骤" in section
+    assert "只在断网合成 AppTest 演练中让库存工具首次超时、同一次运行内自动重试成功" in section
+    assert "不在真实演示环境制造故障" in section
+    assert "deepseek-v4.1-flash" in section
+    assert "2026-06-01" in section and "华东" in section
+    assert "2026-06-02" in section and "华南" in section and "C300" in section
+    assert "inventory_timeout" in section
+    assert "4 条审计记录（成功 3、拒绝 0、失败 1、其中已确认复用 0 条）" in section
+    assert "重试 1 次 · 恢复时复用结果 0 条" in section
+    assert "首轮销售汇总的证据标识与执行键不得出现在本轮概览报告" in section
+    assert "记忆条目只作为历史来源，不进入本轮报告依据、章节或审计" in section
+    assert "情景摘要包含首轮销售正文" in section
+    assert "GET /agent/memories?include_inactive=true&thread_id=<当前会话>" in section
+    assert "工作记忆 2 条、情景记忆 2 条" in section
+    assert "GET /agent/memories/context?query=<固定示例问题>&thread_id=<当前会话>&limit=8" in section
+    assert "本次示例问题未召回记忆。" in section
+    assert "定位来源运行" in section
+    assert "显示原报告且不触发新提交、恢复、工具执行、模型调用或记忆写入" in section
+    assert "关联工具调用：第 3 条 · 库存快照 · 成功" in section
+    assert "对应报告章节：第 2 节 · 库存快照" in section
+    assert "对应依据：库存 HTTP API" in section
+    assert "第 1 次尝试 · 状态码 库存查询超时" in section
+    assert "采纳判定：未采纳（该次调用未成功）" in section
+    assert "未匹配到报告依据：该次调用未成功，不参与报告采纳" in section
+    assert "查看重试记录" in section
+    assert "双向重试关联" in section
+    assert "▶ 当前定位章节" in section
+    assert "不新增 PUT、resume、工具执行、模型调用、任务尝试或记忆写入" in section
+    assert "记忆列表与预览不因导航重新请求" in section
+    assert "不代表真实浏览器、真实 PostgreSQL/Redis/库存服务、真实模型采纳或同版双 job 验收" in section
+    assert "tests/unit/test_memory_trace_rehearsal.py" in section
+    assert "不重复已有单点测试" in section
+
+    assert "查看首次失败" in ui and "查看重试记录" in ui
+    assert "定位来源运行" in ui and "定位对应章节" in ui
+    assert "MEMORY_PREVIEW_BUTTON" in ui
+
+
 def test_demo_describes_sales_as_aggregate_not_order_detail_or_eval_ratio():
     demo = _read(DEMO)
     assert "销售汇总是按销售日期和地区聚合的字段" in demo
