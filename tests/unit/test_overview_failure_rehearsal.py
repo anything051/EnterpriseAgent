@@ -1,12 +1,13 @@
-"""EA-070: offline same-thread overview rehearsal with persistent inventory failure.
+"""EA-070F: offline same-thread overview rehearsal with persistent inventory failure.
 
 Reuses EA-048/EA-052's DemoHarness so the workbench runs through the real
 AppTest UI, in-process FastAPI routes, bearer authentication, thread ownership,
 session store and LangGraph graph. Only the model planner, business tools, RAG
 boundary and Redis limiter are synthetic. The first overview succeeds; the
-second overview reuses the same thread, day, region and SKU while only the
-inventory tool persistently fails. No report payload is preloaded and no
-internal selection function replaces the UI flow.
+second overview reuses the same thread and C300 while either preserving the
+sales scope as a control or changing the sales date, and only the inventory
+tool persistently fails. No report payload is preloaded and no internal
+selection function replaces the UI flow.
 """
 
 from __future__ import annotations
@@ -59,6 +60,7 @@ from test_demo_rehearsal import (
 from test_comparison_rehearsal import (
     ComparisonHarness,
     ComparisonTools,
+    SOUTH_FIRST_TEXT,
     THRESHOLD_CAPTION,
     _comparison_box,
     _select_record,
@@ -66,6 +68,7 @@ from test_comparison_rehearsal import (
 )
 
 OVERVIEW_QUESTION = "核对 2026-06-02 华南销售与 C300 库存，并引用盘点差异制度。"
+EARLIER_OVERVIEW_QUESTION = "核对 2026-06-01 华南销售与 C300 库存，并引用盘点差异制度。"
 PARTIAL_STATUS = "已取得部分结果。部分工具未能提供可核查的证据。"
 MISSING_INVENTORY_CAPTION = (
     "库存依据缺失：无法判断是否低于安全库存，不给出补货结论；"
@@ -181,7 +184,63 @@ def _runs(harness, thread_id: str) -> list[dict]:
     return response.json()
 
 
-def _assert_first_report(report: dict) -> tuple[str, str]:
+def _sales_text(day: str, region: str, aggregate: dict) -> str:
+    whole, cents = divmod(aggregate["revenue_cents"], 100)
+    return (
+        f"{day} {region}：{aggregate['order_count']} 笔订单，共 "
+        f"{aggregate['units']} 件，销售额 ¥{whole:,}.{cents:02d}。"
+    )
+
+
+def _assert_sales_binding(
+    report: dict, *, day: str, region: str, expected_text: str,
+) -> tuple[str, str]:
+    aggregate = _aggregate_sales(_snapshot_rows(), day, region)
+    expected_data = {
+        key: aggregate[key]
+        for key in ("order_count", "units", "revenue_cents")
+    }
+    assert expected_text == _sales_text(day, region, aggregate)
+    sql_items = [
+        item for item in report["evidence"] if item["source_type"] == "sql"
+    ]
+    assert len(sql_items) == 1
+    sales_evidence = sql_items[0]
+    assert sales_evidence["snapshot"] == SNAPSHOT
+    assert sales_evidence["query_id"] == "daily_sales_v1"
+    assert sales_evidence["parameters"] == {"day": day, "region": region}
+    assert sales_evidence["data"] == expected_data
+    assert sales_evidence["content_hash"] == content_digest(
+        SalesData.model_validate(expected_data)
+    )
+
+    sales_steps = [
+        step for step in report["audit"] if step["tool"] == "sales_summary"
+    ]
+    assert len(sales_steps) == 1
+    sales_step = sales_steps[0]
+    assert (
+        sales_step["status"], sales_step["code"],
+        sales_step["attempt"], sales_step["reused"],
+    ) == ("ok", "ok", 1, False)
+    assert sales_step["evidence_id"] == sales_evidence["evidence_id"]
+    assert sales_step["execution_key"]
+
+    sales_sections = [
+        section for section in report["sections"] if section["title"] == "销售汇总"
+    ]
+    assert len(sales_sections) == 1
+    assert report["sections"][0] == {
+        "title": "销售汇总",
+        "text": expected_text,
+        "evidence_id": sales_evidence["evidence_id"],
+    }
+    return sales_evidence["evidence_id"], sales_step["execution_key"]
+
+
+def _assert_first_report(
+    report: dict, *, day: str, region: str, expected_text: str,
+) -> dict:
     assert report["status"] == "completed"
     assert report["stop_reason"] == "done"
     assert report["missing_tools"] == []
@@ -199,6 +258,9 @@ def _assert_first_report(report: dict) -> tuple[str, str]:
         ("inventory_status", "ok", 1, False),
         ("warehouse_policy", "ok", 1, False),
     ]
+    sales_id, sales_key = _assert_sales_binding(
+        report, day=day, region=region, expected_text=expected_text,
+    )
     inventory = next(
         item for item in report["evidence"] if item["source_type"] == "api"
     )
@@ -215,12 +277,17 @@ def _assert_first_report(report: dict) -> tuple[str, str]:
     )
     assert inventory_step["evidence_id"] == inventory["evidence_id"]
     assert inventory_step["execution_key"]
-    return inventory["evidence_id"], inventory_step["execution_key"]
+    return {
+        "sales_id": sales_id,
+        "sales_key": sales_key,
+        "inventory_id": inventory["evidence_id"],
+        "inventory_key": inventory_step["execution_key"],
+    }
 
 
 def _assert_second_report(
-    report: dict, *, first_inventory_id: str, first_inventory_key: str,
-) -> str:
+    report: dict, *, day: str, region: str, expected_text: str, first: dict,
+) -> dict:
     assert report["status"] == "partial"
     assert report["stop_reason"] == "missing_evidence"
     assert report["missing_tools"] == ["inventory_status"]
@@ -243,6 +310,17 @@ def _assert_second_report(
     assert report["retries"] == 1
     assert report["reused_results"] == 0
 
+    sales_id, sales_key = _assert_sales_binding(
+        report, day=day, region=region, expected_text=expected_text,
+    )
+    assert sales_id != first["sales_id"]
+    assert sales_key != first["sales_key"]
+    assert first["sales_id"] not in {
+        item["evidence_id"] for item in report["evidence"]
+    }
+    assert first["sales_key"] not in {
+        step["execution_key"] for step in report["audit"]
+    }
     sales_evidence = next(
         item for item in report["evidence"] if item["source_type"] == "sql"
     )
@@ -264,21 +342,46 @@ def _assert_second_report(
     assert len(inventory_steps) == 2
     assert all(step["evidence_id"] is None for step in inventory_steps)
     assert inventory_steps[0]["execution_key"] == inventory_steps[1]["execution_key"]
-    assert inventory_steps[0]["execution_key"] != first_inventory_key
-    assert first_inventory_key not in {
+    assert inventory_steps[0]["execution_key"] != first["inventory_key"]
+    assert first["inventory_key"] not in {
         step["execution_key"] for step in report["audit"]
     }
-    assert first_inventory_id not in {
+    assert first["inventory_id"] not in {
         item["evidence_id"] for item in report["evidence"]
     }
-    assert first_inventory_id not in {
+    assert first["inventory_id"] not in {
         step["evidence_id"] for step in report["audit"]
     }
     assert not any(item["source_type"] == "api" for item in report["evidence"])
-    return inventory_steps[0]["execution_key"]
+    return {
+        "sales_id": sales_id,
+        "sales_key": sales_key,
+        "inventory_key": inventory_steps[0]["execution_key"],
+    }
 
 
-def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harness):
+@pytest.mark.parametrize(
+    (
+        "first_day", "first_region", "first_question", "first_sales_text",
+        "second_day", "second_region", "second_question", "second_sales_text",
+    ),
+    [
+        pytest.param(
+            "2026-06-02", "华南", OVERVIEW_QUESTION, SALES_SECOND_TEXT,
+            "2026-06-02", "华南", OVERVIEW_QUESTION, SALES_SECOND_TEXT,
+            id="same-scope-control",
+        ),
+        pytest.param(
+            "2026-06-01", "华南", EARLIER_OVERVIEW_QUESTION, SOUTH_FIRST_TEXT,
+            "2026-06-02", "华南", OVERVIEW_QUESTION, SALES_SECOND_TEXT,
+            id="changed-sales-date",
+        ),
+    ],
+)
+def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(
+    harness, first_day, first_region, first_question, first_sales_text,
+    second_day, second_region, second_question, second_sales_text,
+):
     app = harness.open_app()
     assert not app.exception and not app.error
     app.text_input[0].input(ANALYST_TOKEN).run()
@@ -291,13 +394,20 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
     assert harness.requests("POST", "/agent/threads")[-1]["status"] == 201
 
     _submit(
-        app, kind="overview", day="2026-06-02", region="华南",
-        question=OVERVIEW_QUESTION, sku="C300",
+        app, kind="overview", day=first_day, region=first_region,
+        question=first_question, sku="C300",
     )
     assert not app.exception and not app.error
     first_run = harness.requests("PUT")[0]["path"].split("/")[5]
+    assert next(box for box in app.selectbox if box.label == "任务类型").value == "overview"
+    assert next(box for box in app.selectbox if box.label == "销售日期").value == first_day
+    assert next(box for box in app.selectbox if box.label == "区域").value == first_region
+    assert next(box for box in app.selectbox if box.label == "商品").value == "C300"
+    assert next(area for area in app.text_area if area.label == "问题").value == first_question
     first_text = _all_text(app)
-    assert SALES_SECOND_TEXT in first_text
+    assert first_sales_text in first_text
+    if first_sales_text != second_sales_text:
+        assert second_sales_text not in first_text
     assert STOCK_C300_TEXT in first_text
     assert POLICY_PASSAGE in first_text
     assert THRESHOLD_CAPTION in first_text
@@ -306,12 +416,17 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
 
     harness.tools.fail_inventory = True
     _submit(
-        app, kind="overview", day="2026-06-02", region="华南",
-        question=OVERVIEW_QUESTION, sku="C300",
+        app, kind="overview", day=second_day, region=second_region,
+        question=second_question, sku="C300",
     )
     assert not app.exception and not app.error
     second_run = harness.requests("PUT")[1]["path"].split("/")[5]
     assert first_run != second_run
+    assert next(box for box in app.selectbox if box.label == "任务类型").value == "overview"
+    assert next(box for box in app.selectbox if box.label == "销售日期").value == second_day
+    assert next(box for box in app.selectbox if box.label == "区域").value == second_region
+    assert next(box for box in app.selectbox if box.label == "商品").value == "C300"
+    assert next(area for area in app.text_area if area.label == "问题").value == second_question
     assert {entry["path"].split("/")[3] for entry in harness.requests("PUT")} == {thread_id}
     assert not harness.requests("POST", "/agent/tasks")
     assert not [entry for entry in harness.requests("POST") if entry["path"].endswith("/resume")]
@@ -324,7 +439,9 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
     assert "审计序号 3 · 失败 · 库存服务不可用" in second_text
     assert "说明：全局停止原因仅描述任务整体，不等同于某个具体工具失败。" in second_text
     assert MISSING_INVENTORY_CAPTION in second_text
-    assert SALES_SECOND_TEXT in second_text
+    assert second_sales_text in second_text
+    if first_sales_text != second_sales_text:
+        assert first_sales_text not in second_text
     assert POLICY_PASSAGE in second_text
     assert STOCK_C300_TEXT not in second_text
     assert THRESHOLD_CAPTION not in second_text
@@ -336,22 +453,41 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
     assert "已复用 · 原记录耗时" not in second_text
     second_sections = [_block_text(block) for block in _section_blocks(app)]
     assert len(second_sections) == 2
-    assert any("销售汇总" in text and SALES_SECOND_TEXT in text for text in second_sections)
+    assert any("销售汇总" in text and second_sales_text in text for text in second_sections)
     assert any("仓库制度" in text and POLICY_PASSAGE in text for text in second_sections)
     assert not any("库存快照" in text for text in second_sections)
 
     runs = _runs(harness, thread_id)
     by_id = {row["run_id"]: row for row in runs}
     assert set(by_id) == {first_run, second_run}
-    first_inventory_id, first_inventory_key = _assert_first_report(by_id[first_run]["report"])
-    second_inventory_key = _assert_second_report(
-        by_id[second_run]["report"],
-        first_inventory_id=first_inventory_id,
-        first_inventory_key=first_inventory_key,
-    )
-    assert second_inventory_key not in {
-        step["execution_key"] for step in by_id[first_run]["report"]["audit"]
+    first_report = by_id[first_run]["report"]
+    second_report = by_id[second_run]["report"]
+    assert by_id[first_run]["task"] == {
+        "kind": "overview", "question": first_question,
+        "day": first_day, "region": first_region, "sku": "C300",
     }
+    assert by_id[second_run]["task"] == {
+        "kind": "overview", "question": second_question,
+        "day": second_day, "region": second_region, "sku": "C300",
+    }
+    first_binding = _assert_first_report(
+        first_report, day=first_day, region=first_region,
+        expected_text=first_sales_text,
+    )
+    second_binding = _assert_second_report(
+        second_report, day=second_day, region=second_region,
+        expected_text=second_sales_text, first=first_binding,
+    )
+    assert second_binding["inventory_key"] not in {
+        step["execution_key"] for step in first_report["audit"]
+    }
+    assert first_binding["sales_key"] not in {
+        step["execution_key"] for step in second_report["audit"]
+    }
+    if (first_day, first_region) != (second_day, second_region):
+        assert first_sales_text != second_sales_text
+        assert first_report["evidence"][0]["parameters"] != second_report["evidence"][0]["parameters"]
+        assert first_report["evidence"][0]["data"] != second_report["evidence"][0]["data"]
 
     run1_attempts = [
         row for row in harness.store.attempt_rows if str(row["run"]) == first_run
@@ -366,13 +502,34 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
     assert [row["tool"] for row in run2_attempts] == [
         "sales_summary", "inventory_status", "inventory_status", "warehouse_policy",
     ]
+    run1_sales = [row for row in run1_attempts if row["tool"] == "sales_summary"]
+    run2_sales = [row for row in run2_attempts if row["tool"] == "sales_summary"]
+    assert len(run1_sales) == len(run2_sales) == 1
+    assert run1_sales[0]["evidence"] == first_report["evidence"][0]
+    assert run2_sales[0]["evidence"] == second_report["evidence"][0]
+    assert run1_sales[0]["audit"]["evidence_id"] == first_binding["sales_id"]
+    assert run2_sales[0]["audit"]["evidence_id"] == second_binding["sales_id"]
+    assert run1_sales[0]["execution_key"] != run2_sales[0]["execution_key"]
     failed_inventory = [
         row for row in run2_attempts if row["tool"] == "inventory_status"
     ]
     assert [row["attempt"] for row in failed_inventory] == [1, 2]
     assert all(row["evidence"] is None for row in failed_inventory)
     assert all(row["audit"]["code"] == "inventory_unavailable" for row in failed_inventory)
-    assert {row["execution_key"] for row in failed_inventory} == {second_inventory_key}
+    assert {row["execution_key"] for row in failed_inventory} == {
+        second_binding["inventory_key"]
+    }
+
+    second_payloads = harness.planner.payloads[2:]
+    assert len(second_payloads) == 2
+    for payload in second_payloads:
+        assert payload["question"] == second_question
+        assert payload["scope"] == {
+            "kind": "overview", "day": second_day,
+            "region": second_region, "sku": "C300",
+        }
+        assert payload["thread_history"][0]["run_id"] == first_run
+        assert payload["thread_history"][0]["task"]["question"] == first_question
 
     baseline = _work_snapshot(harness)
     assert baseline == {
@@ -434,6 +591,10 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
     assert _work_snapshot(harness) == baseline
 
     memory_before = _memory_api(harness, thread_id)
+    episodic_contents = [item["content"] for item in memory_before["episodic"]]
+    assert len(episodic_contents) == 2
+    assert any(first_sales_text in content for content in episodic_contents)
+    assert any(second_sales_text in content for content in episodic_contents)
     hidden = [
         ANALYST_TOKEN, VIEWER_TOKEN, thread_id,
         str(harness.tools.source_id), str(harness.tools.version_id),
@@ -452,13 +613,17 @@ def test_apptest_same_thread_same_sku_overview_inventory_failure_and_switch(harn
         assert _comparison_box(app).value is None
         assert "差额（后日−前日）" not in text
         if target == first_run:
-            assert SALES_SECOND_TEXT in text
+            assert first_sales_text in text
+            if first_sales_text != second_sales_text:
+                assert second_sales_text not in text
             assert STOCK_C300_TEXT in text
             assert POLICY_PASSAGE in text
             assert THRESHOLD_CAPTION in text
             assert "缺少依据：" not in text
         else:
-            assert SALES_SECOND_TEXT in text
+            assert second_sales_text in text
+            if first_sales_text != second_sales_text:
+                assert first_sales_text not in text
             assert POLICY_PASSAGE in text
             assert STOCK_C300_TEXT not in text
             assert THRESHOLD_CAPTION not in text

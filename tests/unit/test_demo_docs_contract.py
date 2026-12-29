@@ -283,6 +283,17 @@ def test_demo_optional_overview_inventory_failure_encore_locks_partial_report_an
     assert "不在真实演示环境停止服务或制造故障" in section
     assert "deepseek-v4.1-flash" in section
     assert "2026-06-02" in section and "华南" in section and "C300" in section
+    assert "同输入对照" in section and "销售日期变化" in section
+    assert "2026-06-01" in section
+    assert "2026-06-01 华南：1 笔订单，共 3 件，销售额 ¥300.00。" in section
+    assert "2026-06-02 华南：1 笔订单，共 6 件，销售额 ¥480.00。" in section
+    assert "控件与当轮口径一致" in section
+    assert "两轮销售查询参数必须分别为当轮 `day`、`region`" in section
+    assert "固定快照为 `qh-2026-06-v1`" in section
+    assert "汇总数据、内容摘要、成功销售审计与第 1 节“销售汇总”章节逐轮绑定" in section
+    assert "当前报告只显示本轮销售正文，不显示另一轮正文" in section
+    assert "规划器 `thread_history` 与服务端记忆可以合法保留两轮记录" in section
+    assert "未点击“加载记忆”前界面不发起 `/agent/memories` GET" in section
     assert "已取得部分结果。部分工具未能提供可核查的证据。" in section
     assert "缺少依据：库存快照" in section
     assert "缺失依据关联：库存快照" in section
