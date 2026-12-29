@@ -178,6 +178,7 @@ MEMORY_LOCATE_UNAVAILABLE_WARNING = (
     "来源当前无法定位；未自动切换到其他记录，不推断记录已删除，"
     "也不会自动重试或补取。"
 )
+MEMORY_LOCATE_BINDING_UNVERIFIED_CAPTION = "来源运行归属无法核实，未提供定位入口。"
 MEMORY_PREVIEW_STATE_KEY = "enterprise_memory_preview"
 MEMORY_PREVIEW_GUARD_KEY = "enterprise_memory_preview_guard"
 MEMORY_PREVIEW_QUERY = "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
@@ -2413,10 +2414,7 @@ def show_memory(
     if not isinstance(payload, dict):
         st.caption("记忆数据未知。")
         return
-    current_run_ids = {
-        run["run_id"] for run in _as_list(runs)
-        if isinstance(run, dict) and _nonempty_str(run.get("run_id"))
-    }
+    current_run_ids, mismatched_run_ids = _history_run_binding_sets(runs)
     sections = memory_sections(
         payload, current_thread=thread, current_run_ids=current_run_ids,
     )
@@ -2492,6 +2490,8 @@ def show_memory(
                         )
                     if row.get("relation_note"):
                         st.caption(row["relation_note"])
+                raw_thread_id = raw.get("thread_id") if isinstance(raw, dict) else None
+                raw_run_id = raw.get("run_id") if isinstance(raw, dict) else None
                 run_id = _memory_run_id(raw, thread, current_run_ids)
                 if row["locatable"] and run_id is not None:
                     if st.button("定位来源运行", key=f"memory-locate-{tier}-{index}"):
@@ -2501,10 +2501,14 @@ def show_memory(
                             "run_id": run_id,
                         }
                         st.rerun()
+                elif (
+                    _memory_thread_matches(raw_thread_id, thread)
+                    and _nonempty_str(raw_run_id)
+                    and raw_run_id in mismatched_run_ids
+                ):
+                    st.caption(MEMORY_LOCATE_BINDING_UNVERIFIED_CAPTION)
                 elif tier in {"episodic", "semantic"}:
-                    if _memory_thread_matches(
-                        raw.get("thread_id") if isinstance(raw, dict) else None, thread,
-                    ):
+                    if _memory_thread_matches(raw_thread_id, thread):
                         st.caption("来源运行无法确认，未提供定位入口。")
                     else:
                         st.caption("来源不属于当前会话，不可跨会话定位。")
@@ -2610,6 +2614,20 @@ def _report_binding_mismatch(run) -> bool:
     if not isinstance(run, dict):
         return False
     return run.get("report") is not None and not _report_matches_run(run)
+
+
+def _history_run_binding_sets(runs) -> tuple[set[str], set[str]]:
+    locatable: set[str] = set()
+    mismatched: set[str] = set()
+    for run in _as_list(runs):
+        if not isinstance(run, dict) or not _nonempty_str(run.get("run_id")):
+            continue
+        run_id = run["run_id"]
+        if _report_binding_mismatch(run):
+            mismatched.add(run_id)
+        else:
+            locatable.add(run_id)
+    return locatable, mismatched
 
 
 def show_sales_comparison(
@@ -2772,8 +2790,21 @@ def show_thread_runs(
             _clear_memory_state()
             st.session_state[key] = new
     located_memory = False
+    locatable_run_ids, mismatched_run_ids = _history_run_binding_sets(runs)
+    pending_locate = st.session_state.get(MEMORY_PENDING_RUN_KEY)
     locate_run_id, locate_failed = _consume_memory_locate_intent(
-        identity, thread_id, set(by_id),
+        identity, thread_id, locatable_run_ids,
+    )
+    pending_locate_run_id = (
+        pending_locate.get("run_id") if isinstance(pending_locate, dict) else None
+    )
+    locate_binding_mismatch = (
+        locate_failed
+        and isinstance(pending_locate, dict)
+        and pending_locate.get("identity") == identity
+        and pending_locate.get("thread") == thread_id
+        and _nonempty_str(pending_locate_run_id)
+        and pending_locate_run_id in mismatched_run_ids
     )
     if locate_run_id is not None:
         _clear_evidence_state()
@@ -2781,6 +2812,8 @@ def show_thread_runs(
         located_memory = True
     elif locate_failed:
         st.warning(MEMORY_LOCATE_UNAVAILABLE_WARNING)
+        if locate_binding_mismatch:
+            st.caption(MEMORY_LOCATE_BINDING_UNVERIFIED_CAPTION)
     if pending is not None and pending.get("run_id") in by_id:
         pending_run = pending["run_id"]
         if not located_memory and st.session_state.get(key) != pending_run:
