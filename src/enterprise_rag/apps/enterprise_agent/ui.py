@@ -1609,6 +1609,91 @@ def _adoption_text(status: str, match_reason: str) -> str:
     return f"未能确认采纳（{TOOL_MATCH_REASONS.get(match_reason, '无法确认')}）"
 
 
+def _strict_retry_attempt(step: dict) -> int | None:
+    attempt = step.get("attempt")
+    if isinstance(attempt, bool) or not isinstance(attempt, int) or attempt <= 0:
+        return None
+    return attempt
+
+
+def _retry_identity(step: dict) -> tuple[str, str, str] | None:
+    execution_key = step.get("execution_key")
+    call_id = step.get("call_id")
+    tool = step.get("tool")
+    if not all(_nonempty_str(value) for value in (execution_key, call_id, tool)):
+        return None
+    return execution_key, call_id, tool
+
+
+def _retry_result(step: dict) -> str:
+    status = str(step.get("status") or "")
+    result = f"{TOOL_STATUS_NAMES.get(status, '未知状态')} · {_code_label(step.get('code'))}"
+    return f"{result} · 已复用" if _is_reused(step) else result
+
+
+def _valid_retry_group(members: list[tuple[int, dict, int | None]]) -> bool:
+    previous_attempt = 0
+    previous_status = None
+    for index, (_order, step, attempt) in enumerate(members):
+        status = step.get("status")
+        if attempt is None:
+            return False
+        if index == 0:
+            if attempt != 1 or status != "failed":
+                return False
+        else:
+            if attempt != previous_attempt + 1 or previous_status != "failed":
+                return False
+            if status not in {"failed", "ok"}:
+                return False
+        previous_attempt, previous_status = attempt, status
+    return True
+
+
+def _retry_links(steps: list) -> dict[int, dict]:
+    groups: dict[tuple[str, str, str], list[tuple[int, dict, int | None]]] = {}
+    for order, raw_step in enumerate(steps, start=1):
+        step = raw_step if isinstance(raw_step, dict) else {}
+        identity = _retry_identity(step)
+        if identity is None:
+            continue
+        groups.setdefault(identity, []).append(
+            (order, step, _strict_retry_attempt(step))
+        )
+
+    links: dict[int, dict] = {}
+    for members in groups.values():
+        if len(members) < 2 or not _valid_retry_group(members):
+            continue
+        first_order, first_step, _attempt = members[0]
+        first_result = _retry_result(first_step)
+        retries = members[1:]
+        retry_summary = "、".join(
+            f"审计序号 {order}（{_retry_result(step)}）"
+            for order, step, _attempt in retries
+        )
+        links[first_order] = {
+            "role": "首次失败",
+            "first_failure_order": first_order,
+            "retry_orders": [order for order, _step, _attempt in retries],
+            "link": (
+                f"首次失败（审计序号 {first_order} · {first_result}）；"
+                f"后续重试{retry_summary}"
+            ),
+        }
+        for order, step, _attempt in retries:
+            links[order] = {
+                "role": "重试",
+                "first_failure_order": first_order,
+                "retry_orders": [order],
+                "link": (
+                    f"首次失败审计序号 {first_order}（{first_result}）；"
+                    f"本次重试审计序号 {order}（{_retry_result(step)}）"
+                ),
+            }
+    return links
+
+
 def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
                     sections: list[dict] | None = None) -> list[dict]:
     steps = _as_list(audit)
@@ -1619,6 +1704,7 @@ def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
         for evidence_id, indices in _ok_evidence_indices(steps).items()
     }
     links = evidence_links(audit, evidence, sections)["calls"]
+    retry_links = _retry_links(steps)
 
     rows = []
     for order, raw_step in enumerate(steps, start=1):
@@ -1634,6 +1720,7 @@ def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
                 key: value for key, value in match_item.items()
                 if key not in {"evidence_id", "execution_key", "call_id"}
             }
+        retry = retry_links.get(order) or {}
         rows.append({
             "order": order,
             "tool": TOOL_NAMES.get(tool, TOOL_NAMES["unknown"]),
@@ -1646,6 +1733,10 @@ def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
             "match_reason": TOOL_MATCH_REASONS.get(match_reason, "无法确认报告依据"),
             "adoption": _adoption_text(status, match_reason),
             "evidence": safe_evidence,
+            "retry_role": retry.get("role"),
+            "retry_first_failure_order": retry.get("first_failure_order"),
+            "retry_orders": retry.get("retry_orders", []),
+            "retry_link": retry.get("link"),
         })
     return rows
 
@@ -1805,8 +1896,13 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
                     "已复用 · 原记录耗时未知" if row["elapsed"] == "耗时未知"
                     else f"已复用 · 原记录耗时 {row['elapsed']}"
                 )
-            st.markdown(f"**{row['order']}. {row['tool']}** · {row['status']} · {elapsed_label}")
+            heading = f"**{row['order']}. {row['tool']}** · {row['status']} · {elapsed_label}"
+            if row["retry_role"]:
+                heading += f" · {row['retry_role']}"
+            st.markdown(heading)
             st.caption(f"结果摘要：{row['summary']}")
+            if row["retry_link"]:
+                st.caption(f"重试关联：{row['retry_link']}")
             with st.expander("调用细节"):
                 attempt = f"第 {row['attempt']} 次尝试" if row["attempt"] else "尝试次数未知"
                 detail = f"{attempt} · 状态码 {row['code_label']}"
@@ -1831,6 +1927,8 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
     selected_link = links[selected_index] if selected_index < len(links) else None
     with st.container(border=True):
         st.markdown(f"**第 {selected['order']} 条调用依据** · {selected['tool']} · {selected['status']}")
+        if selected["retry_link"]:
+            st.caption(f"重试关联：{selected['retry_link']}")
         if selected_link and selected_link["matched"]:
             section_index = selected_link["section_index"]
             st.caption(f"对应报告章节：第 {section_index + 1} 节 · {selected_link['section_title']}")
