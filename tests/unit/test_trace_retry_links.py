@@ -20,7 +20,7 @@ from test_workbench_api import (
     _click,
     _evidence_hidden,
 )
-from test_workbench_resume import _run_row
+from test_workbench_resume import _arm_interruption, _run_row
 from test_workbench_trace import (
     ANALYST_TOKEN as TRACE_ANALYST_TOKEN,
     FakeWorkbenchAPI,
@@ -39,7 +39,7 @@ def harness(monkeypatch):
     monkeypatch.setattr(main_module, "Redis", _FakeRedisFactory)
     setup = OverviewFailureHarness(monkeypatch)
     app = setup.build_app()
-    with TestClient(app) as client:
+    with TestClient(app, raise_server_exceptions=False) as client:
         setup.client = client
         original = httpx.Client.request
         monkeypatch.setattr(httpx.Client, "request", setup.redirect(original))
@@ -160,6 +160,99 @@ def test_retry_links_require_exact_identity_and_contiguous_failure_start():
         "call_id" not in row and "execution_key" not in row and "evidence_id" not in row
         for row in rows
     )
+
+
+def test_retry_links_reject_contradictory_code_and_reused_flags():
+    audit = [
+        # A successful retry must carry code "ok".
+        _retry_step("inventory_status", "failed", 1, execution_key="ok-code-key", call_id="ok-code-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="ok-code-key", call_id="ok-code-call", code="inventory_unavailable"),
+        _retry_step("inventory_status", "failed", 1, execution_key="blank-code-key", call_id="blank-code-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="blank-code-key", call_id="blank-code-call", code="  "),
+        _retry_step("inventory_status", "failed", 1, execution_key="none-code-key", call_id="none-code-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="none-code-key", call_id="none-code-call") | {"code": None},
+        _retry_step("inventory_status", "failed", 1, execution_key="list-code-key", call_id="list-code-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="list-code-key", call_id="list-code-call") | {"code": ["ok"]},
+        # A failed retry cannot carry code "ok" and must still have a code.
+        _retry_step("inventory_status", "failed", 1, execution_key="failed-ok-key", call_id="failed-ok-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="failed-ok-key", call_id="failed-ok-call", code="ok"),
+        _retry_step("inventory_status", "failed", 1, execution_key="failed-blank-key", call_id="failed-blank-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="failed-blank-key", call_id="failed-blank-call", code=""),
+        _retry_step("inventory_status", "failed", 1, execution_key="failed-none-key", call_id="failed-none-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="failed-none-key", call_id="failed-none-call") | {"code": None},
+        _retry_step("inventory_status", "failed", 1, execution_key="failed-dict-key", call_id="failed-dict-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="failed-dict-key", call_id="failed-dict-call") | {"code": {"ok": True}},
+        # Failed rows cannot be marked reused.
+        _retry_step("inventory_status", "failed", 1, execution_key="first-reused-key", call_id="first-reused-call", code="inventory_timeout", reused=True),
+        _retry_step("inventory_status", "ok", 2, execution_key="first-reused-key", call_id="first-reused-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="retry-reused-key", call_id="retry-reused-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="retry-reused-key", call_id="retry-reused-call", code="inventory_unavailable", reused=True),
+        # Explicit non-boolean reused values are untrusted.
+        _retry_step("inventory_status", "failed", 1, execution_key="first-str-key", call_id="first-str-call", code="inventory_timeout") | {"reused": "false"},
+        _retry_step("inventory_status", "ok", 2, execution_key="first-str-key", call_id="first-str-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="first-int-key", call_id="first-int-call", code="inventory_timeout") | {"reused": 1},
+        _retry_step("inventory_status", "ok", 2, execution_key="first-int-key", call_id="first-int-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="first-none-key", call_id="first-none-call", code="inventory_timeout") | {"reused": None},
+        _retry_step("inventory_status", "ok", 2, execution_key="first-none-key", call_id="first-none-call"),
+        _retry_step("inventory_status", "failed", 1, execution_key="retry-str-key", call_id="retry-str-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="retry-str-key", call_id="retry-str-call") | {"reused": "true"},
+        _retry_step("inventory_status", "failed", 1, execution_key="retry-int-key", call_id="retry-int-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="retry-int-key", call_id="retry-int-call") | {"reused": 1},
+        _retry_step("inventory_status", "failed", 1, execution_key="retry-zero-key", call_id="retry-zero-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="retry-zero-key", call_id="retry-zero-call") | {"reused": 0},
+        _retry_step("inventory_status", "failed", 1, execution_key="retry-none-key", call_id="retry-none-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="retry-none-key", call_id="retry-none-call") | {"reused": None},
+        # Positives stay linked.
+        _retry_step("inventory_status", "failed", 1, execution_key="positive-reuse-key", call_id="positive-reuse-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "ok", 2, execution_key="positive-reuse-key", call_id="positive-reuse-call", reused=True),
+        _retry_step("inventory_status", "failed", 1, execution_key="positive-fail-key", call_id="positive-fail-call", code="inventory_timeout"),
+        _retry_step("inventory_status", "failed", 2, execution_key="positive-fail-key", call_id="positive-fail-call", code="inventory_unavailable"),
+    ]
+    omitted_first = _retry_step(
+        "inventory_status", "failed", 1,
+        execution_key="positive-omitted-key", call_id="positive-omitted-call",
+        code="inventory_timeout",
+    )
+    omitted_retry = _retry_step(
+        "inventory_status", "ok", 2,
+        execution_key="positive-omitted-key", call_id="positive-omitted-call",
+    )
+    omitted_first.pop("reused")
+    omitted_retry.pop("reused")
+    audit.extend([omitted_first, omitted_retry])
+
+    rows = workbench_ui.tool_trace_rows(audit)
+    linked = [(row["order"], row["retry_role"]) for row in rows if row["retry_role"]]
+
+    assert linked == [
+        (35, "首次失败"), (36, "重试"),
+        (37, "首次失败"), (38, "重试"),
+        (39, "首次失败"), (40, "重试"),
+    ]
+    assert rows[34]["retry_link"] == (
+        "首次失败（审计序号 35 · 失败 · 库存查询超时）；"
+        "后续重试审计序号 36（成功 · 正常 · 已复用）"
+    )
+    assert rows[36]["retry_link"] == (
+        "首次失败（审计序号 37 · 失败 · 库存查询超时）；"
+        "后续重试审计序号 38（失败 · 库存服务不可用）"
+    )
+    assert rows[38]["retry_link"] == (
+        "首次失败（审计序号 39 · 失败 · 库存查询超时）；"
+        "后续重试审计序号 40（成功 · 正常）"
+    )
+    assert all(not row["retry_orders"] for row in rows if not row["retry_role"])
+
+    serialized = str(rows)
+    for hidden in (
+        "ok-code-key", "ok-code-call", "blank-code-key", "none-code-key",
+        "list-code-key", "failed-ok-key", "failed-blank-key", "failed-none-key",
+        "failed-dict-key", "first-reused-key", "retry-reused-key",
+        "first-str-key", "first-int-key", "first-none-key", "retry-str-key",
+        "retry-int-key", "retry-zero-key", "retry-none-key",
+        "positive-reuse-key", "positive-fail-key", "positive-omitted-key",
+    ):
+        assert hidden not in serialized
 
 
 def test_apptest_synthetic_fail_then_success_marks_audit_orders_and_redacts(monkeypatch):
@@ -302,6 +395,127 @@ def test_apptest_070f_workflow_marks_first_failure_and_retry(
     _assert_no_leak(app, hidden)
 
 
+def test_apptest_reused_fail_then_success_workflow_keeps_first_failure_evidence_empty(
+    harness, monkeypatch,
+):
+    interruption = _arm_interruption(monkeypatch, "inventory_status")
+    original_execute = harness.tools.execute
+    failed_once = {"value": False}
+
+    def flaky_execute(params):
+        if isinstance(params, inventory_status) and not failed_once["value"]:
+            failed_once["value"] = True
+            raise ToolFailure("inventory_timeout")
+        return original_execute(params)
+
+    monkeypatch.setattr(harness.tools, "execute", flaky_execute)
+    app = harness.open_app()
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    _click(app, "载入演示制度")
+    _click(app, "新建会话")
+    _submit(
+        app,
+        kind="overview",
+        day="2026-06-02",
+        region="华南",
+        question=OVERVIEW_QUESTION,
+        sku="C300",
+    )
+
+    assert not app.exception
+    assert failed_once["value"] is True
+    assert interruption == {"armed": False, "fired": 1, "tool": "inventory_status"}
+    puts = harness.requests("PUT")
+    assert len(puts) == 1 and puts[0]["status"] == 500
+    thread_id = puts[0]["path"].split("/")[3]
+    run_id = puts[0]["path"].split("/")[5]
+
+    app.run()
+    app.run()
+    assert not app.exception
+    assert not app.error
+    _click(app, "继续任务")
+    assert not app.exception
+    assert not app.error
+
+    report = _run_row(harness, thread_id, run_id)["report"]
+    assert len(report["audit"]) == 4
+    assert report["retries"] == 1
+    assert report["reused_results"] == 1
+    inventory_steps = [
+        step for step in report["audit"] if step["tool"] == "inventory_status"
+    ]
+    assert [
+        (step["attempt"], step["status"], step["code"], step["reused"])
+        for step in inventory_steps
+    ] == [
+        (1, "failed", "inventory_timeout", False),
+        (2, "ok", "ok", True),
+    ]
+
+    rows = workbench_ui.tool_trace_rows(
+        report["audit"], report["evidence"], report["sections"],
+    )
+    links = workbench_ui.evidence_links(
+        report["audit"], report["evidence"], report["sections"],
+    )["calls"]
+    assert [
+        (row["order"], row["status"], row["retry_role"], row["reused"])
+        for row in rows
+    ] == [
+        (1, "成功", None, False),
+        (2, "失败", "首次失败", False),
+        (3, "成功", "重试", True),
+        (4, "成功", None, False),
+    ]
+    assert rows[1]["evidence"] is None
+    assert rows[1]["adoption"] == "未纳入（该次调用未成功，不参与报告采纳）"
+    assert rows[1]["retry_orders"] == [3]
+    assert rows[2]["retry_first_failure_order"] == 2
+    assert rows[2]["evidence"] is not None
+    assert rows[2]["evidence"]["source_type"] == "api"
+    assert rows[2]["evidence"]["data"]["sku"] == "C300"
+    assert links[1]["matched"] is False
+    assert links[1]["reason"] == "not_ok"
+    assert links[2]["matched"] is True
+    assert links[2]["section_title"] == "库存快照"
+
+    markdown = [item.value for item in app.markdown]
+    first_failure_line = next(
+        line for line in markdown if line.startswith("**2. 库存快照** · 失败 · ")
+    )
+    assert first_failure_line.endswith(" · 首次失败")
+    retry_line = next(
+        line for line in markdown if line.startswith("**3. 库存快照** · 成功 · 已复用")
+    )
+    assert retry_line.endswith(" · 重试")
+    assert sum("已复用" in line for line in markdown if line.startswith("**")) == 1
+
+    captions = [item.value for item in app.caption]
+    assert "共 4 条审计记录 · 成功 3 · 拒绝 0 · 失败 1 · 其中已确认复用 1 条" in captions
+    assert "重试 1 次 · 恢复时复用结果 1 条" in captions
+    assert (
+        "重试关联：首次失败（审计序号 2 · 失败 · 库存查询超时）；"
+        "后续重试审计序号 3（成功 · 正常 · 已复用）"
+    ) in captions
+
+    _select_call(app, 1)
+    selected = _rendered_text(app)
+    assert "**第 2 条调用依据** · 库存快照 · 失败" in selected
+    assert "采纳判定：未采纳（该次调用未成功）" in selected
+    assert "对应依据：库存 HTTP API" not in selected
+
+    _select_call(app, 2)
+    selected = _rendered_text(app)
+    assert "**第 3 条调用依据** · 库存快照 · 成功" in selected
+    assert "对应报告章节：第 2 节 · 库存快照" in selected
+    assert "对应依据：库存 HTTP API" in selected
+    assert (
+        "重试关联：首次失败审计序号 2（失败 · 库存查询超时）；"
+        "本次重试审计序号 3（成功 · 正常 · 已复用）"
+    ) in selected
+
+
 def test_apptest_abnormal_retry_groups_stay_unlinked_and_redact(monkeypatch):
     hidden_keys = [
         "private-three-key", "private-three-call",
@@ -344,6 +558,63 @@ def test_apptest_abnormal_retry_groups_stay_unlinked_and_redact(monkeypatch):
         *hidden_keys,
         "inventory_invalid", "inventory_timeout", "inventory_unavailable",
         "['ok']", "{'ok': True}",
+    ):
+        assert hidden not in rendered
+
+    _select_call(app, 0)
+    selected = _rendered_text(app)
+    assert "重试关联：" not in selected
+
+
+def test_apptest_contradictory_retry_groups_stay_unlinked_and_redact(monkeypatch):
+    hidden_keys = [
+        "private-ok-code-key", "private-ok-code-call",
+        "private-failed-ok-key", "private-failed-ok-call",
+        "private-first-reused-key", "private-first-reused-call",
+        "private-retry-reused-key", "private-retry-reused-call",
+        "private-first-str-key", "private-first-str-call",
+        "private-retry-str-key", "private-retry-str-call",
+        "private-list-code-key", "private-list-code-call",
+        "private-none-code-key", "private-none-code-call",
+    ]
+    report = _report(
+        task_id="report-retry-contradictory",
+        audit=[
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[0], call_id=hidden_keys[1], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[0], call_id=hidden_keys[1], code="inventory_unavailable"),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[2], call_id=hidden_keys[3], code="inventory_timeout"),
+            _retry_step("inventory_status", "failed", 2, execution_key=hidden_keys[2], call_id=hidden_keys[3], code="ok"),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[4], call_id=hidden_keys[5], code="inventory_timeout", reused=True),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[4], call_id=hidden_keys[5]),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[6], call_id=hidden_keys[7], code="inventory_timeout"),
+            _retry_step("inventory_status", "failed", 2, execution_key=hidden_keys[6], call_id=hidden_keys[7], code="inventory_unavailable", reused=True),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[8], call_id=hidden_keys[9], code="inventory_timeout") | {"reused": "false"},
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[8], call_id=hidden_keys[9]),
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[10], call_id=hidden_keys[11], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[10], call_id=hidden_keys[11]) | {"reused": "true"},
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[12], call_id=hidden_keys[13], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[12], call_id=hidden_keys[13]) | {"code": ["ok"]},
+            _retry_step("inventory_status", "failed", 1, execution_key=hidden_keys[14], call_id=hidden_keys[15], code="inventory_timeout"),
+            _retry_step("inventory_status", "ok", 2, execution_key=hidden_keys[14], call_id=hidden_keys[15]) | {"code": None},
+        ],
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=False, next_report=report)
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(TRACE_ANALYST_TOKEN).run()
+    next(button for button in app.button if button.label == "生成报告").click().run()
+
+    assert not app.exception
+    assert not app.error
+    markdown = [item.value for item in app.markdown]
+    assert not any(
+        line.endswith(" · 首次失败") or line.endswith(" · 重试")
+        for line in markdown
+    )
+    rendered = _all_text(app)
+    assert "重试关联：" not in rendered
+    for hidden in (
+        *hidden_keys,
+        "inventory_timeout", "inventory_unavailable", "['ok']", "None",
     ):
         assert hidden not in rendered
 

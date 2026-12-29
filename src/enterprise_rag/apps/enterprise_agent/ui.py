@@ -1634,6 +1634,13 @@ def _retry_result(step: dict) -> str:
     return f"{result} · 已复用" if _is_reused(step) else result
 
 
+def _retry_reused_flag(step: dict) -> bool | None:
+    if "reused" not in step:
+        return False
+    value = step.get("reused")
+    return value if isinstance(value, bool) else None
+
+
 def _valid_retry_group(members: list[tuple[int, dict, int | None]]) -> bool:
     if len(members) != 2:
         return False
@@ -1641,13 +1648,30 @@ def _valid_retry_group(members: list[tuple[int, dict, int | None]]) -> bool:
     first_status = first_step.get("status")
     retry_status = retry_step.get("status")
     first_code = first_step.get("code")
+    retry_code = retry_step.get("code")
     if first_attempt != 1 or retry_attempt != 2:
         return False
     if not isinstance(first_status, str) or first_status != "failed":
         return False
     if not isinstance(first_code, str) or first_code not in RETRYABLE_FAILURE_CODES:
         return False
-    return isinstance(retry_status, str) and retry_status in {"failed", "ok"}
+    if not isinstance(retry_status, str) or retry_status not in {"failed", "ok"}:
+        return False
+    if not _nonempty_str(retry_code):
+        return False
+    if retry_status == "ok" and retry_code != "ok":
+        return False
+    if retry_status == "failed" and retry_code == "ok":
+        return False
+    first_reused = _retry_reused_flag(first_step)
+    retry_reused = _retry_reused_flag(retry_step)
+    if first_reused is None or retry_reused is None:
+        return False
+    if first_reused:
+        return False
+    if retry_status == "failed" and retry_reused:
+        return False
+    return True
 
 
 def _retry_links(steps: list) -> dict[int, dict]:
