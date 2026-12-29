@@ -11,6 +11,7 @@ from enterprise_rag.apps.enterprise_agent.contracts import inventory_status
 from enterprise_rag.apps.enterprise_agent.tools import ToolFailure
 
 from test_comparison_rehearsal import _submit
+from test_demo_rehearsal import _work_snapshot
 from test_overview_failure_rehearsal import OVERVIEW_QUESTION, OverviewFailureHarness
 from test_workbench_api import (
     ANALYST_TOKEN,
@@ -75,6 +76,13 @@ def _retry_step(
     if evidence_id is not None:
         step["evidence_id"] = evidence_id
     return step
+
+
+def _assert_no_work_side_effects(harness, baseline: dict) -> None:
+    after = _work_snapshot(harness)
+    for key in ("puts", "resumes", "planner", "tools", "attempts", "runs"):
+        assert after[key] == baseline[key], f"{key} changed: {baseline[key]} -> {after[key]}"
+    assert after == baseline
 
 
 def test_retry_links_require_exact_identity_and_contiguous_failure_start():
@@ -499,13 +507,30 @@ def test_apptest_reused_fail_then_success_workflow_keeps_first_failure_evidence_
         "后续重试审计序号 3（成功 · 正常 · 已复用）"
     ) in captions
 
+    baseline = _work_snapshot(harness)
+    assert baseline == {
+        "puts": 1,
+        "thread_posts": 1,
+        "resumes": 1,
+        "planner": 2,
+        "tools": 3,
+        "attempts": 4,
+        "runs": 1,
+    }
+
     _select_call(app, 1)
+    assert not app.exception
+    assert not app.error
+    _assert_no_work_side_effects(harness, baseline)
     selected = _rendered_text(app)
     assert "**第 2 条调用依据** · 库存快照 · 失败" in selected
     assert "采纳判定：未采纳（该次调用未成功）" in selected
     assert "对应依据：库存 HTTP API" not in selected
 
     _select_call(app, 2)
+    assert not app.exception
+    assert not app.error
+    _assert_no_work_side_effects(harness, baseline)
     selected = _rendered_text(app)
     assert "**第 3 条调用依据** · 库存快照 · 成功" in selected
     assert "对应报告章节：第 2 节 · 库存快照" in selected
@@ -514,6 +539,21 @@ def test_apptest_reused_fail_then_success_workflow_keeps_first_failure_evidence_
         "重试关联：首次失败审计序号 2（失败 · 库存查询超时）；"
         "本次重试审计序号 3（成功 · 正常 · 已复用）"
     ) in selected
+
+    _click(app, "定位对应章节")
+    assert not app.exception
+    assert not app.error
+    _assert_no_work_side_effects(harness, baseline)
+    assert "▶ 当前定位章节" in [item.value for item in app.caption]
+    assert next(
+        expander for expander in app.expander if expander.label == "库存 HTTP API"
+    ).proto.expanded is True
+    assert next(
+        expander for expander in app.expander if expander.label == "PostgreSQL 销售汇总"
+    ).proto.expanded is False
+    assert next(
+        expander for expander in app.expander if expander.label == "仓库制度原文"
+    ).proto.expanded is False
 
 
 def test_apptest_abnormal_retry_groups_stay_unlinked_and_redact(monkeypatch):
