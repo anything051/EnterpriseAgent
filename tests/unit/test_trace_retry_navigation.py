@@ -649,3 +649,154 @@ def test_apptest_retry_navigation_isolated_across_reports_threads_and_identity(m
         "b-first-key", "b-first-call", "c-first-key", "c-first-call",
     ):
         assert hidden not in rendered
+
+
+class _EarlyExitRunsAPI(FakeWorkbenchAPI):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.runs_failure: str | None = None
+
+    def __call__(self, method: str, url: str, **kwargs):
+        if method == "GET" and url.endswith("/runs"):
+            if self.runs_failure == "read_error":
+                return httpx.Response(503, json={})
+            if self.runs_failure == "malformed":
+                return httpx.Response(200, json={"runs": "invalid"})
+        return super().__call__(method, url, **kwargs)
+
+
+def _retry_pair_report(task_id: str) -> dict:
+    return _report(
+        task_id=task_id,
+        audit=[
+            _retry_step(
+                "inventory_status", "failed", 1,
+                execution_key="pair-key", call_id="pair-call",
+                code="inventory_timeout",
+            ),
+            _retry_step(
+                "inventory_status", "ok", 2,
+                execution_key="pair-key", call_id="pair-call",
+                evidence_id="ev-stock",
+            ),
+        ],
+    )
+
+
+def _retry_pair_run(run_id: str, report: dict) -> dict:
+    return {"run_id": run_id, "task": {"kind": "overview"}, "report": report}
+
+
+@pytest.mark.parametrize(
+    ("early_exit", "expected_message"),
+    [
+        ("empty_history", "提交任务后查看报告、引用与工具调用记录。"),
+        ("read_error", "请求失败（HTTP 503）。"),
+        ("malformed", "服务端运行记录格式无法确认"),
+        ("report_none", "这次任务尚未生成报告"),
+        ("submit_blocked", "本次提交核对"),
+    ],
+)
+def test_apptest_retry_navigation_discarded_when_target_report_not_rendered(
+    monkeypatch, early_exit, expected_message,
+):
+    run_id = "run-retry-pair"
+    report = _retry_pair_report(run_id)
+    fake = _EarlyExitRunsAPI(
+        threads_enabled=True,
+        runs={"thread-demo": [_retry_pair_run(run_id, report)]},
+    )
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(TRACE_ANALYST_TOKEN).run()
+    assert not app.exception and not app.error
+    baseline = _fake_mutation_snapshot(fake)
+
+    _select_call(app, 0)
+    assert "查看重试记录" in _button_labels(app)
+    assert "**第 1 条调用依据** · 库存快照 · 失败" in _rendered_text(app)
+    app.session_state["unrelated-state"] = "keep"
+
+    if early_exit == "empty_history":
+        fake.runs["thread-demo"] = []
+    elif early_exit == "read_error":
+        fake.runs_failure = "read_error"
+    elif early_exit == "malformed":
+        fake.runs_failure = "malformed"
+    elif early_exit == "report_none":
+        fake.runs["thread-demo"][0]["report"] = None
+    elif early_exit == "submit_blocked":
+        app.session_state[workbench_ui.PENDING_SUBMIT_KEY] = {
+            "identity": sha256(TRACE_ANALYST_TOKEN.encode()).hexdigest(),
+            "thread": "thread-demo",
+            "run_id": "run-missing",
+            "payload": {"kind": "overview"},
+            "phase": "uncertain",
+            "error": "连接中断",
+        }
+
+    _click(app, "查看重试记录")
+    assert not app.exception
+    assert expected_message in _rendered_text(app)
+    assert not _retry_nav_keys(app)
+    assert app.session_state["unrelated-state"] == "keep"
+    assert _fake_mutation_snapshot(fake) == baseline
+
+    fake.runs["thread-demo"] = [_retry_pair_run(run_id, report)]
+    fake.runs_failure = None
+    if workbench_ui.PENDING_SUBMIT_KEY in app.session_state:
+        del app.session_state[workbench_ui.PENDING_SUBMIT_KEY]
+    app.run()
+    assert not app.exception and not app.error
+    assert _selected_call_index(app) == 0
+    assert "**第 1 条调用依据** · 库存快照 · 失败" in _rendered_text(app)
+    assert not _retry_nav_keys(app)
+    assert app.session_state["unrelated-state"] == "keep"
+    assert _fake_mutation_snapshot(fake) == baseline
+
+    _click(app, "查看重试记录")
+    assert not app.exception and not app.error
+    assert _selected_call_index(app) == 1
+    assert "**第 2 条调用依据** · 库存快照 · 成功" in _rendered_text(app)
+    assert not _retry_nav_keys(app)
+    assert app.session_state["unrelated-state"] == "keep"
+    assert _fake_mutation_snapshot(fake) == baseline
+
+
+def test_apptest_stale_intent_without_selection_key_does_not_jump(monkeypatch):
+    run_id = "run-retry-pair"
+    report = _retry_pair_report(run_id)
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={"thread-demo": [_retry_pair_run(run_id, None)]},
+    )
+    app = _open_app(monkeypatch, fake)
+    app.text_input[0].input(TRACE_ANALYST_TOKEN).run()
+    assert not app.exception and not app.error
+    assert "这次任务尚未生成报告" in _rendered_text(app)
+    baseline = _fake_mutation_snapshot(fake)
+
+    key_hash = sha256(f"thread-demo:{run_id}|{run_id}".encode()).hexdigest()[:16]
+    assert f"trace-call-{key_hash}" not in app.session_state
+    app.session_state[f"trace-nav-{key_hash}"] = {
+        "scope": f"thread-demo:{run_id}",
+        "report_id": run_id,
+        "source_order": 1,
+        "target_order": 2,
+        "source_role": "首次失败",
+        "target_role": "重试",
+        "pair_fingerprint": workbench_ui._retry_pair_fingerprint(report["audit"], 1, 2),
+    }
+    fake.runs["thread-demo"][0]["report"] = report
+    app.run()
+    assert not app.exception and not app.error
+    assert _selected_call_index(app) == 0
+    assert "**第 1 条调用依据** · 库存快照 · 失败" in _rendered_text(app)
+    assert not _retry_nav_keys(app)
+    assert _fake_mutation_snapshot(fake) == baseline
+
+    _click(app, "查看重试记录")
+    assert not app.exception and not app.error
+    assert _selected_call_index(app) == 1
+    assert "**第 2 条调用依据** · 库存快照 · 成功" in _rendered_text(app)
+    assert not _retry_nav_keys(app)
+    assert _fake_mutation_snapshot(fake) == baseline

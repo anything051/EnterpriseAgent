@@ -2460,7 +2460,9 @@ def _consume_retry_navigation(
     ):
         return
     selected_key = f"trace-call-{key_hash}"
-    selected_index = st.session_state.get(selected_key, 0)
+    if selected_key not in st.session_state:
+        return
+    selected_index = st.session_state.get(selected_key)
     if (
         isinstance(selected_index, bool) or not isinstance(selected_index, int)
         or selected_index != source_order - 1
@@ -2493,6 +2495,10 @@ def _clear_other_retry_navigation(key_hash: str) -> None:
     for key in list(st.session_state.keys()):
         if isinstance(key, str) and key.startswith("trace-nav-") and key != current:
             st.session_state.pop(key, None)
+
+
+def _clear_retry_navigation_state() -> None:
+    _clear_state_with_prefixes("trace-nav-")
 
 
 def show_report(token: str, result: dict, scope: str | None = None) -> None:
@@ -3160,7 +3166,7 @@ def show_thread_runs(
         show_sales_comparison(identity, thread_id, chosen, runs)
 
 
-def main() -> None:
+def _render_workbench() -> None:
     st.set_page_config(page_title="EnterpriseAgent · 业务工作台", layout="wide", page_icon="📊")
     with st.sidebar:
         st.title("EnterpriseAgent")
@@ -3300,6 +3306,13 @@ def main() -> None:
         except UIError as error:
             st.error(str(error))
     show_memory(token, identity, thread if threaded else None, runs=runs, role=role)
+
+
+def main() -> None:
+    try:
+        _render_workbench()
+    finally:
+        _clear_retry_navigation_state()
 
 
 if __name__ == "__main__":
