@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 from fractions import Fraction
 from hashlib import sha256
+import json
 import math
 import os
 from urllib.parse import urlsplit
@@ -1718,6 +1719,87 @@ def _retry_links(steps: list) -> dict[int, dict]:
     return links
 
 
+def _verified_retry_targets(rows: list[dict]) -> dict[int, int]:
+    by_order = {
+        row["order"]: row for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get("order"), int)
+        and not isinstance(row.get("order"), bool)
+    }
+    targets: dict[int, int] = {}
+    for order, row in by_order.items():
+        role = row.get("retry_role")
+        if role == "首次失败":
+            retry_orders = row.get("retry_orders")
+            if not isinstance(retry_orders, list) or len(retry_orders) != 1:
+                continue
+            target = retry_orders[0]
+        elif role == "重试":
+            target = row.get("retry_first_failure_order")
+        else:
+            continue
+        if isinstance(target, bool) or not isinstance(target, int):
+            continue
+        other = by_order.get(target)
+        if other is None or other.get("retry_role") not in {"首次失败", "重试"}:
+            continue
+        if other.get("retry_role") == role:
+            continue
+        if role == "首次失败":
+            if other.get("retry_first_failure_order") != order:
+                continue
+        elif other.get("retry_orders") != [order]:
+            continue
+        targets[order] = target
+    return targets
+
+
+def _retry_pair_fingerprint(audit, first_order: int, retry_order: int) -> str | None:
+    steps = _as_list(audit)
+    if first_order == retry_order:
+        return None
+    if not (1 <= first_order <= len(steps) and 1 <= retry_order <= len(steps)):
+        return None
+    parts = []
+    for order in (first_order, retry_order):
+        step = steps[order - 1]
+        if not isinstance(step, dict):
+            return None
+        identity = _retry_identity(step)
+        if identity is None:
+            return None
+        reused = _retry_reused_flag(step)
+        if reused is None:
+            return None
+        parts.append([
+            order,
+            list(identity),
+            _strict_retry_attempt(step),
+            step.get("status"),
+            step.get("code"),
+            reused,
+        ])
+    encoded = json.dumps(parts, ensure_ascii=False, sort_keys=True, default=str)
+    return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _queue_retry_navigation(
+    key_hash: str, scope: str, report_id: str,
+    source_order: int, target_order: int,
+    source_role: str, target_role: str,
+    pair_fingerprint: str,
+) -> None:
+    st.session_state[f"trace-nav-{key_hash}"] = {
+        "scope": scope,
+        "report_id": report_id,
+        "source_order": source_order,
+        "target_order": target_order,
+        "source_role": source_role,
+        "target_role": target_role,
+        "pair_fingerprint": pair_fingerprint,
+    }
+
+
 def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
                     sections: list[dict] | None = None) -> list[dict]:
     steps = _as_list(audit)
@@ -1899,6 +1981,7 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
         st.caption("未提供工具调用记录。")
         return
     rows = tool_trace_rows(audit, evidence, sections)
+    retry_targets = _verified_retry_targets(rows)
     if not rows:
         st.caption("本次任务没有工具调用记录。")
         return
@@ -1953,6 +2036,29 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
         st.markdown(f"**第 {selected['order']} 条调用依据** · {selected['tool']} · {selected['status']}")
         if selected["retry_link"]:
             st.caption(f"重试关联：{selected['retry_link']}")
+        retry_target = retry_targets.get(selected["order"])
+        if retry_target is not None:
+            target_row = rows[retry_target - 1]
+            source_role = selected["retry_role"]
+            target_role = target_row["retry_role"]
+            first_order, retry_order = (
+                (selected["order"], retry_target)
+                if source_role == "首次失败"
+                else (retry_target, selected["order"])
+            )
+            fingerprint = _retry_pair_fingerprint(audit, first_order, retry_order)
+            if fingerprint is not None:
+                label = "查看重试记录" if source_role == "首次失败" else "查看首次失败"
+                st.button(
+                    label,
+                    key=f"retry-nav-{key_hash}-{selected['order']}",
+                    on_click=_queue_retry_navigation,
+                    args=(
+                        key_hash, scope or "", report_id or "",
+                        selected["order"], retry_target,
+                        source_role, target_role, fingerprint,
+                    ),
+                )
         if selected_link and selected_link["matched"]:
             section_index = selected_link["section_index"]
             st.caption(f"对应报告章节：第 {section_index + 1} 节 · {selected_link['section_title']}")
@@ -2128,7 +2234,7 @@ def _clear_sales_comparison_state() -> None:
 
 
 def _clear_evidence_state() -> None:
-    _clear_state_with_prefixes("source-", "trace-call-", "section-focus-")
+    _clear_state_with_prefixes("source-", "trace-call-", "section-focus-", "trace-nav-")
     _clear_sales_comparison_state()
 
 
@@ -2146,6 +2252,7 @@ def _clear_identity_state() -> None:
         st.session_state.pop(key, None)
     _clear_state_with_prefixes(
         "enterprise_run-", HISTORY_EVICTED_PREFIX, "source-", "trace-call-", "section-focus-",
+        "trace-nav-",
         SALES_COMPARISON_PREFIX,
     )
 
@@ -2157,6 +2264,7 @@ def _clear_thread_state(keep: str | None = None) -> None:
         _clear_pending_submit()
     _clear_state_with_prefixes(
         "enterprise_run-", HISTORY_EVICTED_PREFIX, "source-", "trace-call-", "section-focus-",
+        "trace-nav-",
         SALES_COMPARISON_PREFIX,
     )
 
@@ -2328,6 +2436,65 @@ def _sync_evidence_focus(key_hash: str, audit, evidence, sections) -> None:
         st.session_state.pop(focus_key, None)
 
 
+def _consume_retry_navigation(
+    key_hash: str, audit, evidence, sections, *, scope: str | None, report_id: str | None,
+) -> None:
+    intent = st.session_state.pop(f"trace-nav-{key_hash}", None)
+    if not isinstance(intent, dict):
+        return
+    if intent.get("scope") != (scope or "") or intent.get("report_id") != (report_id or ""):
+        return
+    source_order = intent.get("source_order")
+    target_order = intent.get("target_order")
+    source_role = intent.get("source_role")
+    target_role = intent.get("target_role")
+    fingerprint = intent.get("pair_fingerprint")
+    if (
+        isinstance(source_order, bool) or not isinstance(source_order, int)
+        or isinstance(target_order, bool) or not isinstance(target_order, int)
+        or source_order < 1 or target_order < 1
+        or source_role not in {"首次失败", "重试"}
+        or target_role not in {"首次失败", "重试"}
+        or source_role == target_role
+        or not _nonempty_str(fingerprint)
+    ):
+        return
+    selected_key = f"trace-call-{key_hash}"
+    selected_index = st.session_state.get(selected_key, 0)
+    if (
+        isinstance(selected_index, bool) or not isinstance(selected_index, int)
+        or selected_index != source_order - 1
+    ):
+        return
+    rows = tool_trace_rows(audit, evidence, sections)
+    if source_order > len(rows) or target_order > len(rows):
+        return
+    targets = _verified_retry_targets(rows)
+    if targets.get(source_order) != target_order or targets.get(target_order) != source_order:
+        return
+    if (
+        rows[source_order - 1].get("retry_role") != source_role
+        or rows[target_order - 1].get("retry_role") != target_role
+    ):
+        return
+    first_order, retry_order = (
+        (source_order, target_order)
+        if source_role == "首次失败"
+        else (target_order, source_order)
+    )
+    if _retry_pair_fingerprint(audit, first_order, retry_order) != fingerprint:
+        return
+    st.session_state[selected_key] = target_order - 1
+    _sync_evidence_focus(key_hash, audit, evidence, sections)
+
+
+def _clear_other_retry_navigation(key_hash: str) -> None:
+    current = f"trace-nav-{key_hash}"
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith("trace-nav-") and key != current:
+            st.session_state.pop(key, None)
+
+
 def show_report(token: str, result: dict, scope: str | None = None) -> None:
     st.subheader("业务报告")
     report = result if isinstance(result, dict) else {}
@@ -2343,6 +2510,11 @@ def show_report(token: str, result: dict, scope: str | None = None) -> None:
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""
     key_hash = sha256(f"{scope or ''}|{report_id}".encode()).hexdigest()[:16]
+    _clear_other_retry_navigation(key_hash)
+    _consume_retry_navigation(
+        key_hash, report.get("audit"), report.get("evidence"), report.get("sections"),
+        scope=scope, report_id=report_id,
+    )
     _sync_evidence_focus(
         key_hash, report.get("audit"), report.get("evidence"), report.get("sections")
     )
