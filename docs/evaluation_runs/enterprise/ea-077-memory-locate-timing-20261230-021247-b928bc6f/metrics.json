@@ -1,0 +1,325 @@
+{
+  "schema": "ea-077-memory-locate-timing-v1",
+  "protocol_version": "ea-077-memory-locate-timing-v1",
+  "run_id": "ea-077-memory-locate-timing-20261230-021247-b928bc6f",
+  "created_at": "2026-12-30T02:14:02.024914+00:00",
+  "base_short_sha": "5da55008",
+  "branch": "sol/ea-077-memory-locate-timing",
+  "output": "docs/evaluation_runs/enterprise/ea-077-memory-locate-timing-20261230-021247-b928bc6f",
+  "groups": {
+    "working": {
+      "group": "working",
+      "label": "工作记忆回查",
+      "expected_business_status": "first_overview",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 75.84,
+        "p95": 111.9,
+        "min": 74.28,
+        "max": 112.25
+      },
+      "business_status": {
+        "first_overview": 30
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "business_contract_ok": 30,
+      "business_contract_failed": 0,
+      "checks": {
+        "selected_run_ok": 30,
+        "pending_intent_consumed_ok": 30,
+        "label_update_ok": 30,
+        "target_sections_ok": 30,
+        "inventory_success_evidence_ok": 30,
+        "first_failure_record_ok": 30,
+        "report_contract_ok": 30,
+        "ui_target_text_ok": 30,
+        "ui_old_sales_absent_ok": 30,
+        "read_only_snapshot_ok": 30,
+        "no_submit_ok": 30,
+        "no_resume_ok": 30,
+        "no_tool_model_call_ok": 30,
+        "no_memory_write_ok": 30,
+        "no_memory_request_ok": 30,
+        "no_duplicate_request_ok": 30,
+        "window_request_pattern_ok": 30
+      },
+      "timed_request_count": {
+        "min": 6,
+        "max": 6,
+        "total": 180
+      },
+      "delta_means": {
+        "puts": 0.0,
+        "thread_posts": 0.0,
+        "resumes": 0.0,
+        "planner_call": 0.0,
+        "tool_call": 0.0,
+        "attempt": 0.0,
+        "run": 0.0
+      }
+    },
+    "episodic": {
+      "group": "episodic",
+      "label": "情景记忆回查",
+      "expected_business_status": "first_overview",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 77.19,
+        "p95": 112.61,
+        "min": 75.07,
+        "max": 113.66
+      },
+      "business_status": {
+        "first_overview": 30
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "business_contract_ok": 30,
+      "business_contract_failed": 0,
+      "checks": {
+        "selected_run_ok": 30,
+        "pending_intent_consumed_ok": 30,
+        "label_update_ok": 30,
+        "target_sections_ok": 30,
+        "inventory_success_evidence_ok": 30,
+        "first_failure_record_ok": 30,
+        "report_contract_ok": 30,
+        "ui_target_text_ok": 30,
+        "ui_old_sales_absent_ok": 30,
+        "read_only_snapshot_ok": 30,
+        "no_submit_ok": 30,
+        "no_resume_ok": 30,
+        "no_tool_model_call_ok": 30,
+        "no_memory_write_ok": 30,
+        "no_memory_request_ok": 30,
+        "no_duplicate_request_ok": 30,
+        "window_request_pattern_ok": 30
+      },
+      "timed_request_count": {
+        "min": 6,
+        "max": 6,
+        "total": 180
+      },
+      "delta_means": {
+        "puts": 0.0,
+        "thread_posts": 0.0,
+        "resumes": 0.0,
+        "planner_call": 0.0,
+        "tool_call": 0.0,
+        "attempt": 0.0,
+        "run": 0.0
+      }
+    }
+  },
+  "business_status": {
+    "working": {
+      "first_overview": 30
+    },
+    "episodic": {
+      "first_overview": 30
+    }
+  },
+  "measurement_failures": [],
+  "business_contract_failures": [],
+  "warmup": {
+    "per_group": 3,
+    "total": 6,
+    "included_in_stats": false,
+    "groups": {
+      "working": {
+        "group": "working",
+        "label": "工作记忆回查",
+        "expected_business_status": "first_overview",
+        "attempts": 3,
+        "total": 3,
+        "n": 3,
+        "valid": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 101.48,
+          "p95": 103.4,
+          "min": 73.87,
+          "max": 103.4
+        },
+        "business_status": {
+          "first_overview": 3
+        },
+        "measurement_ok": 3,
+        "measurement_failed": 0,
+        "business_contract_ok": 3,
+        "business_contract_failed": 0,
+        "checks": {
+          "selected_run_ok": 3,
+          "pending_intent_consumed_ok": 3,
+          "label_update_ok": 3,
+          "target_sections_ok": 3,
+          "inventory_success_evidence_ok": 3,
+          "first_failure_record_ok": 3,
+          "report_contract_ok": 3,
+          "ui_target_text_ok": 3,
+          "ui_old_sales_absent_ok": 3,
+          "read_only_snapshot_ok": 3,
+          "no_submit_ok": 3,
+          "no_resume_ok": 3,
+          "no_tool_model_call_ok": 3,
+          "no_memory_write_ok": 3,
+          "no_memory_request_ok": 3,
+          "no_duplicate_request_ok": 3,
+          "window_request_pattern_ok": 3
+        },
+        "timed_request_count": {
+          "min": 6,
+          "max": 6,
+          "total": 18
+        },
+        "delta_means": {
+          "puts": 0.0,
+          "thread_posts": 0.0,
+          "resumes": 0.0,
+          "planner_call": 0.0,
+          "tool_call": 0.0,
+          "attempt": 0.0,
+          "run": 0.0
+        }
+      },
+      "episodic": {
+        "group": "episodic",
+        "label": "情景记忆回查",
+        "expected_business_status": "first_overview",
+        "attempts": 3,
+        "total": 3,
+        "n": 3,
+        "valid": 3,
+        "excluded": 0,
+        "failure_rate": 0.0,
+        "exclusion_reasons": {},
+        "duration_ms": {
+          "n": 3,
+          "p50": 105.15,
+          "p95": 105.56,
+          "min": 104.89,
+          "max": 105.56
+        },
+        "business_status": {
+          "first_overview": 3
+        },
+        "measurement_ok": 3,
+        "measurement_failed": 0,
+        "business_contract_ok": 3,
+        "business_contract_failed": 0,
+        "checks": {
+          "selected_run_ok": 3,
+          "pending_intent_consumed_ok": 3,
+          "label_update_ok": 3,
+          "target_sections_ok": 3,
+          "inventory_success_evidence_ok": 3,
+          "first_failure_record_ok": 3,
+          "report_contract_ok": 3,
+          "ui_target_text_ok": 3,
+          "ui_old_sales_absent_ok": 3,
+          "read_only_snapshot_ok": 3,
+          "no_submit_ok": 3,
+          "no_resume_ok": 3,
+          "no_tool_model_call_ok": 3,
+          "no_memory_write_ok": 3,
+          "no_memory_request_ok": 3,
+          "no_duplicate_request_ok": 3,
+          "window_request_pattern_ok": 3
+        },
+        "timed_request_count": {
+          "min": 6,
+          "max": 6,
+          "total": 18
+        },
+        "delta_means": {
+          "puts": 0.0,
+          "thread_posts": 0.0,
+          "resumes": 0.0,
+          "planner_call": 0.0,
+          "tool_call": 0.0,
+          "attempt": 0.0,
+          "run": 0.0
+        }
+      }
+    },
+    "failures": []
+  },
+  "failures": [],
+  "quantile_algorithm": {
+    "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+    "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+    "empty": "null"
+  },
+  "validity_definition": "valid = measurement_ok and business_contract_ok; wrong jump, action/app exception, changed read-only snapshot, forbidden write or duplicate request are measurement failures; label/section/evidence/failure-record mismatches are business-contract failures; invalid samples stay in the per-group denominator",
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before clicking the in-card '定位来源运行' button on the uniquely visible target memory card",
+    "end": "immediately after that AppTest rerun returns",
+    "timed_window": "monotonic clock reads only immediately before clicking the in-card '定位来源运行' button on the uniquely visible target memory card through that AppTest rerun return",
+    "preparation_excluded": [
+      "AppTest startup, token login, demo policy load and new-thread creation",
+      "first-round overview (2026-06-02 华南 C300) with first inventory timeout and retry success, plus validation",
+      "second-round sales (2026-06-01 华东) and validation",
+      "explicit '加载记忆' click, memory payload validation and baseline snapshot",
+      "visible target-card selection by tier, summary and source label",
+      "post-click validation and archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "independent_initial_state": "each sample builds a fresh in-process FastAPI app, session store, memory store, AppTest workbench, analyst login, demo policy and thread, then reaches the same second-round sales state with memory loaded",
+    "order": "balanced rotation across two groups; each round alternates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "validity_definition": "valid = measurement_ok and business_contract_ok; wrong jump, action/app exception, changed read-only snapshot, forbidden write or duplicate request are measurement failures; label/section/evidence/failure-record mismatches are business-contract failures; invalid samples stay in the per-group denominator",
+    "business_status_definition": "first_overview = selected first-round overview; second_sales = selected second-round sales; no_selection = no selected record; other_run = another run",
+    "failure_classification": "measurement failures include wrong jump, action/app exception, invalid duration, pending-intent residue, changed read-only snapshot, new submit/resume/tool/model/memory-write request and unexpected or duplicate requests; business-contract failures include label update, target chapters, inventory success evidence, first-failure record, report contract and target UI text",
+    "window_request_expectation": "exactly two render passes from the button handler's st.rerun: each pass reads GET /agent/session, GET /agent/threads and GET /agent/threads/{thread_id}/runs (six read-only GETs total); no memory GET, no PUT/POST/DELETE, no resume, no task submission and no unexpected or extra duplicate request",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true,
+    "no_model_adoption_claim": true
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory session/memory stores, in-process FastAPI TestClient)",
+    "model": "synthetic DemoPlanner",
+    "memory": "in-memory SQLite memory store",
+    "base_short_sha": "5da55008"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/memory_locate_timing.py --samples 30 --warmup 3"
+}

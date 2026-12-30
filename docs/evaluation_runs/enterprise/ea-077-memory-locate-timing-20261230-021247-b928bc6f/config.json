@@ -1,0 +1,114 @@
+{
+  "protocol_version": "ea-077-memory-locate-timing-v1",
+  "run_id": "ea-077-memory-locate-timing-20261230-021247-b928bc6f",
+  "created_at": "2026-12-30T02:14:02.024914+00:00",
+  "base_short_sha": "5da55008",
+  "branch": "sol/ea-077-memory-locate-timing",
+  "legacy_archives_read_only": [
+    "ea-042-e2-timing-20261227",
+    "ea-054-comparison-timing-20261228",
+    "ea-063f-failure-timing-20261228-165622-c3fce5e6",
+    "ea-071-overview-submit-timing-20261229-035312-7d148db1",
+    "ea-072-overview-submit-breakdown-20261229-052741-c34d45a7"
+  ],
+  "scope": "offline AppTest timing of the in-card memory-recall locate click on the EA-075F/EA-076F same-thread path: first overview (2026-06-02 华南 C300) with first inventory timeout and retry success, then second sales (2026-06-01 华东); independent fresh state per sample; working-memory and episodic-memory groups return to the same first overview; no real model, database, network, browser, or holdout; independent archive that never overwrites legacy or populated runs",
+  "first_round": {
+    "kind": "overview",
+    "question": "核对 2026-06-02 华南销售与 C300 库存，并引用盘点差异制度。",
+    "day": "2026-06-02",
+    "region": "华南",
+    "sku": "C300",
+    "expected_status": "completed",
+    "expected_retries": 1,
+    "expected_first_inventory_failure": "inventory_timeout",
+    "expected_sales_text": "2026-06-02 华南：1 笔订单，共 6 件，销售额 ¥480.00。",
+    "expected_inventory_text": "C300 在库 11 件，预留 1 件，可用 10 件，安全库存 9 件。",
+    "timed": false
+  },
+  "second_round": {
+    "kind": "sales",
+    "question": "汇总 2026-06-01 华东销售。",
+    "day": "2026-06-01",
+    "region": "华东",
+    "expected_sales_text": "2026-06-01 华东：2 笔订单，共 12 件，销售额 ¥1,450.00。",
+    "timed": false
+  },
+  "groups": {
+    "working": {
+      "label": "工作记忆回查",
+      "tier_label": "工作记忆",
+      "target_summary": "核对 2026-06-02 华南销售与 C300 库存，并引用盘点差异制度。",
+      "other_summary": "汇总 2026-06-01 华东销售。",
+      "expected_business_status": "first_overview",
+      "target_source_label_before": "来源报告：业务概览 · 2026-06-02 · 华南 · 已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳",
+      "target_source_label_after": "来源报告：业务概览 · 2026-06-02 · 华南 · 已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳",
+      "other_source_label_before": "来源报告：销售汇总 · 2026-06-01 · 华东 · 已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳",
+      "other_source_label_after": "来源报告：销售汇总 · 2026-06-01 · 华东 · 已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
+    },
+    "episodic": {
+      "label": "情景记忆回查",
+      "tier_label": "情景记忆",
+      "target_summary": "C300 在库 11 件，预留 1 件，可用 10 件，安全库存 9 件。",
+      "other_summary": "2026-06-01 华东：2 笔订单，共 12 件，销售额 ¥1,450.00。",
+      "expected_business_status": "first_overview",
+      "target_source_label_before": "来源报告：业务概览 · 2026-06-02 · 华南 · 已加载窗口第 2 条 · 其他运行；仅可回查，不代表本轮采纳",
+      "target_source_label_after": "来源报告：业务概览 · 2026-06-02 · 华南 · 已加载窗口第 2 条 · 当前选中；仅可回查，不代表本轮采纳",
+      "other_source_label_before": "来源报告：销售汇总 · 2026-06-01 · 华东 · 已加载窗口第 1 条 · 当前选中；仅可回查，不代表本轮采纳",
+      "other_source_label_after": "来源报告：销售汇总 · 2026-06-01 · 华东 · 已加载窗口第 1 条 · 其他运行；仅可回查，不代表本轮采纳"
+    }
+  },
+  "measurement": {
+    "clock": "time.perf_counter (monotonic)",
+    "start": "immediately before clicking the in-card '定位来源运行' button on the uniquely visible target memory card",
+    "end": "immediately after that AppTest rerun returns",
+    "timed_window": "monotonic clock reads only immediately before clicking the in-card '定位来源运行' button on the uniquely visible target memory card through that AppTest rerun return",
+    "preparation_excluded": [
+      "AppTest startup, token login, demo policy load and new-thread creation",
+      "first-round overview (2026-06-02 华南 C300) with first inventory timeout and retry success, plus validation",
+      "second-round sales (2026-06-01 华东) and validation",
+      "explicit '加载记忆' click, memory payload validation and baseline snapshot",
+      "visible target-card selection by tier, summary and source label",
+      "post-click validation and archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "independent_initial_state": "each sample builds a fresh in-process FastAPI app, session store, memory store, AppTest workbench, analyst login, demo policy and thread, then reaches the same second-round sales state with memory loaded",
+    "order": "balanced rotation across two groups; each round alternates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "validity_definition": "valid = measurement_ok and business_contract_ok; wrong jump, action/app exception, changed read-only snapshot, forbidden write or duplicate request are measurement failures; label/section/evidence/failure-record mismatches are business-contract failures; invalid samples stay in the per-group denominator",
+    "business_status_definition": "first_overview = selected first-round overview; second_sales = selected second-round sales; no_selection = no selected record; other_run = another run",
+    "failure_classification": "measurement failures include wrong jump, action/app exception, invalid duration, pending-intent residue, changed read-only snapshot, new submit/resume/tool/model/memory-write request and unexpected or duplicate requests; business-contract failures include label update, target chapters, inventory success evidence, first-failure record, report contract and target UI text",
+    "window_request_expectation": "exactly two render passes from the button handler's st.rerun: each pass reads GET /agent/session, GET /agent/threads and GET /agent/threads/{thread_id}/runs (six read-only GETs total); no memory GET, no PUT/POST/DELETE, no resume, no task submission and no unexpected or extra duplicate request",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true,
+    "no_model_adoption_claim": true
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "streamlit": "1.67.0",
+    "httpx": "0.28.1",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none (Streamlit AppTest)",
+    "database": "none (in-memory session/memory stores, in-process FastAPI TestClient)",
+    "model": "synthetic DemoPlanner",
+    "memory": "in-memory SQLite memory store",
+    "base_short_sha": "5da55008"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/memory_locate_timing.py --samples 30 --warmup 3",
+  "output": "docs/evaluation_runs/enterprise/ea-077-memory-locate-timing-20261230-021247-b928bc6f"
+}
