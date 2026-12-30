@@ -1,4 +1,4 @@
-"""EA-078 deterministic checks for memory-recall locate timing."""
+"""EA-077/EA-078 deterministic checks for memory-recall locate timing."""
 
 from __future__ import annotations
 
@@ -19,7 +19,68 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "memory_locate_timing.py"
 ARCHIVE_ROOT = ROOT / "docs/evaluation_runs/enterprise"
-ARCHIVE_PREFIX = "ea-078-memory-locate-timing-"
+ARCHIVE_GROUPS = ("working", "episodic")
+ARCHIVE_SPECS = (
+    {
+        "label": "ea-077",
+        "directory": "ea-077-memory-locate-timing-20261230-021247-b928bc6f",
+        "prefix": "ea-077-memory-locate-timing-",
+        "protocol_version": "ea-077-memory-locate-timing-v1",
+        "branch": "sol/ea-077-memory-locate-timing",
+        "base_short_sha": "5da55008",
+        "window_requests": 6,
+        "window_total": 180,
+        "window_phrase": "six read-only GETs total",
+    },
+    {
+        "label": "ea-078",
+        "directory": "ea-078-memory-locate-timing-20261230-033950-977ed472",
+        "prefix": "ea-078-memory-locate-timing-",
+        "protocol_version": "ea-078-memory-locate-timing-v1",
+        "branch": "sol/ea-078-memory-locate-rerun",
+        "base_short_sha": "15f687d7",
+        "window_requests": 3,
+        "window_total": 90,
+        "window_phrase": "three read-only GETs total",
+    },
+)
+ZERO_DELTA_MEANS = {
+    "puts": 0.0,
+    "thread_posts": 0.0,
+    "resumes": 0.0,
+    "planner_call": 0.0,
+    "tool_call": 0.0,
+    "attempt": 0.0,
+    "run": 0.0,
+}
+DELTA_ROW_FIELDS = (
+    "puts_delta",
+    "thread_posts_delta",
+    "resumes_delta",
+    "planner_call_delta",
+    "tool_call_delta",
+    "attempt_delta",
+    "run_delta",
+)
+CHECK_FIELDS = (
+    "selected_run_ok",
+    "pending_intent_consumed_ok",
+    "label_update_ok",
+    "target_sections_ok",
+    "inventory_success_evidence_ok",
+    "first_failure_record_ok",
+    "report_contract_ok",
+    "ui_target_text_ok",
+    "ui_old_sales_absent_ok",
+    "read_only_snapshot_ok",
+    "no_submit_ok",
+    "no_resume_ok",
+    "no_tool_model_call_ok",
+    "no_memory_write_ok",
+    "no_memory_request_ok",
+    "no_duplicate_request_ok",
+    "window_request_pattern_ok",
+)
 
 
 def load_timing():
@@ -79,13 +140,15 @@ def _read_jsonl(path: Path) -> list[dict]:
     ]
 
 
-def _archive_dir() -> Path:
-    candidates = sorted(
+def _archive_dir(spec: dict) -> Path:
+    matches = sorted(
         path for path in ARCHIVE_ROOT.iterdir()
-        if path.is_dir() and path.name.startswith(ARCHIVE_PREFIX)
+        if path.is_dir() and path.name.startswith(spec["prefix"])
     )
-    assert len(candidates) == 1, [path.name for path in candidates]
-    return candidates[0]
+    assert [path.name for path in matches] == [spec["directory"]]
+    archive = ARCHIVE_ROOT / spec["directory"]
+    assert archive.is_dir()
+    return archive
 
 
 def _summary_record(
@@ -489,27 +552,38 @@ def test_real_measurement_uses_clock_only_around_locate_click():
         assert record["app_error_count"] == 0
 
 
-def test_archived_full_measurement_matches_metrics_and_denominators():
-    archive = _archive_dir()
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archived_full_measurement_matches_metrics_and_denominators(spec):
+    archive = _archive_dir(spec)
     config = json.loads((archive / "config.json").read_text(encoding="utf-8"))
     metrics = json.loads((archive / "metrics.json").read_text(encoding="utf-8"))
     samples = _read_jsonl(archive / "samples.jsonl")
     warmups = _read_jsonl(archive / "warmup.jsonl")
     report = (archive / "report.md").read_text(encoding="utf-8")
 
-    assert config["protocol_version"] == timing.PROTOCOL_VERSION
-    assert config["branch"] == timing.BRANCH
-    assert config["base_short_sha"] == timing.BASE_SHORT_SHA
+    expected_requests = {"ea-077": 6, "ea-078": 3}[spec["label"]]
+    assert spec["window_requests"] == expected_requests
+    assert spec["window_total"] == expected_requests * 30
+
+    assert config["run_id"] == metrics["run_id"] == archive.name
+    assert config["protocol_version"] == metrics["protocol_version"] == spec["protocol_version"]
+    assert config["branch"] == metrics["branch"] == spec["branch"]
+    assert config["base_short_sha"] == metrics["base_short_sha"] == spec["base_short_sha"]
+    assert spec["window_phrase"] in config["measurement"]["window_request_expectation"]
     assert config["measurement"]["samples_per_group"] == 30
     assert config["measurement"]["warmup_per_group"] == 3
     assert config["measurement"]["warmup_included_in_stats"] is False
     assert config["measurement"]["no_machine_duration_threshold"] is True
     assert config["measurement"]["no_online_extrapolation"] is True
     assert config["measurement"]["no_model_adoption_claim"] is True
+    assert tuple(metrics["groups"]) == ARCHIVE_GROUPS
     assert len(samples) == 60
     assert len(warmups) == 6
-    assert metrics["warmup"]["included_in_stats"] is False
+    assert metrics["warmup"]["per_group"] == 3
     assert metrics["warmup"]["total"] == 6
+    assert metrics["warmup"]["included_in_stats"] is False
     assert metrics["failures"] == []
     assert metrics["measurement_failures"] == []
     assert metrics["business_contract_failures"] == []
@@ -519,12 +593,31 @@ def test_archived_full_measurement_matches_metrics_and_denominators():
         (2, 1, "episodic"),
         (2, 2, "working"),
     ]
+    assert spec["protocol_version"] in report
+    assert spec["base_short_sha"] in report
+    assert spec["window_phrase"] in report
     assert "## 正式实测" in report
     assert "## 预热（不计入有效统计）" in report
     assert "## 业务状态与测量失败" in report
     assert "## 边界与未核实项" in report
 
-    for group in timing.GROUPS:
+    for row in samples + warmups:
+        assert row["timed_request_count"] == expected_requests
+        assert row["timed_get_count"] == expected_requests
+        assert row["timed_write_count"] == 0
+        assert row["timed_memory_request_count"] == 0
+        assert row["timed_unexpected_request_count"] == 0
+        assert row["timed_duplicate_request_count"] == 0
+        assert row["app_exception_count"] == 0
+        assert row["app_error_count"] == 0
+        for field in DELTA_ROW_FIELDS:
+            assert row[field] == 0, (row["group"], field)
+        assert row["business_status"] == "first_overview"
+        assert row["expected_business_status"] == "first_overview"
+        for name in CHECK_FIELDS:
+            assert row[name] is True, (row["group"], name)
+
+    for group in ARCHIVE_GROUPS:
         group_samples = [row for row in samples if row["group"] == group]
         valid = [row for row in group_samples if row["valid"]]
         summary = metrics["groups"][group]
@@ -537,39 +630,59 @@ def test_archived_full_measurement_matches_metrics_and_denominators():
         assert summary["failure_rate"] == 0.0
         assert summary["exclusion_reasons"] == {}
         durations = [row["duration_ms"] for row in valid]
-        assert summary["duration_ms"] == timing.summarize_values(durations)
-        assert summary["duration_ms"]["p50"] == round(statistics.median(durations), 2)
         ordered = sorted(durations)
-        assert summary["duration_ms"]["p95"] == round(
-            ordered[math.ceil(0.95 * len(ordered)) - 1], 2,
-        )
+        assert summary["duration_ms"] == timing.summarize_values(durations)
+        assert summary["duration_ms"] == {
+            "n": len(durations),
+            "p50": round(statistics.median(durations), 2),
+            "p95": round(ordered[math.ceil(0.95 * len(ordered)) - 1], 2),
+            "min": round(ordered[0], 2),
+            "max": round(ordered[-1], 2),
+        }
         assert summary["business_status"] == {"first_overview": 30}
         assert summary["measurement_failed"] == 0
         assert summary["business_contract_failed"] == 0
-        for name in timing.CHECK_NAMES:
+        for name in CHECK_FIELDS:
             assert summary["checks"][name] == 30, name
         assert summary["timed_request_count"] == {
-            "min": 3, "max": 3, "total": 90,
+            "min": expected_requests,
+            "max": expected_requests,
+            "total": spec["window_total"],
         }
-        assert summary["delta_means"] == {
-            "puts": 0.0,
-            "thread_posts": 0.0,
-            "resumes": 0.0,
-            "planner_call": 0.0,
-            "tool_call": 0.0,
-            "attempt": 0.0,
-            "run": 0.0,
-        }
+        assert summary["delta_means"] == ZERO_DELTA_MEANS
         assert all(row["duration_ms"] is not None for row in valid)
         assert all(row["business_status"] == "first_overview" for row in valid)
         warmup_group = [row for row in warmups if row["group"] == group]
         assert len(warmup_group) == 3
-        assert metrics["warmup"]["groups"][group]["total"] == 3
-        assert metrics["warmup"]["groups"][group]["valid"] == 3
+        assert all(row["valid"] for row in warmup_group)
+        warmup_summary = metrics["warmup"]["groups"][group]
+        assert warmup_summary["total"] == 3
+        assert warmup_summary["valid"] == 3
+        assert warmup_summary["attempts"] == 3
+        warmup_durations = [row["duration_ms"] for row in warmup_group]
+        warmup_ordered = sorted(warmup_durations)
+        assert warmup_summary["duration_ms"] == {
+            "n": len(warmup_durations),
+            "p50": round(statistics.median(warmup_durations), 2),
+            "p95": round(
+                warmup_ordered[math.ceil(0.95 * len(warmup_ordered)) - 1], 2,
+            ),
+            "min": round(warmup_ordered[0], 2),
+            "max": round(warmup_ordered[-1], 2),
+        }
+        assert warmup_summary["timed_request_count"] == {
+            "min": expected_requests,
+            "max": expected_requests,
+            "total": expected_requests * 3,
+        }
+        assert warmup_summary["delta_means"] == ZERO_DELTA_MEANS
 
 
-def test_archived_files_have_no_identifiers_or_sensitive_patterns():
-    archive = _archive_dir()
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archived_files_have_no_identifiers_or_sensitive_patterns(spec):
+    archive = _archive_dir(spec)
     patterns = {
         "sk_prefix": re.compile(r"\bsk[-_][A-Za-z0-9]{8,}"),
         "hyphen_slug_16": re.compile(r"-[A-Za-z0-9]{16,}"),
