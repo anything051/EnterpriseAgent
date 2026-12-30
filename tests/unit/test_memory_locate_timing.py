@@ -9,6 +9,7 @@ import json
 import math
 from pathlib import Path
 import re
+import shutil
 import shlex
 import statistics
 import sys
@@ -140,8 +141,9 @@ def _read_jsonl(path: Path) -> list[dict]:
     ]
 
 
-def _archive_dir(spec: dict) -> Path:
-    archive = ARCHIVE_ROOT / spec["directory"]
+def _archive_dir(spec: dict, *, root: Path | None = None) -> Path:
+    archive_root = ARCHIVE_ROOT if root is None else root
+    archive = archive_root / spec["directory"]
     assert archive.name == spec["directory"]
     assert archive.is_dir(), (
         f"missing fixed archive directory: {spec['directory']}"
@@ -156,13 +158,9 @@ def test_archive_specs_lock_fixed_directories_and_window_baselines():
     } == {"ea-077": 6, "ea-078": 3}
     for spec in ARCHIVE_SPECS:
         assert spec["window_total"] == spec["window_requests"] * 30
+        assert spec["directory"].startswith(spec["family_prefix"])
         archive = _archive_dir(spec)
         assert archive.name == spec["directory"]
-        family = sorted(
-            path.name for path in ARCHIVE_ROOT.iterdir()
-            if path.is_dir() and path.name.startswith(spec["family_prefix"])
-        )
-        assert family == [spec["directory"]], (spec["label"], family)
 
 
 def test_archive_dir_rejects_missing_and_drifted_directories(tmp_path, monkeypatch):
@@ -582,11 +580,7 @@ def test_real_measurement_uses_clock_only_around_locate_click():
         assert record["app_error_count"] == 0
 
 
-@pytest.mark.parametrize(
-    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
-)
-def test_archived_full_measurement_matches_metrics_and_denominators(spec):
-    archive = _archive_dir(spec)
+def _verify_full_measurement(archive: Path, spec: dict) -> None:
     config = json.loads((archive / "config.json").read_text(encoding="utf-8"))
     metrics = json.loads((archive / "metrics.json").read_text(encoding="utf-8"))
     samples = _read_jsonl(archive / "samples.jsonl")
@@ -711,8 +705,11 @@ def test_archived_full_measurement_matches_metrics_and_denominators(spec):
 @pytest.mark.parametrize(
     "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
 )
-def test_archived_files_have_no_identifiers_or_sensitive_patterns(spec):
-    archive = _archive_dir(spec)
+def test_archived_full_measurement_matches_metrics_and_denominators(spec):
+    _verify_full_measurement(_archive_dir(spec), spec)
+
+
+def _verify_sensitive_patterns(archive: Path) -> None:
     patterns = {
         "sk_prefix": re.compile(r"\bsk[-_][A-Za-z0-9]{8,}"),
         "hyphen_slug_16": re.compile(r"-[A-Za-z0-9]{16,}"),
@@ -740,6 +737,140 @@ def test_archived_files_have_no_identifiers_or_sensitive_patterns(spec):
         assert "ev-stock-" not in content
         assert "ev-policy-" not in content
         assert path.stat().st_size < 1_000_000
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archived_files_have_no_identifiers_or_sensitive_patterns(spec):
+    _verify_sensitive_patterns(_archive_dir(spec))
+
+
+def _copy_fixed_archive(root: Path, spec: dict) -> Path:
+    target = root / spec["directory"]
+    shutil.copytree(ARCHIVE_ROOT / spec["directory"], target)
+    return target
+
+
+def _add_same_prefix_siblings(root: Path, spec: dict, source: Path) -> tuple[Path, Path]:
+    older = root / f"{spec['family_prefix']}20200101-000000-deadbeef"
+    newer = root / f"{spec['family_prefix']}20991231-235959-deadbeef"
+    for sibling in (older, newer):
+        shutil.copytree(source, sibling)
+        config_path = sibling / "config.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["protocol_version"] = "ea-000-memory-locate-timing-v0"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+    return older, newer
+
+
+def _verify_archive_root(archive_root: Path, spec: dict) -> Path:
+    archive = _archive_dir(spec, root=archive_root)
+    _verify_full_measurement(archive, spec)
+    _verify_sensitive_patterns(archive)
+    return archive
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_fixed_archive_coexists_with_same_prefix_newer_and_older_directories(spec, tmp_path):
+    root = tmp_path / "enterprise"
+    root.mkdir()
+    fixed = _copy_fixed_archive(root, spec)
+    older, newer = _add_same_prefix_siblings(root, spec, fixed)
+    assert older.name < spec["directory"] < newer.name
+    archive = _verify_archive_root(root, spec)
+    assert archive == fixed
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_fixed_archive_missing_or_renamed_fails_with_same_prefix_siblings(spec, tmp_path):
+    root = tmp_path / "enterprise"
+    root.mkdir()
+    fixed = _copy_fixed_archive(root, spec)
+    _add_same_prefix_siblings(root, spec, fixed)
+    shutil.rmtree(fixed)
+    with pytest.raises(AssertionError, match="missing fixed archive directory"):
+        _verify_archive_root(root, spec)
+
+    renamed = root / f"{spec['family_prefix']}20991231-000000-cafebabe"
+    shutil.copytree(ARCHIVE_ROOT / spec["directory"], renamed)
+    with pytest.raises(AssertionError, match="missing fixed archive directory"):
+        _verify_archive_root(root, spec)
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archive_verification_rejects_wrong_protocol_version(spec, tmp_path):
+    root = tmp_path / "enterprise"
+    root.mkdir()
+    fixed = _copy_fixed_archive(root, spec)
+    _add_same_prefix_siblings(root, spec, fixed)
+    config_path = fixed / "config.json"
+    config = json.loads(config_path.read_text(encoding="utf-8"))
+    config["protocol_version"] = f"{spec['protocol_version']}-drifted"
+    config_path.write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _verify_archive_root(root, spec)
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archive_verification_rejects_single_row_window_request_swap(spec, tmp_path):
+    root = tmp_path / "enterprise"
+    root.mkdir()
+    fixed = _copy_fixed_archive(root, spec)
+    _add_same_prefix_siblings(root, spec, fixed)
+    swapped = 3 if spec["window_requests"] == 6 else 6
+    samples_path = fixed / "samples.jsonl"
+    rows = _read_jsonl(samples_path)
+    rows[0]["timed_request_count"] = swapped
+    rows[0]["timed_get_count"] = swapped
+    samples_path.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _verify_archive_root(root, spec)
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archive_verification_recomputes_statistics_and_rejects_drift(spec, tmp_path):
+    root = tmp_path / "enterprise"
+    root.mkdir()
+    fixed = _copy_fixed_archive(root, spec)
+    _add_same_prefix_siblings(root, spec, fixed)
+    samples_path = fixed / "samples.jsonl"
+    rows = _read_jsonl(samples_path)
+    rows[0]["duration_ms"] = float(rows[0]["duration_ms"]) + 100.0
+    samples_path.write_text(
+        "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _verify_archive_root(root, spec)
+
+
+@pytest.mark.parametrize(
+    "spec", ARCHIVE_SPECS, ids=[spec["label"] for spec in ARCHIVE_SPECS],
+)
+def test_archive_verification_rejects_sensitive_patterns(spec, tmp_path):
+    root = tmp_path / "enterprise"
+    root.mkdir()
+    fixed = _copy_fixed_archive(root, spec)
+    _add_same_prefix_siblings(root, spec, fixed)
+    report_path = fixed / "report.md"
+    report_path.write_text(
+        report_path.read_text(encoding="utf-8") + "\n" + "ghp_" + "A" * 24 + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(AssertionError):
+        _verify_archive_root(root, spec)
 
 
 def test_new_run_id_and_default_allocation_are_unique_and_protocol_is_fixed(tmp_path, monkeypatch):
