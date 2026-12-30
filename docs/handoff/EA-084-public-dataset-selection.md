@@ -1,6 +1,6 @@
 # EA-084F2 公开数据集选型定点退修交接
 
-分支：`sol/ea-084f-public-dataset-selection`（EA-084 `71c5c86` → EA-084F `2951074` → 本卡 EA-084F2；累计对照 `origin/main` `ff46e9ea`）
+内容版本：EA-084F2 `fcfd88ce`（固定内容版本；EA-084 `71c5c86` → EA-084F `2951074` → EA-084F2 `fcfd88ce`；本卡 EA-084F3 仅勘误版本元数据，最终交付 SHA 见回执；累计对照 `origin/main` `ff46e9ea`）
 退修依据：EA-084F 退修信 `20261230T142625Z`；EA-084F2 定点退修信 `20261230T152653Z`
 日期：2026-12-30（Asia/Shanghai）
 范围：仅修原报告与交接；沿用原卡只读官方核查。联网仅查官方来源，未下载数据集、未跑评测、未注册、未付费、未安装、未触碰 holdout、未改产品代码/依赖/历史档案。
@@ -42,7 +42,7 @@
 
 ## 4. 运行与测试
 
-环境：macOS（Asia/Shanghai），分支 `sol/ea-084f-public-dataset-selection`，父链 `ff46e9ea` → `71c5c86` → `2951074` → 本卡，累计对照 `origin/main` `ff46e9ea`。
+环境：macOS（Asia/Shanghai），内容版本 EA-084F2 `fcfd88ce`（固定内容版本；本卡 EA-084F3 仅勘误版本元数据，最终交付 SHA 见回执；不以本卡或旧卡活动分支名作为运行依据），父链 `ff46e9ea` → `71c5c86` → `2951074` → `fcfd88ce` → 本卡，累计对照 `origin/main` `ff46e9ea`。
 
 | 类别 | 命令 | 结果 |
 | --- | --- | --- |
