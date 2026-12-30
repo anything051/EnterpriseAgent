@@ -1,67 +1,74 @@
-# EA-084 公开数据集选型核查交接
+# EA-084F 公开数据集选型退修交接
 
+分支：`sol/ea-084f-public-dataset-selection`（父链基于 EA-084 的 `71c5c86`，累计对照 `origin/main` `ff46e9ea`）
+退修依据：技术负责人退修信 `20261230T142625Z`
 日期：2026-12-30（Asia/Shanghai）
-分支：`sol/ea-084-public-dataset-selection`
-基线：`ff46e9ea`（EA-083F 交付；完整 40 位 SHA 见最终回执）
-范围：仅新增选型报告 `docs/enterprise/ea-084-public-dataset-selection.md` 与本交接；未下载数据集、未跑评测、未改产品代码/依赖/历史档案、未注册账号、未付费、未上传数据、未接触 holdout。联网仅查官方只读来源（数据集官网、论文、许可证原文）。
-贡献归属：AI 按任务卡完成核查、选型报告与交接；方向与红线来自任务卡与 2026-12-30 技术负责人终审信；未记录用户亲自编写、运行或复核。
+范围：仅修原报告与交接；沿用原卡只读官方核查。联网仅查官方来源，未下载数据集、未跑评测、未注册、未付费、未安装、未触碰 holdout、未改产品代码/依赖/历史档案。
 
 ## 1. 本阶段实际实现
 
-- 新增 `docs/enterprise/ea-084-public-dataset-selection.md`：
-  - 第 2 节先盘点 EA 自身已归档证据（E0/E1、E1/E2 可靠性、031、032、033、036、037、V1.0、EA-079～083F），按模块、版本、数据与评分口径分列，并明确 022 A–D 120 题属 CourseRAG、不计入 EA。
-  - 第 3–4 节逐套核查 10 个候选：BIRD、Spider、ALCE、HotpotQA、HaluEval、FEVER、LongMemEval、LoCoMo、API-Bank、ToolBench；每套给出官方来源（核查日 2026-12-30）、许可证（代码/数据/底层语料分开）、规模与语言、与 EA 模块的输入输出映射与评分口径、50–100 题建议子集与冻结/去重/评分/防污染方案、适配工作量、污染风险、中文外推边界与限制。
-  - 第 5–8 节给出排序推荐、简历/面试能讲与不能讲边界、未知/未核实清单与参考来源。
-- 未完成/待验证：任何数据集的下载、冻结、实际评测均未执行；本报告中的样本数均为计划值，不是实测。
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| 退修项 1：HaluEval / ReviewAgent | 已完成 | 撤回"直接用 ReviewAgent 判幻觉/作对照基线"的推荐；区分外部分类基线 / 拟新增适配 / 现有 EA 能力；补可执行配对去重、盲化、分母（QA 60 对=120 条，可选对话 20 对=40 条）；撤回类型分层承诺；QA60 与对话20 条款统一 |
+| 退修项 2：LongMemEval | 已完成 | oracle 仅作"已给证据"对照，带干扰检索改用 S（或 M）；补 k（Recall@5/10）、粒度（session/turn）、相关集合（`answer_session_ids` / `has_answer`）、去重、分母（70 含 10 拒答 → 检索分母 60，abstention 单列）；同步修正第 6 节简历表 |
+| 退修项 3：§2 工具与成绩归属 | 已完成 | 区分 031/032 的 2 工具注册表与工作台固定工作流 3 工具；BIRD 跨库生成适配与现有固定工具分列；EX 不归作现有 EA 成绩；BIRD 许可冲突保留待澄清 |
+| 退修项 4：逐套官方证据与表述 | 已完成 | 逐套补可定位官方证据（章节/表/README 小节、版本、日期）；代码/数据/底层/再分发分列；核实 HotpotQA 规模与划分（论文 Table 1 vs HF splits 表，差 117 未核实）；删去无依据"训练见过"断言；补冻结去重与判分，含 ToolBench 仅纸面子集及不可执行条件 |
+| 报告 | 已更新 | `docs/enterprise/ea-084-public-dataset-selection.md`（退修版） |
+| 交接 | 已更新 | 本文件 |
+| 下载/评测/代码改动 | 未做（按卡面红线） | 无数据集下载、无评测运行、无 `src/`/`tests/`/`data/`/`pyproject.toml`/`uv.lock` 改动 |
 
 ## 2. 入口和调用链
 
 - 报告入口：`docs/enterprise/ea-084-public-dataset-selection.md`。
-- 证据来源（只读）：`docs/evaluation_runs/enterprise/`、`docs/enterprise/EVIDENCE_PACK.md`、`docs/enterprise/033-tiered-memory.md`、`docs/enterprise/036-observability-loadtest.md`、`docs/enterprise_agent_demo.md`。
-- 外部来源（只读）：各数据集官网/仓库/论文，链接见报告第 8 节。
-- 无代码入口、无运行时调用链；本卡不改动 `src/`、`tests/`、`data/`、`migrations/`、`pyproject.toml`、`uv.lock`。
+- 证据来源（只读）：`docs/evaluation_runs/enterprise/`、`docs/enterprise/EVIDENCE_PACK.md`、`docs/enterprise/031-tool-calling.md`、`docs/enterprise/032-multi-agent.md`、`docs/enterprise/033-tiered-memory.md`、`docs/enterprise/036-observability-loadtest.md`、`docs/enterprise_agent_demo.md`。
+- 代码边界核对（只读）：`src/enterprise_rag/apps/enterprise_agent/orchestration/agents.py`（`ReviewAgent.review` 接口）、`tool_calling/registry.py` 与 `tool_calling/agent.py`（031/032 的 2 工具）、`contracts.py` 与 `agents/workflow.py`（工作台 3 固定工具）。
+- 外部来源（只读）：各数据集官网/仓库/论文/README/许可证页，链接见报告第 8 节。
+- 无代码入口、无运行时调用链；本卡不改动产品代码与测试。
 
 ## 3. 技术决策
 
-- **先盘点 EA 证据再谈公开集**：任务卡要求纠正"用 CourseRAG 022 A–D 数字当 EA 背书"的口径；报告把 EA 现有证据与公开集候选分开，所有 EA 数字注明归档路径与边界。
-- **许可证分三层记录**：BIRD 存在 CC BY-SA 4.0 与 CC BY-NC 4.0 的官方口径冲突；API-Bank 存在根 MIT 与子目录 Apache-2.0 并存；LoCoMo 数据为 CC BY-NC 4.0；ToolBench 受 RapidAPI 条款约束。统一按"更严格口径处理、原始数据不入库、再分发前先澄清"记录。
-- **推荐顺序按"本地可判分 + 与 EA 现有模块贴合 + 无外部账号/费用"筛选**：先 BIRD（SQL，EX 本地 SQLite 执行）与 HaluEval（幻觉识别，纯文本二分类）；Spider 作冒烟备选；ToolBench、LongMemEval-M、LoCoMo、HotpotQA fullwiki、Spider 2.0 本阶段不推荐或暂缓。
-- **未知显式列出**：未打开原文的许可证、未确认的仓库链接、CodaLab 可用性、样本数二手口径等均标「未核实」，不用二手摘要冒充官方口径。
-- **AI 提议 vs 用户确认**：选型清单与核查范围来自任务卡（用户 2026-12-30 拍板）；排序推荐、适配方案与工作量估计为 AI 工程判断，待审查。
+- **ReviewAgent 能力边界**：实读 `orchestration/agents.py`，`ReviewAgent.review(question, intent, tools, outcomes, *, route_error=None)` 只接收工具结果，不接收候选答案；同问题换候选答案时输出不变。故撤回"用它判幻觉"，改为区分"现有能力（工具结果级门槛）/ 拟新增适配（候选答案级判定模块）/ 外部分类基线（外部 LLM 或 HaluEval 协议）"。
+- **工具集分列**：实读 `tool_calling/registry.py`/`agent.py` 与 `agents/workflow.py`，031/032 是 `knowledge_search` + `business_sql` 两工具，工作台是 `sales_summary`/`inventory_status`/`warehouse_policy` 三固定工具；两者不混用。
+- **LongMemEval 配置**：以官方 README "Dataset Format" 为准，oracle 只含证据会话，不能测带干扰检索；带干扰用 S（约 115k tokens/约 40 会话）或 M；检索评测跳过 30 道 abstention。
+- **HaluEval 可执行条款**：以 README "Data Release" 字段列表为准（`right_*` + `hallucinated_*`，无类型字段），采用配对去重 + 固定种子盲化 + 明确分母（QA 120 / 对话 40）。
+- **官方证据定位**：逐套核对论文表/节与 README 小节；未打开原文的项统一标「未核实」（如 ASQA 948、BIRD test 1,789、FEVER `gpl-3.0` 对应关系）。
+- **污染表述**：删去"几乎肯定在训练语料"等无依据断言，统一写「未做模型记忆检测，污染风险未核实」。
+- **AI 提议 vs 用户确认**：退修范围与红线来自技术负责人退修信与任务卡；逐套证据定位、适配方案与工作量估计为 AI 工程判断，待审查。
 
 ## 4. 运行与测试
 
-环境：macOS（Asia/Shanghai），分支 `sol/ea-084-public-dataset-selection`，基线 `ff46e9ea`（与 `origin/main` 一致）。
+环境：macOS（Asia/Shanghai），分支 `sol/ea-084f-public-dataset-selection`，累计对照 `origin/main` `ff46e9ea`。
 
 | 类别 | 命令 | 结果 |
 | --- | --- | --- |
-| 卡面专项 | `uv run pytest -q tests/unit/test_demo_docs_contract.py` | 见下方实测输出（本卡仅新增文档，预期全部通过） |
-| 空白检查 | `git diff --check` | 待执行，预期无输出 |
-| 敏感模式自查 | 对新增两文件扫描 `sk-`、`ghp_`、`AKIA`、私钥标记、32 位以上十六进制、UUID | 自查 0 命中（见回执） |
+| 卡面专项 | `uv run pytest -q tests/unit/test_demo_docs_contract.py` | 见下方实测输出 |
+| 空白检查 | `git diff --check` | 见回执 |
+| 敏感模式自查 | 对 diff 扫描 API 密钥前缀、连字符后 16 位以上 slug、访问令牌前缀、云访问密钥前缀、私钥标记、UUID、32 位以上十六进制 | 见回执 |
 
-说明：本卡未下载数据集、未运行任何评测、未调用外部模型/API；第 2 节 EA 数字均来自仓内归档，未重跑。
+说明：本卡未下载数据集、未运行任何评测、未调用外部模型/API；第 2 节 EA 数字均来自仓内归档，未重跑。联网仅做官方只读核查（数据集官网、论文、README、许可证页）。
 
 ## 5. 问题与风险
 
-- BIRD 许可证口径冲突未澄清；若后续公开仓分发数据需先取得作者书面确认。
-- HaluEval、ALCE、FEVER 的底层语料许可证未逐一核对；后续若取子集，需先核 CNN/Daily Mail、Alpaca、ASQA/QAMPARI/ELI5 的再分发条款。
-- LongMemEval / LoCoMo 的 QA 判分依赖 LLM judge（外部 API），与本项目"不把数据喂给外部服务"的红线冲突；后续评测需另行审批或改本地判分并标注口径不同。
-- ToolBench 需 RapidAPI 账号/费用/远程判分；LoCoMo 数据为非商用许可；二者本阶段明确不推荐。
-- 所有污染风险为基于公开时间的推断，未做模型记忆检测；中文外推均为定性判断。
+- BIRD 许可证口径冲突未澄清（GitHub README 改 CC BY-SA 4.0 vs NeurIPS 2023 D&B Datasheet 写 CC BY-NC 4.0）；后续若公开仓分发数据需先取得作者书面确认。
+- HaluEval 底层语料受限：QA 底层 HotpotQA CC BY-SA 4.0；对话 OpenDialKG 与通用 Alpaca 为 CC BY-NC 4.0；摘要 CNN/Daily Mail 卡片 Apache-2.0 但原文版权属 CNN/DM。
+- LongMemEval / LoCoMo 的 QA 判分依赖 LLM judge（外部 API），与"不把数据喂给外部服务"的红线冲突；后续评测需另行审批或改本地判分并标注口径不同。
+- LoCoMo 仓库 `LICENSE.txt` 为 CC BY-NC 4.0，未发现独立 MIT 代码许可（更正原报告"代码 MIT"）。
+- ToolBench 需 RapidAPI 账号/费用/远程判分；本阶段仅纸面子集，不可执行。
+- 所有污染风险未做模型记忆检测，统一标「未核实」；中文外推均为定性判断。
 - 未验证边界：任何"计划样本数"都不是实测；本报告不宣称任何数据集已被 EA 评测或验证。
 
 ## 6. 后续接手
 
-1. 先读 `docs/enterprise/ea-084-public-dataset-selection.md` 第 2 节，确认 EA 现有证据口径（E0/E1、031/032、033、036）与"022 属 CourseRAG"的红线。
-2. 再读第 3–5 节，按推荐顺序决定下一张卡：BIRD dev 60 题（先澄清许可证）或 HaluEval QA 60 题。
-3. 若开 BIRD 卡：先写只读 SQLite 执行器与冻结清单脚本，数据不入库；用 `question_id` 白名单 + 文件 SHA-256 固定子集，再跑 EX。
-4. 若开 HaluEval 卡：只取 QA 子集，按幻觉类型分层 60 题，输出 accuracy 与误拒/漏拒混淆矩阵，并与 `ReviewAgent` 对照。
-5. 适合用户亲自做的小改动（考试后）：(a) 从 BIRD dev 中人工抽 10 题核对 EX 判分是否与人工判断一致；(b) 对 HaluEval QA 抽 10 题人工标注"是否被知识支持"，对比模型判读；(c) 决定是否就 BIRD 许可证冲突联系作者澄清。
+1. 先读 `docs/enterprise/ea-084-public-dataset-selection.md` 第 2 节（含 §2.1 工具集区分、§2.2 ReviewAgent 接口边界），确认 EA 现有证据口径与"022 属 CourseRAG"的红线。
+2. 再读第 3–5 节，按推荐顺序决定下一张卡：BIRD dev 60 题（先澄清许可证、新增只读 SQLite + 跨库适配）或 HaluEval QA 60 对（新增候选答案级判定，不用现有 ReviewAgent）。
+3. 若开 BIRD 卡：先写只读 SQLite 执行器与冻结清单脚本，数据不入库；用 `question_id` 白名单 + 文件 SHA-256 固定子集，再跑 EX（只写 BIRD 口径）。
+4. 若开 HaluEval 卡：QA 60 对（120 条）+ 可选对话 20 对（40 条），配对去重、固定种子盲化、明确分母；输出 accuracy 与误拒/漏拒混淆矩阵；不承诺按幻觉类型分层。
+5. 适合用户亲自做的小改动（考试后）：(a) 从 BIRD dev 中人工抽 10 题核对 EX 判分是否与人工判断一致；(b) 对 HaluEval QA 抽 10 对人工标注"是否被知识支持"，对比模型判读；(c) 决定是否就 BIRD 许可证冲突联系作者澄清。
 
 ## 7. 个人贡献账本
 
 | 类别 | 内容 | 证据 |
 | --- | --- | --- |
-| AI 已完成 | 核查 10 套候选的官方来源/许可证/规模/判分方式；盘点 EA 仓内证据；撰写选型报告与交接 | `docs/enterprise/ea-084-public-dataset-selection.md`、本文件 |
-| 用户已亲自完成 | 2026-12-30 拍板派卡、确定"先选型不直接跑"与口径纠正红线 | 任务卡与 2026-12-30 技术负责人终审信 |
+| AI 已完成 | 按退修信完成 4 项退修：ReviewAgent 接口核对与撤回、LongMemEval 配置与分母修正、§2 工具/成绩归属分列、逐套官方证据定位与表述修正；更新报告与交接 | `docs/enterprise/ea-084-public-dataset-selection.md`、本文件 |
+| 用户已亲自完成 | 2026-12-30 拍板派卡与退修红线（由技术负责人退修信下发） | 任务卡与 `20261230T142625Z` 退修信 |
 | 计划用户以后完成 | 许可证冲突澄清决策；BIRD/HaluEval 子集人工抽查；是否批准 LLM judge/外部账号相关评测 | 本文件第 6 节 |
