@@ -2823,8 +2823,13 @@ def _show_memory_preview(preview: dict, loaded_payload, sections,
         else:
             st.warning(error)
         return {}
+    payload = preview.get("payload")
+    raw_items = payload.get("items") if isinstance(payload, dict) else None
+    if isinstance(raw_items, list) and len(raw_items) > MEMORY_PREVIEW_LIMIT:
+        st.caption("召回预览数据未知。")
+        return {}
     rows = _memory_preview_rows(
-        preview.get("payload"), loaded_payload, sections, thread, query=query,
+        payload, loaded_payload, sections, thread, query=query,
     )
     if rows is None:
         st.caption("召回预览数据未知。")
@@ -2841,6 +2846,11 @@ def _show_memory_preview(preview: dict, loaded_payload, sections,
         st.caption(
             f"本次返回已达到 limit={MEMORY_PREVIEW_LIMIT} 条上限；"
             "仅凭返回条数无法确认是否发生截断。"
+        )
+    else:
+        st.caption(
+            f"本次预览请求上限为 limit={MEMORY_PREVIEW_LIMIT} 条；"
+            f"当前返回 {len(rows)} 条。"
         )
     if not rows:
         st.caption("本次示例问题未召回记忆。")
