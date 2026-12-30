@@ -24,7 +24,7 @@ ARCHIVE_SPECS = (
     {
         "label": "ea-077",
         "directory": "ea-077-memory-locate-timing-20261230-021247-b928bc6f",
-        "prefix": "ea-077-memory-locate-timing-",
+        "family_prefix": "ea-077-memory-locate-timing-",
         "protocol_version": "ea-077-memory-locate-timing-v1",
         "branch": "sol/ea-077-memory-locate-timing",
         "base_short_sha": "5da55008",
@@ -35,7 +35,7 @@ ARCHIVE_SPECS = (
     {
         "label": "ea-078",
         "directory": "ea-078-memory-locate-timing-20261230-033950-977ed472",
-        "prefix": "ea-078-memory-locate-timing-",
+        "family_prefix": "ea-078-memory-locate-timing-",
         "protocol_version": "ea-078-memory-locate-timing-v1",
         "branch": "sol/ea-078-memory-locate-rerun",
         "base_short_sha": "15f687d7",
@@ -141,14 +141,44 @@ def _read_jsonl(path: Path) -> list[dict]:
 
 
 def _archive_dir(spec: dict) -> Path:
-    matches = sorted(
-        path for path in ARCHIVE_ROOT.iterdir()
-        if path.is_dir() and path.name.startswith(spec["prefix"])
-    )
-    assert [path.name for path in matches] == [spec["directory"]]
     archive = ARCHIVE_ROOT / spec["directory"]
-    assert archive.is_dir()
+    assert archive.name == spec["directory"]
+    assert archive.is_dir(), (
+        f"missing fixed archive directory: {spec['directory']}"
+    )
     return archive
+
+
+def test_archive_specs_lock_fixed_directories_and_window_baselines():
+    assert [spec["label"] for spec in ARCHIVE_SPECS] == ["ea-077", "ea-078"]
+    assert {
+        spec["label"]: spec["window_requests"] for spec in ARCHIVE_SPECS
+    } == {"ea-077": 6, "ea-078": 3}
+    for spec in ARCHIVE_SPECS:
+        assert spec["window_total"] == spec["window_requests"] * 30
+        archive = _archive_dir(spec)
+        assert archive.name == spec["directory"]
+        family = sorted(
+            path.name for path in ARCHIVE_ROOT.iterdir()
+            if path.is_dir() and path.name.startswith(spec["family_prefix"])
+        )
+        assert family == [spec["directory"]], (spec["label"], family)
+
+
+def test_archive_dir_rejects_missing_and_drifted_directories(tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[__name__], "ARCHIVE_ROOT", tmp_path)
+    spec = ARCHIVE_SPECS[0]
+    with pytest.raises(AssertionError, match="missing fixed archive directory"):
+        _archive_dir(spec)
+
+    drifted = tmp_path / f"{spec['family_prefix']}20991231-000000-deadbeef"
+    drifted.mkdir()
+    with pytest.raises(AssertionError, match="missing fixed archive directory"):
+        _archive_dir(spec)
+
+    exact = tmp_path / spec["directory"]
+    exact.mkdir()
+    assert _archive_dir(spec) == exact
 
 
 def _summary_record(
