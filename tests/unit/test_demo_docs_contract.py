@@ -143,6 +143,16 @@ def test_demo_three_minute_sequence_locks_tasks_permissions_and_memory_jump():
     assert "B200 不属于这笔华南销售订单" in second
     assert "独立库存查询" in second
     assert "订单数 1 笔（筛选命中 1 笔；全快照共 5 笔，不是全快照总分母）" in second
+    assert "业务概览首屏口径提示" in second
+    assert "销售为 2026-06-02 华南的日地区汇总（不是商品明细）" in second
+    assert "库存为 C300 的独立商品快照（可用 10，安全库存 9）" in second
+    assert "不能据销售汇总归因到 C300" in second
+    assert "低于安全库存本身不证明账实不符，也不触发盘点差异登记" in second
+    assert "仅在销售与库存证据均完成同报告唯一校验后显示" in second
+    assert "单独销售、库存和制度模式不误标" in second
+    assert "可用 5、安全库存 8（低于安全库存 3）" in second
+    assert "不能据此认定 B200 实销 6 件或 0 件" in second
+    assert "库存失败、缺失或错配时不沿用旧值" in second
 
     assert "制度查阅令牌" in permission and "制度查阅" in permission
     assert "若该身份尚无本人会话，侧栏不显示“当前会话”" in permission

@@ -1392,6 +1392,72 @@ def _strict_sales_evidence(item: dict) -> tuple[tuple[sales_summary, SalesData] 
     return (params, values), None
 
 
+def _verified_report_evidence(report: dict, tool: str, source_type: str) -> dict | None:
+    audit = report.get("audit")
+    evidence = report.get("evidence")
+    sections = report.get("sections")
+    if not all(isinstance(value, list) for value in (audit, evidence, sections)):
+        return None
+    links = evidence_links(audit, evidence, sections)["calls"]
+    evidence_index = _index_evidence(evidence)
+    matched = []
+    for index, step in enumerate(audit):
+        if not isinstance(step, dict) or step.get("tool") != tool:
+            continue
+        link = links[index] if index < len(links) else None
+        if not isinstance(link, dict) or not link.get("matched"):
+            continue
+        items = evidence_index.get(step.get("evidence_id")) or []
+        if len(items) != 1 or not isinstance(items[0], dict):
+            continue
+        item = items[0]
+        if item.get("source_type") == source_type:
+            matched.append(item)
+    return matched[0] if len(matched) == 1 else None
+
+
+def _overview_scope_notice(report: dict, task: dict | None = None) -> str | None:
+    if not isinstance(report, dict) or report.get("status") not in {"completed", "partial"}:
+        return None
+    if task is not None and not isinstance(task, dict):
+        return None
+    if isinstance(task, dict) and task.get("kind") not in {None, "overview"}:
+        return None
+    missing_tools = report.get("missing_tools")
+    if not isinstance(missing_tools, list):
+        return None
+    if any(
+        tool == "sales_summary" or tool == "inventory_status"
+        for tool in missing_tools
+    ):
+        return None
+    sales_item = _verified_report_evidence(report, "sales_summary", "sql")
+    inventory_item = _verified_report_evidence(report, "inventory_status", "api")
+    if sales_item is None or inventory_item is None:
+        return None
+    sales_contract, _ = _strict_sales_evidence(sales_item)
+    if sales_contract is None:
+        return None
+    sales_params, _ = sales_contract
+    inventory_summary, _ = _inventory_threshold_result(inventory_item, verified=True)
+    if inventory_summary is None:
+        return None
+    if isinstance(task, dict):
+        if "day" in task and task["day"] != sales_params.day:
+            return None
+        if "region" in task and task["region"] != sales_params.region:
+            return None
+        if "sku" in task and task["sku"] != inventory_summary["SKU"]:
+            return None
+    sku = inventory_summary["SKU"]
+    return (
+        f"口径提示：销售为 {sales_params.day} {sales_params.region}的日地区汇总（不是商品明细）；"
+        f"库存为 {sku} 的独立商品快照（可用 {inventory_summary['可用量']}，"
+        f"安全库存 {inventory_summary['安全库存']}）。"
+        f"不能据销售汇总归因到 {sku}；低于安全库存本身不证明账实不符，也不触发盘点差异登记。"
+    )
+
+
 def _sales_missing_evidence_label(missing_tools) -> str | None:
     if not isinstance(missing_tools, list):
         return None
@@ -2549,7 +2615,8 @@ def _clear_retry_navigation_state() -> None:
     _clear_state_with_prefixes("trace-nav-")
 
 
-def show_report(token: str, result: dict, scope: str | None = None) -> None:
+def show_report(token: str, result: dict, scope: str | None = None,
+                task: dict | None = None) -> None:
     st.subheader("业务报告")
     report = result if isinstance(result, dict) else {}
     status = str(report.get("status") or "")
@@ -2560,6 +2627,8 @@ def show_report(token: str, result: dict, scope: str | None = None) -> None:
         message = STOP_MESSAGES.get(report.get("stop_reason"), "")
         st.warning(f"{label}。{message}" if message else label)
     _show_missing_evidence(report, status)
+    if scope_notice := _overview_scope_notice(report, task=task):
+        st.caption(scope_notice)
 
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""
@@ -3233,7 +3302,10 @@ def show_thread_runs(
         st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
         st.warning(REPORT_BINDING_UNVERIFIED_WARNING)
         return
-    show_report(token, chosen_run["report"], scope=f"{thread_id}:{chosen}")
+    show_report(
+        token, chosen_run["report"], scope=f"{thread_id}:{chosen}",
+        task=chosen_run.get("task"),
+    )
     if role == "analyst" and identity:
         show_sales_comparison(identity, thread_id, chosen, runs)
 
