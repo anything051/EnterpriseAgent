@@ -632,3 +632,30 @@ def test_demo_describes_memory_source_sku_scope_boundaries():
     ui = _read(UI)
     assert "_memory_source_sku" in ui
     assert "库存查询商品：{sku} · 仅表示请求范围，不代表销售归属或取数成功" in ui
+
+
+def test_demo_describes_memory_report_status_boundaries():
+    demo = _read(DEMO)
+    section = _section(demo, "记忆来源报告状态（EA-082）")
+    assert (
+        "来源报告状态：<已完成/已取得部分结果/未取得有效结果/当前角色无权执行/状态未知> · "
+        "仅描述来源报告，不代表库存状态已确认或本轮采纳"
+    ) in section
+    assert "只复用既有报告状态映射与明确 `missing_tools` 白名单" in section
+    assert "不读取自由文本" in section
+    assert "部分报告仅在明确缺项时追加 `（缺少依据：<白名单工具中文名>）`" in section
+    assert "未知工具只显示“未知工具”，不回显原始值" in section
+    assert "无报告保留“来源运行（尚未生成报告）”原提示" in section
+    assert "报告错配、重复歧义、跨会话来源、切换会话或身份时不显示或清除旧提示" in section
+    assert "报告已完成不等同于库存已核或本轮采纳" in section
+    assert "部分报告不继承旧库存、阈值、依据、焦点或口径提示" in section
+    assert "历史记忆可保留" in section
+    assert "同一线程、日期、区域与 C300 先完成一次概览" in section
+    assert "再让库存持续超时完成第二次概览" in section
+    assert "从部分报告回查完整报告，再返回部分报告" in section
+    assert "每次定位只发出 3 次只读 GET" in section
+    assert "tests/unit/test_memory_report_status.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    ui = _read(UI)
+    assert "_memory_source_report_status" in ui
+    assert "来源报告状态：{state} · 仅描述来源报告，不代表库存状态已确认或本轮采纳" in ui

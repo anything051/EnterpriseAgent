@@ -715,6 +715,21 @@ def _memory_source_sku_caption(sku: str) -> str:
     return f"库存查询商品：{sku} · 仅表示请求范围，不代表销售归属或取数成功"
 
 
+def _memory_source_report_status(
+    raw, current_thread: str | None, window_runs: dict[str, tuple[int, dict]],
+) -> str | None:
+    if not isinstance(raw, dict) or not _memory_thread_matches(raw.get("thread_id"), current_thread):
+        return None
+    run_id = raw.get("run_id")
+    if not _nonempty_str(run_id) or run_id not in window_runs:
+        return None
+    _, run = window_runs[run_id]
+    if not _report_matches_run(run):
+        return None
+    state = _sales_report_state_label(run.get("report"))
+    return f"来源报告状态：{state} · 仅描述来源报告，不代表库存状态已确认或本轮采纳"
+
+
 def _memory_row(
     tier: str, raw, current_thread: str | None, now: datetime,
     current_run_ids: set[str] | None = None,
@@ -2956,6 +2971,11 @@ def show_memory(
                 )
                 if row["locatable"] and run_id is not None and source_label is not None:
                     st.caption(source_label)
+                    source_report_status = _memory_source_report_status(
+                        raw, thread, window_runs,
+                    )
+                    if source_report_status is not None:
+                        st.caption(source_report_status)
                     source_sku = _memory_source_sku(raw, thread, window_runs)
                     if source_sku is not None:
                         st.caption(_memory_source_sku_caption(source_sku))
