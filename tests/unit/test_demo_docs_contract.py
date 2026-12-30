@@ -612,3 +612,23 @@ def test_offline_synthetic_verification_commands_match_readme_and_demo():
     assert "RAG_RUN_LIVE=1" not in demo
     assert "skip 不计为通过" in readme
     assert "skip 不计为通过" in demo
+
+
+def test_demo_describes_memory_source_sku_scope_boundaries():
+    demo = _read(DEMO)
+    section = _section(demo, "记忆来源商品范围（EA-081）")
+    assert "库存查询商品：<白名单 SKU> · 仅表示请求范围，不代表销售归属或取数成功" in section
+    assert "只取当前已核运行的结构化任务字段" in section
+    assert "不回显原始问题、未知 SKU 或载荷" in section
+    assert "单独销售、制度任务不显示该提示" in section
+    assert "不代表销售归属或取数成功" in section
+    assert "尚未生成报告或库存失败时不因此声称库存已核" in section
+    assert "报告错配、重复歧义、跨会话来源、切换会话或身份时不显示或清除旧提示" in section
+    assert "停在 B200 后点击一次“加载记忆”" in section
+    assert "从情景记忆定位回 C300，再从工作记忆返回 B200" in section
+    assert "每次定位只发出 3 次只读 GET，不重复加载记忆" in section
+    assert "tests/unit/test_memory_sku_scope.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    ui = _read(UI)
+    assert "_memory_source_sku" in ui
+    assert "库存查询商品：{sku} · 仅表示请求范围，不代表销售归属或取数成功" in ui

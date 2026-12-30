@@ -26,6 +26,7 @@ API = os.environ.get("ENTERPRISE_AGENT_API_URL", "http://127.0.0.1:8002").rstrip
 MODES = {"overview": "业务概览", "sales": "销售汇总", "inventory": "库存快照", "policy": "仓库制度"}
 BUSINESS_DAYS = ("2026-06-01", "2026-06-02")
 BUSINESS_REGIONS = ("华东", "华南")
+INVENTORY_SKUS = ("A100", "B200", "C300")
 SOURCE_NAME = {"sql": "PostgreSQL 销售汇总", "api": "库存 HTTP API", "document": "仓库制度原文"}
 STATUSES = {"completed": "已完成", "partial": "已取得部分结果", "incomplete": "未取得有效结果", "denied": "当前角色无权执行"}
 STOP_MESSAGES = {
@@ -320,7 +321,7 @@ def _valid_task_shape(task) -> bool:
         return False
     if ("sku" in task and
             (not isinstance(task["sku"], str)
-             or task["sku"] not in {"A100", "B200", "C300"})):
+             or task["sku"] not in INVENTORY_SKUS)):
         return False
     return True
 
@@ -688,6 +689,30 @@ def _memory_source_label(
         f"{label_prefix}：{kind_label} · {day_label} · {region_label} · "
         f"已加载窗口第 {position} 条 · {selection_label}；仅可回查，不代表本轮采纳"
     )
+
+
+def _memory_source_sku(
+    raw, current_thread: str | None, window_runs: dict[str, tuple[int, dict]],
+) -> str | None:
+    if not isinstance(raw, dict) or not _memory_thread_matches(raw.get("thread_id"), current_thread):
+        return None
+    run_id = raw.get("run_id")
+    if not _nonempty_str(run_id) or run_id not in window_runs:
+        return None
+    _, run = window_runs[run_id]
+    if run.get("report") is not None and not _report_matches_run(run):
+        return None
+    task = run.get("task") if isinstance(run.get("task"), dict) else None
+    if not isinstance(task, dict) or task.get("kind") not in {"overview", "inventory"}:
+        return None
+    sku = task.get("sku")
+    if not isinstance(sku, str) or sku not in INVENTORY_SKUS:
+        return None
+    return sku
+
+
+def _memory_source_sku_caption(sku: str) -> str:
+    return f"库存查询商品：{sku} · 仅表示请求范围，不代表销售归属或取数成功"
 
 
 def _memory_row(
@@ -2931,6 +2956,9 @@ def show_memory(
                 )
                 if row["locatable"] and run_id is not None and source_label is not None:
                     st.caption(source_label)
+                    source_sku = _memory_source_sku(raw, thread, window_runs)
+                    if source_sku is not None:
+                        st.caption(_memory_source_sku_caption(source_sku))
                     st.button(
                         "定位来源运行",
                         key=f"memory-locate-{tier}-{index}",
@@ -3396,7 +3424,7 @@ def _render_workbench() -> None:
                 payload["day"] = date_col.selectbox("销售日期", list(BUSINESS_DAYS))
                 payload["region"] = region_col.selectbox("区域", list(BUSINESS_REGIONS))
             if kind in {"overview", "inventory"}:
-                payload["sku"] = st.selectbox("商品", ["A100", "B200", "C300"])
+                payload["sku"] = st.selectbox("商品", list(INVENTORY_SKUS))
             if st.form_submit_button("生成报告", type="primary", disabled=busy):
                 st.session_state.pop("enterprise_report", None)
                 if threaded and pending_existed is not None:

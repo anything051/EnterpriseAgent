@@ -262,3 +262,15 @@ uv run --locked --extra agent python -m enterprise_rag.apps.enterprise_agent.eva
 ~~~
 
 固定故障清单是 [V0.6.0 faults.json](../data/enterprise_agent/evaluation/v0.6.0/faults.json)，包含一次库存超时和始终返回无效数据；关闭重试组仅执行两条故障任务。历史实测报告见 [EnterpriseAgent E1/E2 可靠性开发集（enterprise-reliability-20261120）](evaluation_runs/enterprise/enterprise-reliability-20261120/report.md)：版本为 V0.6.0 / 数据集 `enterprise-reliability-dev-v0.6.0`，归档代码短 SHA 为 `b2f2452`。该文件是历史归档，不代表当前候选提交的重跑结果；本卡未重跑 live 模型。
+
+## 记忆来源商品范围（EA-081）
+
+业务概览与库存快照任务在“记忆（只读）”的可定位来源卡上，于原有来源标签下另起一行显示“库存查询商品”请求范围提示：
+
+`库存查询商品：<白名单 SKU> · 仅表示请求范围，不代表销售归属或取数成功`
+
+- 白名单 SKU 只取当前已核运行的结构化任务字段，不回显原始问题、未知 SKU 或载荷；单独销售、制度任务不显示该提示。
+- 提示只说明该任务请求查询的商品范围，不代表销售归属或取数成功；尚未生成报告或库存失败时不因此声称库存已核。
+- 报告错配、重复歧义、跨会话来源、切换会话或身份时不显示或清除旧提示。
+- 演示流程：在同一线程提交 `2026-06-02` 华南 C300 与 B200 两次业务概览，停在 B200 后点击一次“加载记忆”，按可见层级与“库存查询商品”提示从情景记忆定位回 C300，再从工作记忆返回 B200；每次定位只发出 3 次只读 GET，不重复加载记忆，不写入、不提交、不恢复。
+- 回归由 `tests/unit/test_memory_sku_scope.py` 锁定；本加演为离线合成 AppTest 与进程内路由，不代表真实浏览器、真实库存服务或真实模型。
