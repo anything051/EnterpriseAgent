@@ -659,3 +659,24 @@ def test_demo_describes_memory_report_status_boundaries():
     ui = _read(UI)
     assert "_memory_source_report_status" in ui
     assert "来源报告状态：{state} · 仅描述来源报告，不代表库存状态已确认或本轮采纳" in ui
+
+
+def test_demo_describes_requery_comparison_after_recovery():
+    demo = _read(DEMO)
+    section = _section(demo, "库存恢复后重新比较（EA-083）")
+    assert "首轮 `2026-06-01` 华南销售汇总（1 单 3 件 ¥300.00）" in section
+    assert "次轮 `2026-06-02` 华南 C300 业务概览在库存持续超时下生成部分报告" in section
+    assert "失败审计记录两次 `inventory_timeout`" in section
+    assert "与首轮比较拒算" in section
+    assert "第三轮以相同业务参数（`2026-06-02` 华南 C300）重新提交" in section
+    assert "生成独立运行与独立证据/执行标识" in section
+    assert "第三轮有库存证据，与首轮可比：按日期差额 0 笔、+3 件、+180 元" in section
+    assert "比较仅按同地区日销售汇总（不按 SKU），不归因于 C300" in section
+    assert "原部分报告仍不可比" in section
+    assert "旧比较差额与当前库存依据清除，失败审计与部分状态保留" in section
+    assert "历史记忆面板仍显示第三轮完整来源卡" in section
+    assert "每次记忆定位只发出 3 次只读 GET，不重复加载记忆" in section
+    assert "只有业务提交产生执行增量" in section
+    assert "tests/unit/test_requery_comparison.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert (ROOT / "tests/unit/test_requery_comparison.py").exists()
