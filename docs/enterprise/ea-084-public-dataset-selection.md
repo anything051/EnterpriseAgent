@@ -1,12 +1,12 @@
-# EA-084 公开数据集选型核查（EA-084F 退修版）
+# EA-084 公开数据集选型核查（EA-084F2 退修版）
 
 - 日期：2026-12-30（Asia/Shanghai）
 - 分支：`sol/ea-084f-public-dataset-selection`
 - 基线：`ff46e9ea`（EA-083F 交付，与 `origin/main` 一致；完整 40 位 SHA 见回执）
-- 退修依据：技术负责人退修信 `20261230T142625Z`（EA-084 退修未合并）
+- 退修依据：技术负责人退修信 `20261230T142625Z`（EA-084F）；定点退修信 `20261230T152653Z`（EA-084F2，EA-084F 退修未合并）
 - 执行模型：`deepseek-v4.1-flash`（任务卡指定）
 - 性质：**只读选型核查**。本卡未下载任何数据集、未运行任何评测、未改产品代码/依赖/历史档案；联网仅查官方只读来源（数据集官网、论文、README、许可证原文），核查日均为 2026-12-30。未注册账号、未付费、未上传、未把任何数据喂给外部服务、未接触 holdout。
-- 贡献归属：本文由 AI 按任务卡完成核查与撰写；范围与红线来自任务卡与 2026-12-30 技术负责人退修信。用户未亲自编写或复核本文内容。
+- 贡献归属：本文由 AI 按任务卡完成核查与撰写；范围与红线来自任务卡与 2026-12-30 技术负责人退修信。用户确认的范围仅为"做公开数据集选型"；退修判断由 Codex 提议、小黄派卡初审、AI 执行，用户未亲自编写或复核本文内容。
 
 ## 1. 口径与红线
 
@@ -87,9 +87,9 @@
 - **官方来源与版本**：官网 `https://bird-bench.github.io/`；仓库 `AlibabaResearch/DAMO-ConvAI/tree/main/bird`（README "Overview"/"License Notation"）；论文 arXiv 2305.03111（NeurIPS 2023 D&B）。核查对象为 BIRD-SQL 1.0；另有 BIRD mini-dev（500 题，HF `birdsql/bird_mini_dev`）；官网预告的 BIRD 2.0 / LiveSQLBench 2.0 / DII v1.0 细节未核实。核查日 2026-12-30。
 - **许可证（四层）**：
   - 代码：`DAMO-ConvAI` 仓库根 `LICENSE` 为 MIT（该仓库代码许可）；bird 子目录未另立代码许可（未逐文件核对）。
-  - 数据：**口径冲突未澄清**。GitHub README "License Notation" 写 "now we change the license to `CC BY-SA 4.0`"（第三方记载生效日 2024-04-27，未从官方 changelog 逐条核实）；NeurIPS 2023 D&B 论文 Datasheet 写 "we claim that this dataset should be distributed under CC BY-NC 4.0"；mini-dev HF 卡片标 `cc-by-sa-4.0`。
+  - 数据：**两处官方声明不一致，未澄清**。GitHub README "License Notation" 写 "Due to large volume of requests, now we change the license to `CC BY-SA 4.0`"；NeurIPS 2023 D&B 论文 Datasheet 仍写 "we claim that this dataset should be distributed under CC BY-NC 4.0"；mini-dev HF 卡片标 `cc-by-sa-4.0`。两来源各自的适用版本与生效时间未核实，不引用二手生效日。
   - 底层数据库：论文 Datasheet 称各库分别属 Public Domain / CC-BY / CC-BY-SA，需逐库核对。
-  - 再分发：澄清前按更严格的 CC BY-NC 处理；原始数据不入库、不随仓分发。
+  - 再分发：CC BY-NC 与 CC BY-SA 义务不同（NC 限制商用、SA 要求相同方式共享），**不能互相替代**，也不自行择一"按更严格处理"；许可未核清前，不下载、不分发、不商用，不据此授予任何权利。原始数据不入库、不随仓分发。
 - **规模与划分**：论文摘要/§1：12,751 题、95 库（69/11/15）、37 领域、33.4 GB；题目划分 9,428 train / 1,534 dev / 1,789 test（test 隐藏；dev 1,534 题见官方 dev 发布与 HF 行数，1,789 test 未从文件核实）。英文。
 - **与 EA 适配**：
   - 现有 EA 能力：031/032 的 `business_sql` 是固定 schema、PostgreSQL 只读、参数化白名单；工作台 `sales_summary` 是固定业务表 SQL。两者都不能直接跑 BIRD。
@@ -177,6 +177,7 @@
   - 去重：QA 按 `(规范化 knowledge, 规范化 question)` 去重；对话按 `(规范化 knowledge, 规范化 dialogue_history)` 去重；同一对只保留一条。
   - 抽样与分母：QA 60 对（计划）→ 每对取 `right_answer` 与 `hallucinated_answer` 两条，共 **120 条二分类样本**（60 支持 + 60 幻觉），分母 = 120；对话 20 对（可选，计划）→ 每对取 `right_response` 与 `hallucinated_response` 两条，共 **40 条**，分母 = 40。若只取 60 条（30 对）须另标，不与 120 混比。
   - 盲化：以固定随机种子打乱全部条目；丢弃配对 id 与"正确/幻觉"侧标记；判定输入只含 `(knowledge, question/dialogue_history, candidate_answer)`；标签只在评分时读。
+  - 冻结键（只写方案，未执行）：HaluEval 版本（仓库 commit/发布日期）、选中配对的 `(knowledge, question)` / `(knowledge, dialogue_history)` 规范化哈希（SHA-256）、抽样与打乱种子、盲评与评分映射分离（判定输入不含配对 id 与正/幻觉侧标记，评分映射表单独保存）。
   - 判分：二分类 accuracy + 误拒/漏拒混淆矩阵（以"幻觉"为正类：误拒 = 把支持判成幻觉，漏拒 = 把幻觉判成支持）。
 - **适配工作量**：拟新增适配 1–2 人日（纯文本二分类）。
 - **污染**：2023 公开；未做模型记忆检测，风险未核实。
@@ -209,7 +210,7 @@
   - 三种设置（README）：`oracle` = 只含证据会话（**不含干扰**）；`S` = 约 115k tokens、约 40 个会话（`max_n_haystack_filler=80`、`enforce_json_length=115000`）；`M` = 约 500 个会话（无长度上限）。
   - 检索标注字段：`answer_session_ids`（会话级相关集合）、`has_answer: true`（轮次级相关集合）、`haystack_session_ids`。
 - **与 EA 适配**：
-  - **oracle 不能当带干扰的检索结果**：oracle 只含证据会话，任何检索方法在其上都会近似满分；因此 oracle **只作"已给证据"对照**（给定证据时回答能力），不用于检索指标。
+  - **oracle 不能当带干扰的检索结果**：oracle 只含证据会话、不含干扰会话；当方法返回全部证据会话时，会话级 Recall 恒为 1，无法衡量排除干扰会话的能力。因此 oracle **只作"已给证据"对照**（给定证据时回答能力），不用于检索指标。
   - 带干扰检索改用 **S**（或 M）；EA 现有记忆是本地 SQLite + 规则抽取 + 词法检索，需新增会话/轮级写入与检索适配（拟新增适配，3–4 人日）。
   - QA 准确率需 LLM judge（官方用 GPT-4o）；本卡红线禁止把数据喂给外部服务，评测阶段需另行审批或改本地判分并标注口径不同。
 - **冻结、k、粒度、相关集合、去重、分母**：
@@ -218,6 +219,8 @@
   - k：报告 Recall@5 与 Recall@10（session 级与 turn 级各一组）。
   - 粒度：会话级 = 检索返回的会话 id 与 `answer_session_ids` 比较；轮次级 = 命中轮次是否含 `has_answer: true`。
   - 去重：按 `question_id` 去重（同一 question_id 只保留一条）；同一 haystack 内重复会话 id 先去重。
+  - 指标定义：多相关项 **Recall@k = 命中相关项数 / 全部相关项数**，再逐题平均；"任一相关项命中"另称 **Hit@k**，不叫 Recall。
+  - 冻结键（只写方案，未执行）：数据集版本（如 `longmemeval-cleaned` 的 commit/发布日期）、选中 `question_id` 及每题 `haystack_session_ids` 与 `answer_session_ids`/`has_answer` 上下文哈希（SHA-256）、抽样与打乱种子、盲评与评分映射分离（评分映射表与盲评输入分开保存）。
   - 判分：检索指标只用 60 题非拒答；abstention 单独报"拒答正确率"（若做 QA）。oracle 仅作"已给证据"对照，不与 S 检索混比。
 - **适配工作量**：中–高（3–4 人日）。
 - **污染**：2024-10 公开、cleaned 2025-09；未做模型记忆检测，风险未核实。
@@ -303,7 +306,7 @@
 
 ## 7. 未知与未核实清单
 
-1. **BIRD 许可证冲突**：GitHub README "License Notation" 改 CC BY-SA 4.0 vs NeurIPS 2023 D&B Datasheet 写 CC BY-NC 4.0，未取得作者澄清；BIRD 2.0 / LiveSQLBench 2.0 细节未核实；题目划分 1,789 test 未从文件核实。
+1. **BIRD 许可证冲突**：GitHub README "License Notation" 改 CC BY-SA 4.0 vs NeurIPS 2023 D&B Datasheet 写 CC BY-NC 4.0，未取得作者澄清、适用版本/生效时间未核实；NC 与 SA 义务不同不能互替，核清前不下载、不分发、不商用；BIRD 2.0 / LiveSQLBench 2.0 细节未核实；题目划分 1,789 test 未从文件核实。
 2. **Spider**：代码许可 Apache-2.0 未逐文件核对；test 公开日期 2024-02-05 未打开公告原文；Spider 2.0 的账号与费用要求未实测。
 3. **ALCE**：底层 ASQA/QAMPARI/ELI5 再分发条款未逐一核实；ASQA 948 为下游口径，未从官方文件逐条核实。
 4. **HaluEval**：数据文件是否含幻觉类型字段未打开 JSON 核实（README 字段列表无类型字段）；CNN/Daily Mail 原文版权；OpenDialKG 与 Alpaca 为 CC BY-NC 4.0。
