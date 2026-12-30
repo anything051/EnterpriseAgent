@@ -1,4 +1,4 @@
-"""EA-077 deterministic checks for memory-recall locate timing."""
+"""EA-078 deterministic checks for memory-recall locate timing."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "memory_locate_timing.py"
 ARCHIVE_ROOT = ROOT / "docs/evaluation_runs/enterprise"
-ARCHIVE_PREFIX = "ea-077-memory-locate-timing-"
+ARCHIVE_PREFIX = "ea-078-memory-locate-timing-"
 
 
 def load_timing():
@@ -97,7 +97,7 @@ def _summary_record(
     business_status: str | None = "first_overview",
     measurement_ok: bool | None = None,
     business_contract_ok: bool | None = None,
-    timed_request_count: int | None = 6,
+    timed_request_count: int | None = 3,
     puts_delta: int | None = 0,
     thread_posts_delta: int | None = 0,
     resumes_delta: int | None = 0,
@@ -142,7 +142,7 @@ def _empty_records() -> dict[str, list[dict]]:
 def _write_synthetic_archive(
     target: Path,
     *,
-    run_id: str = "ea-077-memory-locate-timing-20261230-101010-1a2b3c4d",
+    run_id: str = "ea-078-memory-locate-timing-20261230-101010-1a2b3c4d",
 ) -> tuple[dict, dict]:
     config = timing.build_config(
         samples=30,
@@ -228,7 +228,7 @@ def test_timed_execution_records_action_exception_and_still_stops_clock():
     assert clock.read() == pytest.approx(100.125)
 
 
-def test_click_locate_button_times_only_click_through_rerun():
+def test_click_locate_button_times_only_click_through_run():
     clock = FakeClock()
     clock.advance(5.0)
     button = FakeButton(clock)
@@ -309,7 +309,7 @@ def test_summary_keeps_failures_in_denominator_and_separates_measurement():
     assert summary["business_contract_ok"] == 3
     assert summary["business_contract_failed"] == 1
     assert summary["checks"]["selected_run_ok"] == 2
-    assert summary["timed_request_count"] == {"min": 6, "max": 6, "total": 12}
+    assert summary["timed_request_count"] == {"min": 3, "max": 3, "total": 6}
     assert summary["delta_means"] == {
         "puts": 0.0,
         "thread_posts": 0.0,
@@ -338,8 +338,8 @@ def test_empty_summary_has_null_quantiles_and_zero_denominator():
 
 def _fake_window_checks() -> dict:
     return {
-        "timed_request_count": 6,
-        "timed_get_count": 6,
+        "timed_request_count": 3,
+        "timed_get_count": 3,
         "timed_write_count": 0,
         "timed_memory_request_count": 0,
         "timed_unexpected_request_count": 0,
@@ -478,8 +478,8 @@ def test_real_measurement_uses_clock_only_around_locate_click():
         assert record["business_error"] is None
         for name in timing.CHECK_NAMES:
             assert record[name] is True, name
-        assert record["timed_request_count"] == 6
-        assert record["timed_get_count"] == 6
+        assert record["timed_request_count"] == 3
+        assert record["timed_get_count"] == 3
         assert record["timed_write_count"] == 0
         assert record["timed_memory_request_count"] == 0
         assert record["timed_duplicate_request_count"] == 0
@@ -549,7 +549,7 @@ def test_archived_full_measurement_matches_metrics_and_denominators():
         for name in timing.CHECK_NAMES:
             assert summary["checks"][name] == 30, name
         assert summary["timed_request_count"] == {
-            "min": 6, "max": 6, "total": 180,
+            "min": 3, "max": 3, "total": 90,
         }
         assert summary["delta_means"] == {
             "puts": 0.0,
@@ -618,7 +618,7 @@ def test_new_run_id_and_default_allocation_are_unique_and_protocol_is_fixed(tmp_
     assert first_path.parent == archive_root.resolve()
     assert first_run not in timing.LEGACY_OUTPUT_NAMES
     assert second_run not in timing.LEGACY_OUTPUT_NAMES
-    assert "ea-077" in first_run
+    assert "ea-078" in first_run
     with pytest.raises(timing.ArchiveConflictError):
         timing.allocate_default_output(now=fixed, token="1a2b3c4d")
 
@@ -644,7 +644,7 @@ def test_output_guard_rejects_legacy_archives_and_equivalent_paths(tmp_path, mon
         with pytest.raises(timing.ArchiveConflictError):
             timing.validate_output_dir(candidate)
 
-    fresh = archive_root / "ea-077-memory-locate-timing-20261230-100000-1a2b3c4d"
+    fresh = archive_root / "ea-078-memory-locate-timing-20261230-100000-1a2b3c4d"
     assert timing.validate_output_dir(fresh) == fresh.resolve()
 
 
@@ -844,9 +844,9 @@ def test_reproduce_command_is_directly_runnable_and_allocates_fresh_archive(tmp_
 
 def test_display_output_path_keeps_repo_relative_paths_and_hides_external_leaf(tmp_path, monkeypatch):
     monkeypatch.setattr(timing, "ROOT", tmp_path)
-    relative = tmp_path / "docs/evaluation_runs/enterprise/ea-077-memory-locate-timing-20261230"
+    relative = tmp_path / "docs/evaluation_runs/enterprise/ea-078-memory-locate-timing-20261230"
     assert timing.display_output_path(relative) == (
-        "docs/evaluation_runs/enterprise/ea-077-memory-locate-timing-20261230"
+        "docs/evaluation_runs/enterprise/ea-078-memory-locate-timing-20261230"
     )
     external = tmp_path.parent / "outside-root" / "alice-username"
     rendered = timing.display_output_path(external)

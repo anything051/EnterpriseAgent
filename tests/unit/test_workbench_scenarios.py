@@ -654,10 +654,10 @@ def test_apptest_same_thread_two_rounds_evidence_switch_and_demo_flow(monkeypatc
         for method, path in fake.requests
     )
     _assert_no_task_writes(fake)
-    assert len(fake.requests) == 57
-    assert fake.requests.count(("GET", "/agent/session")) == 18
-    assert fake.requests.count(("GET", "/agent/threads")) == 18
-    assert fake.requests.count(("GET", "/agent/threads/thread-a/runs")) == 18
+    assert len(fake.requests) == 54
+    assert fake.requests.count(("GET", "/agent/session")) == 17
+    assert fake.requests.count(("GET", "/agent/threads")) == 17
+    assert fake.requests.count(("GET", "/agent/threads/thread-a/runs")) == 17
 
 
 def test_apptest_permission_denied_does_not_leak_prior_data(monkeypatch):

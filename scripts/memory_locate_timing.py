@@ -1,4 +1,4 @@
-"""EA-077 offline AppTest timing for memory-recall locate interaction.
+"""EA-078 offline AppTest timing for memory-recall locate interaction.
 
 Each sample starts from an independent, identical workbench state on the
 EA-075F/EA-076F same-thread path: the first overview (2026-06-02, 华南, C300)
@@ -9,7 +9,7 @@ working-memory card or through the episodic-memory card.
 
 The target card is selected by visible tier, summary and source label, never
 by an internal run index. The monotonic clock wraps only the in-card
-``定位来源运行`` click through the AppTest rerun return. Post-click checks verify
+``定位来源运行`` click through the AppTest click run return. Post-click checks verify
 the actual selection, source-label update, three target chapters, inventory
 success evidence, first-failure record, unchanged read-only snapshots and the
 absence of new submit/resume/tool/model/memory-write/duplicate requests. Wrong
@@ -78,10 +78,10 @@ from test_overview_failure_rehearsal import (  # noqa: E402
 )
 
 ARCHIVE_ROOT = ROOT / "docs/evaluation_runs/enterprise"
-PROTOCOL_VERSION = "ea-077-memory-locate-timing-v1"
-RUN_ID_PREFIX = "ea-077-memory-locate-timing"
-BRANCH = "sol/ea-077-memory-locate-timing"
-BASE_SHORT_SHA = "5da55008"
+PROTOCOL_VERSION = "ea-078-memory-locate-timing-v1"
+RUN_ID_PREFIX = "ea-078-memory-locate-timing"
+BRANCH = "sol/ea-078-memory-locate-rerun"
+BASE_SHORT_SHA = "15f687d7"
 OUTPUT_LOCK_NAME = ".archive-lock"
 LEGACY_OUTPUT_NAMES = (
     "ea-042-e2-timing-20261227",
@@ -155,7 +155,7 @@ QUANTILE_ALGORITHM = {
 TIMED_WINDOW_DEFINITION = (
     "monotonic clock reads only immediately before clicking the in-card "
     "'定位来源运行' button on the uniquely visible target memory card through "
-    "that AppTest rerun return"
+    "that AppTest click run return"
 )
 
 VALIDITY_DEFINITION = (
@@ -167,9 +167,9 @@ VALIDITY_DEFINITION = (
 )
 
 WINDOW_REQUEST_EXPECTATION = (
-    "exactly two render passes from the button handler's st.rerun: each pass "
+    "exactly one render pass from the button's on_click callback: that pass "
     "reads GET /agent/session, GET /agent/threads and "
-    "GET /agent/threads/{thread_id}/runs (six read-only GETs total); no "
+    "GET /agent/threads/{thread_id}/runs (three read-only GETs total); no "
     "memory GET, no PUT/POST/DELETE, no resume, no task submission and no "
     "unexpected or extra duplicate request"
 )
@@ -675,9 +675,9 @@ def _selected_record(app: AppTest):
 
 def expected_window_requests(thread_id: str) -> Counter:
     return Counter({
-        ("GET", "/agent/session"): 2,
-        ("GET", "/agent/threads"): 2,
-        ("GET", f"/agent/threads/{thread_id}/runs"): 2,
+        ("GET", "/agent/session"): 1,
+        ("GET", "/agent/threads"): 1,
+        ("GET", f"/agent/threads/{thread_id}/runs"): 1,
     })
 
 
@@ -1532,7 +1532,9 @@ def build_config(
             "(2026-06-02 华南 C300) with first inventory timeout and retry "
             "success, then second sales (2026-06-01 华东); independent fresh "
             "state per sample; working-memory and episodic-memory groups return "
-            "to the same first overview; no real model, database, network, "
+            "to the same first overview; the workbench locate click is handled "
+            "by an on_click callback in a single render pass (three read-only "
+            "GETs, no caching and no stale run reuse); no real model, database, network, "
             "browser, or holdout; independent archive that never overwrites "
             "legacy or populated runs"
         ),
@@ -1574,7 +1576,7 @@ def build_config(
         "measurement": {
             "clock": "time.perf_counter (monotonic)",
             "start": "immediately before clicking the in-card '定位来源运行' button on the uniquely visible target memory card",
-            "end": "immediately after that AppTest rerun returns",
+            "end": "immediately after that AppTest click run returns",
             "timed_window": TIMED_WINDOW_DEFINITION,
             "preparation_excluded": [
                 "AppTest startup, token login, demo policy load and new-thread creation",
@@ -1706,13 +1708,13 @@ def build_report_md(config: dict, metrics: dict) -> str:
         f"基准短 SHA：`{config['base_short_sha']}`（完整 40 位 SHA 见最终回执）",
         f"固定口径版本：`{config['protocol_version']}`；运行标识：`{config['run_id']}`；"
         f"输出目录：`{config['output']}`（外部路径不记录目录名）。",
-        "范围：新增离线记忆回查定位计时脚本、专项测试、脱敏归档与交接；未修改产品代码、依赖、锁文件、种子或历史归档。断网合成，未触碰 holdout。",
+        "范围：将工作台记忆定位点击改为 `on_click` 回调单次渲染（3 次只读 GET），并更新离线计时脚本、专项测试、脱敏归档与交接；未修改执行、权限、存储、API、依赖、锁文件、种子或历史归档。断网合成，未触碰 holdout。",
         "旧档案（" + "、".join(f"`{name}`" for name in config["legacy_archives_read_only"]) + "）"
         "仅只读保留，脚本拒绝写入旧目录及其子目录、等价路径、非空目标。",
         "",
         "## 测量口径",
         "",
-        f"- 时钟：`{config['measurement']['clock']}`。起点为可见目标记忆卡内 `定位来源运行` 按钮点击之前，终点为该次 AppTest 重跑返回之后。",
+        f"- 时钟：`{config['measurement']['clock']}`。起点为可见目标记忆卡内 `定位来源运行` 按钮点击之前，终点为该次 AppTest 点击运行返回之后。",
         "- 每样本独立同等初态：全新进程内 FastAPI 应用、会话存储、记忆存储、AppTest 工作台、分析员登录、演示制度与会话；不复用上一采样状态。",
         "- 首轮（不计时）：`2026-06-02` 华南 `C300` 概览，库存首次 `inventory_timeout`、同运行重试成功；次轮（不计时）：`2026-06-01` 华东销售；随后显式点击 `加载记忆`，停在次轮销售并保持记忆已加载。",
         "- 两组分别从工作记忆或情景记忆卡按可见层级、摘要与来源标签唯一选卡，点击卡内 `定位来源运行` 回到同一首轮概览；不按内部 `run_id` 下标选卡。",
@@ -1784,8 +1786,8 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "",
         "## 边界与未核实项",
         "",
-        "- 仅验证 Streamlit AppTest 中记忆卡内 `定位来源运行` 点击到本次重跑返回的合成路径；不代表真实浏览器渲染、真实网络、真实 PostgreSQL/Redis/库存服务、真实模型或生产环境延迟。",
-        "- 计时窗口包含 `st.rerun()` 触发的进程内重绘与只读查询，均为合成替身；不外推为线上交互耗时，也不涉及真实模型采纳或真实超时等待。",
+        "- 仅验证 Streamlit AppTest 中记忆卡内 `定位来源运行` 点击到本次点击运行返回的合成路径；不代表真实浏览器渲染、真实网络、真实 PostgreSQL/Redis/库存服务、真实模型或生产环境延迟。",
+        "- 计时窗口包含 `on_click` 回调后单次进程内渲染与只读查询，均为合成替身；不外推为线上交互耗时，也不涉及真实模型采纳或真实超时等待。",
         "- 首轮库存首次超时与重试由离线合成工具注入，重试路径包含生产固定退避；它不是真实网络超时等待。",
         "- 同版双 job、runner 推送后的完整候选 SHA、初审与固定 SHA 终审由后续流程核实。",
     ])

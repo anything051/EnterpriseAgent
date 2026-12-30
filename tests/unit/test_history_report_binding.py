@@ -42,7 +42,7 @@ class BindingAPI(FakeWorkbenchAPI):
         self.runs_mutation = None
 
     def arm_runs_mutation_on_next_rerun(self, mutation) -> None:
-        self.runs_mutation_at = self.runs_get_count + 2
+        self.runs_mutation_at = self.runs_get_count + 1
         self.runs_mutation = mutation
 
     def __call__(self, method, url, **kwargs):
@@ -246,7 +246,7 @@ def test_locate_intent_rechecks_binding_before_jump_and_does_not_replay_after_fi
 
     _click(app, "定位来源运行")
     assert not app.exception and not app.error
-    assert fake.runs_get_count == gets_before + 2
+    assert fake.runs_get_count == gets_before + 1
     text = _all_text(app)
     assert workbench_ui.MEMORY_LOCATE_UNAVAILABLE_WARNING in text
     assert UNVERIFIED_MARK in text
@@ -286,7 +286,7 @@ def test_locate_intent_rechecks_binding_before_jump_and_does_not_replay_after_fi
     gets_after_fix = fake.runs_get_count
     _click(app, "定位来源运行")
     assert not app.exception and not app.error
-    assert fake.runs_get_count == gets_after_fix + 2
+    assert fake.runs_get_count == gets_after_fix + 1
     assert _run_box(app).value == RUN_B
     text = _all_text(app)
     assert "丙报告正文" in text

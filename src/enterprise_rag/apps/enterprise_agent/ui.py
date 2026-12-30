@@ -2724,6 +2724,16 @@ def _show_memory_preview(preview: dict, loaded_payload, sections,
     return _memory_preview_links(rows)
 
 
+def _set_memory_locate_intent(
+    identity: str, thread: str | None, run_id: str,
+) -> None:
+    st.session_state[MEMORY_PENDING_RUN_KEY] = {
+        "identity": identity,
+        "thread": thread,
+        "run_id": run_id,
+    }
+
+
 def show_memory(
     token: str, identity: str, thread: str | None = None,
     runs: list[dict] | None = None, *, role: str = "",
@@ -2852,13 +2862,12 @@ def show_memory(
                 )
                 if row["locatable"] and run_id is not None and source_label is not None:
                     st.caption(source_label)
-                    if st.button("定位来源运行", key=f"memory-locate-{tier}-{index}"):
-                        st.session_state[MEMORY_PENDING_RUN_KEY] = {
-                            "identity": identity,
-                            "thread": thread,
-                            "run_id": run_id,
-                        }
-                        st.rerun()
+                    st.button(
+                        "定位来源运行",
+                        key=f"memory-locate-{tier}-{index}",
+                        on_click=_set_memory_locate_intent,
+                        args=(identity, thread, run_id),
+                    )
                 elif (
                     _memory_thread_matches(raw_thread_id, thread)
                     and _nonempty_str(raw_run_id)

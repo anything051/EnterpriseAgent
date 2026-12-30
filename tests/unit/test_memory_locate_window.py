@@ -44,11 +44,11 @@ class LocateWindowAPI(FakeWorkbenchAPI):
         self.runs_error_at: int | None = None
 
     def arm_runs_mutation_on_next_rerun(self, mutation) -> None:
-        self.runs_mutation_at = self.runs_get_count + 2
+        self.runs_mutation_at = self.runs_get_count + 1
         self.runs_mutation = mutation
 
     def arm_runs_error_on_next_rerun(self) -> None:
-        self.runs_error_at = self.runs_get_count + 2
+        self.runs_error_at = self.runs_get_count + 1
 
     def __call__(self, method, url, **kwargs):
         path = url.removeprefix(ENDPOINT)
@@ -143,7 +143,7 @@ def test_target_evicted_while_original_selection_remains_warns_and_keeps_origina
     _click_locate(app)
 
     assert not app.exception and not app.error
-    assert fake.runs_get_count == base_runs_gets + 2
+    assert fake.runs_get_count == base_runs_gets + 1
     assert _current_run_box(app).value == RUN_A
     rendered = _all_text(app)
     assert LOCATE_UNAVAILABLE_WARNING in rendered
@@ -210,7 +210,7 @@ def test_normal_locate_selects_target_once_and_clears_evidence(monkeypatch):
     _click_locate(app)
 
     assert not app.exception and not app.error
-    assert fake.runs_get_count == base_runs_gets + 2
+    assert fake.runs_get_count == base_runs_gets + 1
     assert _current_run_box(app).value == RUN_B
     rendered = _all_text(app)
     assert "乙报告正文" in rendered
