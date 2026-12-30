@@ -11,6 +11,8 @@ overview is a fresh business submission rather than a resume.
 
 from __future__ import annotations
 
+import copy
+
 from fastapi.testclient import TestClient
 import httpx
 import pytest
@@ -211,6 +213,14 @@ def test_apptest_recover_inventory_requery_and_recompare(harness):
     assert PARTIAL_CURRENT_COMPARISON in _all_text(app)
     assert "差额（后日−前日）" not in _all_text(app)
 
+    # Snapshot the first two reports before round 3 so later checks can prove
+    # neither report was rewritten in place.
+    runs_before_third = _runs(harness, thread_id)
+    before_by_id = {row["run_id"]: row for row in runs_before_third}
+    assert set(before_by_id) == {first_run, partial_run}
+    saved_first_report = copy.deepcopy(before_by_id[first_run]["report"])
+    saved_partial_report = copy.deepcopy(before_by_id[partial_run]["report"])
+
     # Round 3: restore the synthetic inventory and submit the same business
     # parameters again; this must create a fresh run, not a resume.
     harness.tools.inventory_timeout = False
@@ -255,10 +265,31 @@ def test_apptest_recover_inventory_requery_and_recompare(harness):
     assert third_report["status"] == "completed"
     assert third_report["missing_tools"] == []
     assert third_report["reused_results"] == 0
-    assert all(
-        step["status"] == "failed" and step["code"] == "inventory_timeout"
-        for step in partial_report["audit"]
+    assert first_report == saved_first_report
+    assert partial_report == saved_partial_report
+    saved_third_report = copy.deepcopy(third_report)
+
+    # Round 2 must have exactly two failed inventory attempts and no successful
+    # inventory evidence; an empty audit list must not pass vacuously.
+    inventory_audits = [
+        step for step in partial_report["audit"]
         if step["tool"] == "inventory_status"
+    ]
+    assert len(inventory_audits) == 2
+    assert [
+        (step["attempt"], step["status"], step["code"])
+        for step in inventory_audits
+    ] == [
+        (1, "failed", "inventory_timeout"),
+        (2, "failed", "inventory_timeout"),
+    ]
+    assert not [
+        item for item in partial_report["evidence"]
+        if item["source_type"] == "api"
+    ]
+    assert not any(
+        item.get("endpoint") == "/inventory/C300"
+        for item in partial_report["evidence"]
     )
 
     first_ids, first_keys = _evidence_bindings(first_report)
@@ -316,6 +347,17 @@ def test_apptest_recover_inventory_requery_and_recompare(harness):
     assert PARTIAL_OTHER_COMPARISON in _all_text(app)
     assert "差额（后日−前日）" not in _all_text(app)
 
+    # Re-select the first round to restore a valid comparison before loading
+    # memory; loading memory must not clear it.
+    _comparison_box(app).select(first_run).run()
+    assert not app.exception and not app.error
+    assert _comparison_box(app).value == first_run
+    restored_text = _all_text(app)
+    assert DIFFERENCE_CAPTION in restored_text
+    assert "订单笔数 0 笔" in restored_text
+    assert "件数 +3 件" in restored_text
+    assert "金额 ¥180.00" in restored_text
+
     # Only business submissions may produce execution increments.
     baseline = _work_snapshot(harness)
     assert baseline == {
@@ -332,6 +374,15 @@ def test_apptest_recover_inventory_requery_and_recompare(harness):
     assert _work_snapshot(harness) == baseline
     assert _memory_api(harness, thread_id) == memory_before
     assert _runs(harness, thread_id) == runs_after_third
+
+    # Loading memory must leave the comparison selection and difference intact
+    # until the user explicitly navigates away.
+    assert _comparison_box(app).value == first_run
+    loaded_text = _all_text(app)
+    assert DIFFERENCE_CAPTION in loaded_text
+    assert "订单笔数 0 笔" in loaded_text
+    assert "件数 +3 件" in loaded_text
+    assert "金额 ¥180.00" in loaded_text
 
     # The history panel keeps every run, including the completed overview.
     completed_card = _card(
@@ -377,7 +428,7 @@ def test_apptest_recover_inventory_requery_and_recompare(harness):
     assert _comparison_box(app).value is None
     for stale in (
         FORWARD_CAPTION, EARLIER_CAPTION, LATER_CAPTION, DIFFERENCE_CAPTION,
-        "差额（后日−前日）",
+        "差额（后日−前日）", "订单笔数 0 笔", "件数 +3 件", "金额 ¥180.00",
     ):
         assert stale not in returned_text
     # Historical memory cards remain visible while current evidence is partial.
@@ -409,7 +460,12 @@ def test_apptest_recover_inventory_requery_and_recompare(harness):
     assert FORWARD_CAPTION in _all_text(app)
     assert _comparison_box(app).value == first_run
     assert _work_snapshot(harness) == baseline
-    assert _runs(harness, thread_id) == runs_after_third
+    runs_after_revisit = _runs(harness, thread_id)
+    assert runs_after_revisit == runs_after_third
+    revisit_by_id = {row["run_id"]: row for row in runs_after_revisit}
+    assert revisit_by_id[first_run]["report"] == saved_first_report
+    assert revisit_by_id[partial_run]["report"] == saved_partial_report
+    assert revisit_by_id[third_run]["report"] == saved_third_report
     assert _memory_api(harness, thread_id) == memory_before
     assert len(harness.requests("GET", "/agent/memories")) == 1
     assert not harness.requests("POST", "/agent/tasks")
