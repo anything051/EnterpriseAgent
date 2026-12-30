@@ -188,7 +188,13 @@ MEMORY_LOCATE_UNAVAILABLE_WARNING = (
 MEMORY_LOCATE_BINDING_UNVERIFIED_CAPTION = "来源运行归属无法核实，未提供定位入口。"
 MEMORY_PREVIEW_STATE_KEY = "enterprise_memory_preview"
 MEMORY_PREVIEW_GUARD_KEY = "enterprise_memory_preview_guard"
+MEMORY_PREVIEW_PRESET_KEY = "enterprise_memory_preview_preset"
 MEMORY_PREVIEW_QUERY = "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
+MEMORY_PREVIEW_INVENTORY_QUERY = "请核对华东仓库 A100 的安全库存和补货周期是什么？"
+MEMORY_PREVIEW_PRESETS = {
+    "默认示例问题": MEMORY_PREVIEW_QUERY,
+    "库存补货问题": MEMORY_PREVIEW_INVENTORY_QUERY,
+}
 MEMORY_PREVIEW_LIMIT = 8
 MEMORY_PREVIEW_BUTTON = "预览示例问题的记忆召回"
 PENDING_SUBMIT_KEY = "enterprise_pending_submit"
@@ -796,10 +802,14 @@ def _memory_preview_validity_fields(item: dict) -> tuple:
 
 def _memory_preview_rows(context_payload, loaded_payload, sections,
                          current_thread: str | None,
-                         *, now: datetime | None = None) -> list[dict] | None:
+                         *, now: datetime | None = None,
+                         query: str | None = None) -> list[dict] | None:
     if not isinstance(context_payload, dict):
         return None
-    if context_payload.get("query") != MEMORY_PREVIEW_QUERY:
+    expected_query = MEMORY_PREVIEW_QUERY if query is None else query
+    if expected_query not in MEMORY_PREVIEW_PRESETS.values():
+        return None
+    if context_payload.get("query") != expected_query:
         return None
     raw_items = context_payload.get("items")
     if not isinstance(raw_items, list):
@@ -2715,13 +2725,15 @@ def _memory_state_matches(state, identity: str, thread: str | None) -> bool:
 
 
 def _memory_preview_state_matches(state, identity: str, thread: str | None,
-                                  role: str = "") -> bool:
+                                  role: str = "",
+                                  query: str = MEMORY_PREVIEW_QUERY) -> bool:
     return (
         role == "analyst"
         and isinstance(state, dict)
         and state.get("identity") == identity
         and state.get("role") == role
         and state.get("thread") == thread
+        and state.get("query") == query
         and state.get("loaded") is True
     )
 
@@ -2759,11 +2771,13 @@ def _load_memory(token: str, identity: str, thread: str | None) -> dict:
 
 
 def _load_memory_preview(token: str, identity: str, thread: str | None,
-                         role: str = "") -> dict | None:
+                         role: str = "",
+                         query: str = MEMORY_PREVIEW_QUERY) -> dict | None:
     st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
     guard = st.session_state.get(MEMORY_PREVIEW_GUARD_KEY)
     if (
         role != "analyst"
+        or query not in MEMORY_PREVIEW_PRESETS.values()
         or guard != {"identity": identity, "role": role, "thread": thread}
         or not _memory_state_matches(st.session_state.get(MEMORY_STATE_KEY), identity, thread)
     ):
@@ -2772,6 +2786,7 @@ def _load_memory_preview(token: str, identity: str, thread: str | None,
         "identity": identity,
         "role": role,
         "thread": thread,
+        "query": query,
         "loaded": True,
         "payload": None,
         "error": None,
@@ -2781,7 +2796,7 @@ def _load_memory_preview(token: str, identity: str, thread: str | None,
         st.session_state[MEMORY_PREVIEW_STATE_KEY] = state
         return state
     params = {
-        "query": MEMORY_PREVIEW_QUERY,
+        "query": query,
         "thread_id": thread,
         "limit": MEMORY_PREVIEW_LIMIT,
     }
@@ -2799,7 +2814,8 @@ def _load_memory_preview(token: str, identity: str, thread: str | None,
 
 
 def _show_memory_preview(preview: dict, loaded_payload, sections,
-                         thread: str) -> dict[tuple[str, int], list[int]]:
+                         thread: str,
+                         query: str = MEMORY_PREVIEW_QUERY) -> dict[tuple[str, int], list[int]]:
     error = preview.get("error")
     if error:
         if "未启用" in error:
@@ -2807,7 +2823,9 @@ def _show_memory_preview(preview: dict, loaded_payload, sections,
         else:
             st.warning(error)
         return {}
-    rows = _memory_preview_rows(preview.get("payload"), loaded_payload, sections, thread)
+    rows = _memory_preview_rows(
+        preview.get("payload"), loaded_payload, sections, thread, query=query,
+    )
     if rows is None:
         st.caption("召回预览数据未知。")
         return {}
@@ -2819,6 +2837,11 @@ def _show_memory_preview(preview: dict, loaded_payload, sections,
         "未关联仅表示未与当前已加载列表严格对应，不等于未召回，"
         "也不代表进入历史载荷或模型采纳。"
     )
+    if len(rows) >= MEMORY_PREVIEW_LIMIT:
+        st.caption(
+            f"本次返回已达到 limit={MEMORY_PREVIEW_LIMIT} 条上限；"
+            "仅凭返回条数无法确认是否发生截断。"
+        )
     if not rows:
         st.caption("本次示例问题未召回记忆。")
         return {}
@@ -2902,19 +2925,32 @@ def show_memory(
     preview_links: dict[tuple[str, int], list[int]] = {}
     if _nonempty_str(thread) and role == "analyst":
         st.markdown("**示例问题记忆召回预览**")
-        st.caption(f"示例问题：{MEMORY_PREVIEW_QUERY}")
+        preset_labels = list(MEMORY_PREVIEW_PRESETS)
+        selected_preset = st.selectbox(
+            "示例问题预设", options=preset_labels, key=MEMORY_PREVIEW_PRESET_KEY,
+        )
+        if selected_preset not in MEMORY_PREVIEW_PRESETS:
+            selected_preset = preset_labels[0]
+        selected_query = MEMORY_PREVIEW_PRESETS[selected_preset]
+        st.caption(f"示例问题：{selected_query}")
         st.caption(
             "仅演示示例问题的记忆召回，不代表本次任务实际载荷或模型采纳；"
             "不写入，也不触发模型或业务执行。"
         )
         preview = st.session_state.get(MEMORY_PREVIEW_STATE_KEY)
-        if not _memory_preview_state_matches(preview, identity, thread, role):
+        if not _memory_preview_state_matches(
+            preview, identity, thread, role, selected_query,
+        ):
             st.session_state.pop(MEMORY_PREVIEW_STATE_KEY, None)
             preview = None
         if st.button(MEMORY_PREVIEW_BUTTON, key="memory-preview"):
-            preview = _load_memory_preview(token, identity, thread, role)
+            preview = _load_memory_preview(
+                token, identity, thread, role, selected_query,
+            )
         if preview is not None:
-            preview_links = _show_memory_preview(preview, payload, sections, thread)
+            preview_links = _show_memory_preview(
+                preview, payload, sections, thread, selected_query,
+            )
     for tier in ("working", "episodic", "semantic"):
         label = MEMORY_TIERS[tier]
         section = sections[tier]
