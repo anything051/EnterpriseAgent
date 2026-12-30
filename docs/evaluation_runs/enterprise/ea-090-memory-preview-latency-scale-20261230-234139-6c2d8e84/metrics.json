@@ -1,0 +1,277 @@
+{
+  "schema": "ea-090-memory-preview-latency-scale-v1",
+  "protocol_version": "ea-090-memory-preview-latency-scale-v1",
+  "run_id": "ea-090-memory-preview-latency-scale-20261230-234139-6c2d8e84",
+  "created_at": "2026-12-30T23:41:40.017762+00:00",
+  "base_short_sha": "afbe2687",
+  "branch": "sol/ea-090-memory-preview-latency-scale",
+  "output": "docs/evaluation_runs/enterprise/ea-090-memory-preview-latency-scale-20261230-234139-6c2d8e84",
+  "validation": {
+    "tiers": {
+      "small": {
+        "default": {
+          "status_code": 200,
+          "query_echo_ok": true,
+          "candidate_counts": {
+            "working": 0,
+            "episodic": 17,
+            "semantic": 17
+          },
+          "candidate_total": 34,
+          "selection_limit": 8,
+          "selected_count": 8,
+          "order_matches_expected": true,
+          "order_length": 8
+        },
+        "inventory": {
+          "status_code": 200,
+          "query_echo_ok": true,
+          "candidate_counts": {
+            "working": 0,
+            "episodic": 17,
+            "semantic": 17
+          },
+          "candidate_total": 34,
+          "selection_limit": 8,
+          "selected_count": 8,
+          "order_matches_expected": true,
+          "order_length": 8
+        }
+      },
+      "large": {
+        "default": {
+          "status_code": 200,
+          "query_echo_ok": true,
+          "candidate_counts": {
+            "working": 0,
+            "episodic": 217,
+            "semantic": 217
+          },
+          "candidate_total": 434,
+          "selection_limit": 8,
+          "selected_count": 8,
+          "order_matches_expected": true,
+          "order_length": 8
+        },
+        "inventory": {
+          "status_code": 200,
+          "query_echo_ok": true,
+          "candidate_counts": {
+            "working": 0,
+            "episodic": 217,
+            "semantic": 217
+          },
+          "candidate_total": 434,
+          "selection_limit": 8,
+          "selected_count": 8,
+          "order_matches_expected": true,
+          "order_length": 8
+        }
+      }
+    },
+    "candidate_growth": {
+      "default": {
+        "working": 0,
+        "episodic": 200,
+        "semantic": 200
+      },
+      "inventory": {
+        "working": 0,
+        "episodic": 200,
+        "semantic": 200
+      }
+    },
+    "order_identical_across_tiers": {
+      "default": true,
+      "inventory": true
+    },
+    "expected_order_match": {
+      "small_default": true,
+      "small_inventory": true,
+      "large_default": true,
+      "large_inventory": true
+    },
+    "seeded_writes": {
+      "small": 17,
+      "large": 217
+    },
+    "extra_records": {
+      "count": 200,
+      "extra_nonzero_query_scores": 0
+    }
+  },
+  "groups": {
+    "small_default": {
+      "group": "small_default",
+      "tier": "small",
+      "preset": "default",
+      "label": "small/默认示例问题",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 1.35,
+        "p95": 1.39,
+        "min": 1.32,
+        "max": 1.4
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "contract_ok": 30,
+      "contract_failed": 0,
+      "status_counts": {
+        "200": 30
+      },
+      "checks": {
+        "query_echo_ok": 30,
+        "within_limit_ok": 30,
+        "order_ok": 30
+      },
+      "item_count": {
+        "min": 8,
+        "max": 8
+      }
+    },
+    "small_inventory": {
+      "group": "small_inventory",
+      "tier": "small",
+      "preset": "inventory",
+      "label": "small/库存补货问题",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 1.25,
+        "p95": 1.3,
+        "min": 1.21,
+        "max": 1.3
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "contract_ok": 30,
+      "contract_failed": 0,
+      "status_counts": {
+        "200": 30
+      },
+      "checks": {
+        "query_echo_ok": 30,
+        "within_limit_ok": 30,
+        "order_ok": 30
+      },
+      "item_count": {
+        "min": 8,
+        "max": 8
+      }
+    },
+    "large_default": {
+      "group": "large_default",
+      "tier": "large",
+      "preset": "default",
+      "label": "large/默认示例问题",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 5.9,
+        "p95": 5.98,
+        "min": 5.85,
+        "max": 5.98
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "contract_ok": 30,
+      "contract_failed": 0,
+      "status_counts": {
+        "200": 30
+      },
+      "checks": {
+        "query_echo_ok": 30,
+        "within_limit_ok": 30,
+        "order_ok": 30
+      },
+      "item_count": {
+        "min": 8,
+        "max": 8
+      }
+    },
+    "large_inventory": {
+      "group": "large_inventory",
+      "tier": "large",
+      "preset": "inventory",
+      "label": "large/库存补货问题",
+      "attempts": 30,
+      "total": 30,
+      "n": 30,
+      "valid": 30,
+      "excluded": 0,
+      "failure_rate": 0.0,
+      "exclusion_reasons": {},
+      "duration_ms": {
+        "n": 30,
+        "p50": 5.14,
+        "p95": 5.19,
+        "min": 5.09,
+        "max": 5.21
+      },
+      "measurement_ok": 30,
+      "measurement_failed": 0,
+      "contract_ok": 30,
+      "contract_failed": 0,
+      "status_counts": {
+        "200": 30
+      },
+      "checks": {
+        "query_echo_ok": 30,
+        "within_limit_ok": 30,
+        "order_ok": 30
+      },
+      "item_count": {
+        "min": 8,
+        "max": 8
+      }
+    }
+  },
+  "warmup": {
+    "small_default": {
+      "attempts": 3,
+      "valid": 3,
+      "excluded": 0,
+      "failure_reasons": {}
+    },
+    "small_inventory": {
+      "attempts": 3,
+      "valid": 3,
+      "excluded": 0,
+      "failure_reasons": {}
+    },
+    "large_default": {
+      "attempts": 3,
+      "valid": 3,
+      "excluded": 0,
+      "failure_reasons": {}
+    },
+    "large_inventory": {
+      "attempts": 3,
+      "valid": 3,
+      "excluded": 0,
+      "failure_reasons": {}
+    }
+  },
+  "failures": [],
+  "failure_count": 0
+}

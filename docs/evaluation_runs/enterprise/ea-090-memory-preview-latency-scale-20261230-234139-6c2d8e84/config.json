@@ -1,0 +1,100 @@
+{
+  "protocol_version": "ea-090-memory-preview-latency-scale-v1",
+  "run_id": "ea-090-memory-preview-latency-scale-20261230-234139-6c2d8e84",
+  "created_at": "2026-12-30T23:41:40.017762+00:00",
+  "base_short_sha": "afbe2687",
+  "branch": "sol/ea-090-memory-preview-latency-scale",
+  "scope": "offline in-process TestClient timing of GET /agent/memories/context limit=8 for the two fixed EA-088 preview presets on independent small and large temporary SQLite memory stores seeded from the EA-089 synthetic facts; large adds 200 fixed same-owner active memories with no query overlap; candidate counts come from the live selection input; no product change, no existing archive change, no token or identifier in the archive, no network, no model, no holdout",
+  "groups": {
+    "small_default": {
+      "group": "small_default",
+      "tier": "small",
+      "preset": "default",
+      "label": "small/默认示例问题",
+      "query": "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
+    },
+    "small_inventory": {
+      "group": "small_inventory",
+      "tier": "small",
+      "preset": "inventory",
+      "label": "small/库存补货问题",
+      "query": "请核对华东仓库 A100 的安全库存和补货周期是什么？"
+    },
+    "large_default": {
+      "group": "large_default",
+      "tier": "large",
+      "preset": "default",
+      "label": "large/默认示例问题",
+      "query": "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
+    },
+    "large_inventory": {
+      "group": "large_inventory",
+      "tier": "large",
+      "preset": "inventory",
+      "label": "large/库存补货问题",
+      "query": "请核对华东仓库 A100 的安全库存和补货周期是什么？"
+    }
+  },
+  "tiers": {
+    "small": {
+      "base_seed_records": 17,
+      "extra_records": 0
+    },
+    "large": {
+      "base_seed_records": 17,
+      "extra_records": 200
+    }
+  },
+  "measurement": {
+    "clock": "time.perf_counter_ns (monotonic)",
+    "unit": "milliseconds",
+    "start": "immediately before the in-process TestClient GET /agent/memories/context call",
+    "end": "immediately after that TestClient GET returns the response object",
+    "timed_window": "monotonic clock reads wrap only the in-process TestClient GET /agent/memories/context?query=<preset>&thread_id=<thread>&limit=8 read through response return",
+    "preparation_excluded": [
+      "temporary SQLite store creation and EA-089/extra seed writes",
+      "pre-measurement candidate-count and selected-order validation",
+      "per-group warmup requests",
+      "per-sample response JSON decoding and contract validation",
+      "archive writing"
+    ],
+    "samples_per_group": 30,
+    "warmup_per_group": 3,
+    "warmup_included_in_stats": false,
+    "order": "balanced rotation across the four (tier, preset) groups; each round rotates the starting group",
+    "attempt_policy": "fixed attempts per group; invalid samples stay in the failure denominator",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "validity_definition": "valid = measurement_ok and contract_ok; exception, non-200 status or invalid duration are measurement failures; query echo, limit or selected-order mismatches are contract failures; invalid samples stay in the per-group denominator",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "sqlite": "3.50.4",
+    "fastapi": "0.165.0",
+    "httpx": "0.28.1",
+    "langgraph": "1.2.23",
+    "streamlit": "1.67.0",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none",
+    "database": "independent temporary SQLite store per tier (small/large)",
+    "transport": "in-process FastAPI TestClient",
+    "model": "none (memory read path only; no planner or tool calls)",
+    "base_short_sha": "afbe2687"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/memory_preview_latency_scale.py --samples 30 --warmup 3",
+  "output": "docs/evaluation_runs/enterprise/ea-090-memory-preview-latency-scale-20261230-234139-6c2d8e84"
+}
