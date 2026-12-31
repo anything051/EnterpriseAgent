@@ -1,0 +1,109 @@
+{
+  "protocol_version": "ea-091-memory-selector-query-terms-v1",
+  "run_id": "ea-091-memory-selector-query-terms-20261231-014811-12a75c9f",
+  "created_at": "2026-12-31T01:48:13.106788+00:00",
+  "base_short_sha": "26fe2b45",
+  "branch": "sol/ea-091-memory-selector-query-terms",
+  "scope": "paired offline in-process TestClient timing of GET /agent/memories/context limit=8 for the two fixed EA-088 preview presets on independent small (34 candidates) and large (434 candidates) temporary SQLite memory stores seeded from the fixed EA-089 synthetic facts; large adds 200 fixed same-owner active memories with no query overlap; compares the pre-EA-091 per-candidate query tokenization selector (before) with the EA-091 once-per-selection query tokenization selector (after) in adjacent pairs; no existing archive change, no token or identifier in the archive",
+  "variants": {
+    "before": "legacy select_relevant_memories: calls relevance_score per candidate, so query terms are tokenized once per candidate",
+    "after": "EA-091 select_relevant_memories: tokenizes query terms once per selection and reuses them for every candidate"
+  },
+  "groups": {
+    "small_default": {
+      "group": "small_default",
+      "tier": "small",
+      "preset": "default",
+      "label": "small/默认示例问题",
+      "query": "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
+    },
+    "small_inventory": {
+      "group": "small_inventory",
+      "tier": "small",
+      "preset": "inventory",
+      "label": "small/库存补货问题",
+      "query": "请核对华东仓库 A100 的安全库存和补货周期是什么？"
+    },
+    "large_default": {
+      "group": "large_default",
+      "tier": "large",
+      "preset": "default",
+      "label": "large/默认示例问题",
+      "query": "请核对仓库盘点差异登记时限、值班负责人、A100 安全库存与回答风格偏好。"
+    },
+    "large_inventory": {
+      "group": "large_inventory",
+      "tier": "large",
+      "preset": "inventory",
+      "label": "large/库存补货问题",
+      "query": "请核对华东仓库 A100 的安全库存和补货周期是什么？"
+    }
+  },
+  "tiers": {
+    "small": {
+      "base_seed_records": 17,
+      "extra_records": 0
+    },
+    "large": {
+      "base_seed_records": 17,
+      "extra_records": 200
+    }
+  },
+  "measurement": {
+    "clock": "time.perf_counter_ns (monotonic)",
+    "unit": "milliseconds",
+    "start": "immediately before the in-process TestClient GET /agent/memories/context call",
+    "end": "immediately after that TestClient GET returns the response object",
+    "timed_window": "monotonic clock reads wrap only the in-process TestClient GET /agent/memories/context?query=<preset>&thread_id=<thread>&limit=8 read through response return; selector monkeypatch is applied before the start read and restored after the end read",
+    "preparation_excluded": [
+      "temporary SQLite store creation and EA-089/extra seed writes",
+      "pre-measurement candidate-count and selected-order validation for both variants",
+      "per-group warmup requests",
+      "per-sample response JSON decoding and contract validation",
+      "archive writing"
+    ],
+    "samples_per_group_per_variant": 30,
+    "warmup_per_group_per_variant": 3,
+    "warmup_included_in_stats": false,
+    "order": "per-group separate warmup; timed samples run adjacent before/after pairs within each round, alternating pair order across rounds and rotating the starting group each round",
+    "attempt_policy": "fixed attempts per group per variant; invalid samples stay in the failure denominator and are excluded from quantiles",
+    "duration_rounding": "per-sample duration_ms rounded to 6 decimals; metrics rounded to 2 decimals",
+    "quantile_algorithm": {
+      "p50": "statistics.median; even n averages the two middle values; rounded to 2 decimals",
+      "p95": "nearest-rank: sorted[ceil(0.95 * n) - 1]; rounded to 2 decimals",
+      "empty": "null"
+    },
+    "paired_delta": "per round, after duration_ms minus before duration_ms for pairs where both samples are valid; deltas are summarized with the same P50/P95 algorithms; raw samples in samples.jsonl are sufficient to recompute",
+    "validity_definition": "valid = measurement_ok and contract_ok; exception, non-200 status or invalid duration are measurement failures; invalid JSON, malformed payload (items not a list, item not an object, missing content), query echo, limit or selected-order mismatches are contract failures; selected order is judged against fixed EA-089 EXPECTED_ORDERS, never the small-tier observed order; candidate counts are validated per variant against fixed expected counts",
+    "baseline_source": "in-run paired legacy selector (per-candidate relevance_score query tokenization); fixed EA-089 EXPECTED_ORDERS for order validation",
+    "seed_source": "scripts/memory_preview_latency_scale.py (EA-090F, protocol ea-090-memory-preview-latency-scale-v1) seed/control helpers reused read-only for the fixed EA-089/EA-088 presets; EA-090 timing numbers are not used as a baseline",
+    "no_machine_duration_threshold": true,
+    "no_online_extrapolation": true
+  },
+  "environment": {
+    "python": "3.11.15",
+    "implementation": "CPython",
+    "platform": "macOS-27.3.1-arm64-arm-64bit",
+    "sqlite": "3.50.4",
+    "fastapi": "0.165.0",
+    "httpx": "0.28.1",
+    "langgraph": "1.2.23",
+    "streamlit": "1.67.0",
+    "pytest": "9.2.0",
+    "install": "UV_CACHE_DIR=/tmp/uv-cache-full uv sync --locked --offline --extra agent",
+    "network": false,
+    "browser": "none",
+    "database": "independent temporary SQLite store per tier (small/large)",
+    "transport": "in-process FastAPI TestClient",
+    "model": "none (memory read path only; no planner or tool calls)",
+    "base_short_sha": "26fe2b45",
+    "protocol_version": "ea-091-memory-selector-query-terms-v1",
+    "seed_source": "scripts/memory_preview_latency_scale.py (EA-090F, protocol ea-090-memory-preview-latency-scale-v1) seed/control helpers reused read-only for the fixed EA-089/EA-088 presets; EA-090 timing numbers are not used as a baseline"
+  },
+  "reproduce_parameters": {
+    "samples": 30,
+    "warmup": 3
+  },
+  "reproduce_command": "UV_CACHE_DIR=/tmp/uv-cache-full uv run --offline --locked --extra agent python scripts/memory_selector_query_terms.py --samples 30 --warmup 3",
+  "output": "docs/evaluation_runs/enterprise/ea-091-memory-selector-query-terms-20261231-014811-12a75c9f"
+}

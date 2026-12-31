@@ -64,12 +64,11 @@ def _record_text(record: MemoryItem | dict) -> str:
     return str(record)
 
 
-def relevance_score(query: str, record: MemoryItem | dict) -> float:
-    if not query or not query.strip():
+def _score_with_query_terms(query_terms: set[str], record: MemoryItem | dict) -> float:
+    if not query_terms:
         return 0.0
-    query_terms = _terms(query)
     record_terms = _terms(_record_text(record))
-    if not query_terms or not record_terms:
+    if not record_terms:
         return 0.0
     shared = query_terms & record_terms
     if not shared:
@@ -83,12 +82,19 @@ def relevance_score(query: str, record: MemoryItem | dict) -> float:
     return round(score, 4)
 
 
+def relevance_score(query: str, record: MemoryItem | dict) -> float:
+    if not query or not query.strip():
+        return 0.0
+    return _score_with_query_terms(_terms(query), record)
+
+
 def select_relevant_memories(records: Iterable[MemoryItem | dict], query: str, limit: int = 5) -> list:
     if not query or not query.strip() or limit <= 0:
         return []
+    query_terms = _terms(query)
     scored = []
     for record in records:
-        score = relevance_score(query, record)
+        score = _score_with_query_terms(query_terms, record)
         if score < MIN_RELEVANCE:
             continue
         if isinstance(record, MemoryItem):

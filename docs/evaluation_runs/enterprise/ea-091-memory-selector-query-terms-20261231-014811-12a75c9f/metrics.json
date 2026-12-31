@@ -1,0 +1,765 @@
+{
+  "schema": "ea-091-memory-selector-query-terms-v1",
+  "protocol_version": "ea-091-memory-selector-query-terms-v1",
+  "run_id": "ea-091-memory-selector-query-terms-20261231-014811-12a75c9f",
+  "created_at": "2026-12-31T01:48:13.106788+00:00",
+  "base_short_sha": "26fe2b45",
+  "branch": "sol/ea-091-memory-selector-query-terms",
+  "output": "docs/evaluation_runs/enterprise/ea-091-memory-selector-query-terms-20261231-014811-12a75c9f",
+  "validation": {
+    "baseline_source": "in-run paired legacy selector (per-candidate relevance_score query tokenization); fixed EA-089 EXPECTED_ORDERS for order validation",
+    "seed_source": "scripts/memory_preview_latency_scale.py (EA-090F, protocol ea-090-memory-preview-latency-scale-v1) seed/control helpers reused read-only for the fixed EA-089/EA-088 presets; EA-090 timing numbers are not used as a baseline",
+    "tiers": {
+      "small": {
+        "default": {
+          "before": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_total": 34,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "before"
+          },
+          "after": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_total": 34,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "after"
+          }
+        },
+        "inventory": {
+          "before": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_total": 34,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "before"
+          },
+          "after": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_total": 34,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 17,
+              "semantic": 17
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "after"
+          }
+        }
+      },
+      "large": {
+        "default": {
+          "before": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_total": 434,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "before"
+          },
+          "after": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_total": 434,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "after"
+          }
+        },
+        "inventory": {
+          "before": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_total": 434,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "before"
+          },
+          "after": {
+            "exception_type": null,
+            "status_code": 200,
+            "json_ok": true,
+            "structure_ok": true,
+            "structure_reason": null,
+            "query_echo_ok": true,
+            "candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_total": 434,
+            "selection_limit": 8,
+            "selected_count": 8,
+            "expected_candidate_counts": {
+              "working": 0,
+              "episodic": 217,
+              "semantic": 217
+            },
+            "candidate_counts_match": true,
+            "order_matches_expected": true,
+            "order_length": 8,
+            "control_ok": true,
+            "variant": "after"
+          }
+        }
+      }
+    },
+    "candidate_growth": {
+      "default_before": {
+        "working": 0,
+        "episodic": 200,
+        "semantic": 200
+      },
+      "default_after": {
+        "working": 0,
+        "episodic": 200,
+        "semantic": 200
+      },
+      "inventory_before": {
+        "working": 0,
+        "episodic": 200,
+        "semantic": 200
+      },
+      "inventory_after": {
+        "working": 0,
+        "episodic": 200,
+        "semantic": 200
+      }
+    },
+    "order_identical_across_tiers": {
+      "default_before": true,
+      "default_after": true,
+      "inventory_before": true,
+      "inventory_after": true
+    },
+    "order_identical_across_variants": {
+      "default": true,
+      "inventory": true
+    },
+    "expected_order_match": {
+      "small_default_before": true,
+      "small_default_after": true,
+      "small_inventory_before": true,
+      "small_inventory_after": true,
+      "large_default_before": true,
+      "large_default_after": true,
+      "large_inventory_before": true,
+      "large_inventory_after": true
+    },
+    "valid_control": true,
+    "invalid_controls": [],
+    "seeded_writes": {
+      "small": 17,
+      "large": 217
+    },
+    "extra_records": {
+      "count": 200,
+      "extra_nonzero_query_scores": 0
+    }
+  },
+  "groups": {
+    "small_default": {
+      "group": "small_default",
+      "tier": "small",
+      "preset": "default",
+      "label": "small/默认示例问题",
+      "variants": {
+        "before": {
+          "group": "small_default",
+          "tier": "small",
+          "preset": "default",
+          "variant": "before",
+          "label": "small/默认示例问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 1.34,
+            "p95": 1.39,
+            "min": 1.3,
+            "max": 1.39
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        },
+        "after": {
+          "group": "small_default",
+          "tier": "small",
+          "preset": "default",
+          "variant": "after",
+          "label": "small/默认示例问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 1.14,
+            "p95": 1.19,
+            "min": 1.1,
+            "max": 1.25
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        }
+      },
+      "paired": {
+        "group": "small_default",
+        "tier": "small",
+        "preset": "default",
+        "pairs_attempted": 30,
+        "pairs_both_valid": 30,
+        "before_duration_ms": {
+          "n": 30,
+          "p50": 1.34,
+          "p95": 1.39,
+          "min": 1.3,
+          "max": 1.39
+        },
+        "after_duration_ms": {
+          "n": 30,
+          "p50": 1.14,
+          "p95": 1.19,
+          "min": 1.1,
+          "max": 1.25
+        },
+        "delta_after_minus_before_ms": {
+          "n": 30,
+          "p50": -0.2,
+          "p95": -0.11,
+          "min": -0.27,
+          "max": -0.09
+        },
+        "p50_delta_ms": -0.2,
+        "p95_delta_ms": -0.2
+      }
+    },
+    "small_inventory": {
+      "group": "small_inventory",
+      "tier": "small",
+      "preset": "inventory",
+      "label": "small/库存补货问题",
+      "variants": {
+        "before": {
+          "group": "small_inventory",
+          "tier": "small",
+          "preset": "inventory",
+          "variant": "before",
+          "label": "small/库存补货问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 1.25,
+            "p95": 1.33,
+            "min": 1.22,
+            "max": 1.36
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        },
+        "after": {
+          "group": "small_inventory",
+          "tier": "small",
+          "preset": "inventory",
+          "variant": "after",
+          "label": "small/库存补货问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 1.11,
+            "p95": 1.16,
+            "min": 1.08,
+            "max": 1.17
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        }
+      },
+      "paired": {
+        "group": "small_inventory",
+        "tier": "small",
+        "preset": "inventory",
+        "pairs_attempted": 30,
+        "pairs_both_valid": 30,
+        "before_duration_ms": {
+          "n": 30,
+          "p50": 1.25,
+          "p95": 1.33,
+          "min": 1.22,
+          "max": 1.36
+        },
+        "after_duration_ms": {
+          "n": 30,
+          "p50": 1.11,
+          "p95": 1.16,
+          "min": 1.08,
+          "max": 1.17
+        },
+        "delta_after_minus_before_ms": {
+          "n": 30,
+          "p50": -0.14,
+          "p95": -0.08,
+          "min": -0.23,
+          "max": -0.08
+        },
+        "p50_delta_ms": -0.14,
+        "p95_delta_ms": -0.17
+      }
+    },
+    "large_default": {
+      "group": "large_default",
+      "tier": "large",
+      "preset": "default",
+      "label": "large/默认示例问题",
+      "variants": {
+        "before": {
+          "group": "large_default",
+          "tier": "large",
+          "preset": "default",
+          "variant": "before",
+          "label": "large/默认示例问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 5.9,
+            "p95": 6.09,
+            "min": 5.8,
+            "max": 6.1
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        },
+        "after": {
+          "group": "large_default",
+          "tier": "large",
+          "preset": "default",
+          "variant": "after",
+          "label": "large/默认示例问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 3.42,
+            "p95": 3.59,
+            "min": 3.34,
+            "max": 26.59
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        }
+      },
+      "paired": {
+        "group": "large_default",
+        "tier": "large",
+        "preset": "default",
+        "pairs_attempted": 30,
+        "pairs_both_valid": 30,
+        "before_duration_ms": {
+          "n": 30,
+          "p50": 5.9,
+          "p95": 6.09,
+          "min": 5.8,
+          "max": 6.1
+        },
+        "after_duration_ms": {
+          "n": 30,
+          "p50": 3.42,
+          "p95": 3.59,
+          "min": 3.34,
+          "max": 26.59
+        },
+        "delta_after_minus_before_ms": {
+          "n": 30,
+          "p50": -2.5,
+          "p95": -2.32,
+          "min": -2.68,
+          "max": 20.49
+        },
+        "p50_delta_ms": -2.48,
+        "p95_delta_ms": -2.5
+      }
+    },
+    "large_inventory": {
+      "group": "large_inventory",
+      "tier": "large",
+      "preset": "inventory",
+      "label": "large/库存补货问题",
+      "variants": {
+        "before": {
+          "group": "large_inventory",
+          "tier": "large",
+          "preset": "inventory",
+          "variant": "before",
+          "label": "large/库存补货问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 5.09,
+            "p95": 5.25,
+            "min": 5.05,
+            "max": 5.29
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        },
+        "after": {
+          "group": "large_inventory",
+          "tier": "large",
+          "preset": "inventory",
+          "variant": "after",
+          "label": "large/库存补货问题",
+          "attempts": 30,
+          "total": 30,
+          "n": 30,
+          "valid": 30,
+          "excluded": 0,
+          "failure_rate": 0.0,
+          "exclusion_reasons": {},
+          "duration_ms": {
+            "n": 30,
+            "p50": 3.38,
+            "p95": 3.45,
+            "min": 3.35,
+            "max": 3.46
+          },
+          "measurement_ok": 30,
+          "measurement_failed": 0,
+          "contract_ok": 30,
+          "contract_failed": 0,
+          "status_counts": {
+            "200": 30
+          },
+          "checks": {
+            "query_echo_ok": 30,
+            "within_limit_ok": 30,
+            "order_ok": 30
+          },
+          "item_count": {
+            "min": 8,
+            "max": 8
+          }
+        }
+      },
+      "paired": {
+        "group": "large_inventory",
+        "tier": "large",
+        "preset": "inventory",
+        "pairs_attempted": 30,
+        "pairs_both_valid": 30,
+        "before_duration_ms": {
+          "n": 30,
+          "p50": 5.09,
+          "p95": 5.25,
+          "min": 5.05,
+          "max": 5.29
+        },
+        "after_duration_ms": {
+          "n": 30,
+          "p50": 3.38,
+          "p95": 3.45,
+          "min": 3.35,
+          "max": 3.46
+        },
+        "delta_after_minus_before_ms": {
+          "n": 30,
+          "p50": -1.72,
+          "p95": -1.65,
+          "min": -1.86,
+          "max": -1.64
+        },
+        "p50_delta_ms": -1.71,
+        "p95_delta_ms": -1.8
+      }
+    }
+  },
+  "warmup": {
+    "small_default": {
+      "attempts": 6,
+      "valid": 6,
+      "excluded": 0,
+      "failure_reasons": {}
+    },
+    "small_inventory": {
+      "attempts": 6,
+      "valid": 6,
+      "excluded": 0,
+      "failure_reasons": {}
+    },
+    "large_default": {
+      "attempts": 6,
+      "valid": 6,
+      "excluded": 0,
+      "failure_reasons": {}
+    },
+    "large_inventory": {
+      "attempts": 6,
+      "valid": 6,
+      "excluded": 0,
+      "failure_reasons": {}
+    }
+  },
+  "failures": [],
+  "failure_count": 0
+}
