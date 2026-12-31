@@ -741,3 +741,30 @@ def test_demo_describes_comparison_memory_replay():
     assert "未运行公开集或 holdout" in section
     assert "tests/unit/test_comparison_memory_replay.py" in section
     assert (ROOT / "tests/unit/test_comparison_memory_replay.py").exists()
+
+
+def test_demo_describes_inventory_requery_guidance():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "库存缺项只读重查提示（EA-097）")
+
+    assert "分析员同会话已选且唯一绑定的业务概览部分报告" in section
+    assert "库存为唯一缺项" in section
+    assert "审计中至少一次库存调用且全部为 `failed` + `inventory_timeout`" in section
+    assert "报告中无任何库存证据" in section
+    assert "报告未生成/已完成/拒绝/错绑" in section
+    assert "任务含未知字段、审计存在歧义、成功库存证据冲突、角色受限时均不显示" in section
+    assert "原任务白名单日期、区域与商品说明销售筛选" in section
+    assert "独立商品快照范围" in section
+    assert "先核对本会话已有记录避免重复" in section
+    assert "手动核对“分析任务”表单并点击“生成报告”新建运行，旧报告保留" in section
+    assert "不回显问题、运行/证据标识、原始参数或状态码" in section
+    assert "不自动填表、提交或恢复" in section
+    assert "不代表库存服务已恢复或发生故障、表单已回填或已有后续成功运行" in section
+    assert "修改表单或回查历史不串范围" in section
+    assert "选成功报告时提示消失，切回部分报告只解释该次运行" in section
+    assert "tests/unit/test_inventory_requery_guidance.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "库存缺项只读重查提示" in ui
+    assert "INVENTORY_REQUERY_NOTICE_TEMPLATE" in ui
+    assert (ROOT / "tests/unit/test_inventory_requery_guidance.py").exists()

@@ -233,6 +233,16 @@ CONTENT_HASH_DISCLAIMER = (
     "摘要校验仅核对业务数据与原始摘要的一致性；不能证明来源真实，"
     "不覆盖查询参数，也不替代严格契约与唯一绑定。"
 )
+INVENTORY_REQUERY_NOTICE_TEMPLATE = (
+    "库存缺项只读重查提示：该次业务概览仅缺少库存依据；"
+    "原任务范围为销售 {day} {region} 筛选（只筛选销售汇总）"
+    "与 {sku} 的独立商品快照（库存不随销售日期和区域筛选）。"
+    "如需重查，请先核对本会话已有记录，避免重复提交；"
+    "确需重新查询时，请手动核对“分析任务”表单中的销售日期、区域和商品，"
+    "再点击“生成报告”新建运行，旧报告保留。"
+    "本提示只读，不自动填表、提交或恢复；只说明该次运行的原任务范围，"
+    "不代表当前库存服务已恢复或发生故障，也不代表表单已回填或已有后续成功运行。"
+)
 
 
 class UIError(Exception):
@@ -1544,6 +1554,68 @@ def _overview_scope_notice(report: dict, task: dict | None = None) -> str | None
         f"库存为 {sku} 的独立商品快照（可用 {inventory_summary['可用量']}，"
         f"安全库存 {inventory_summary['安全库存']}）。"
         f"不能据销售汇总归因到 {sku}；低于安全库存本身不证明账实不符，也不触发盘点差异登记。"
+    )
+
+
+def _has_inventory_evidence(evidence: list) -> bool:
+    for item in evidence:
+        if not isinstance(item, dict):
+            return True
+        if item.get("source_type") == "api":
+            return True
+        endpoint = item.get("endpoint")
+        if isinstance(endpoint, str) and "inventory" in endpoint.lower():
+            return True
+        data = item.get("data")
+        if isinstance(data, dict) and _INVENTORY_DATA_KEYS.intersection(data):
+            return True
+    return False
+
+
+def _inventory_requery_notice(
+    report, task, *, role: str = "",
+) -> str | None:
+    if role != "analyst":
+        return None
+    if not isinstance(report, dict) or report.get("status") != "partial":
+        return None
+    missing_tools = report.get("missing_tools")
+    if (not isinstance(missing_tools, list) or len(missing_tools) != 1
+            or missing_tools[0] != "inventory_status"):
+        return None
+    if not isinstance(task, dict) or task.get("kind") != "overview":
+        return None
+    if set(task) - {"kind", "question", "day", "region", "sku"}:
+        return None
+    if not _valid_task_shape(task):
+        return None
+    day, region, sku = task.get("day"), task.get("region"), task.get("sku")
+    if (day not in BUSINESS_DAYS or region not in BUSINESS_REGIONS
+            or sku not in INVENTORY_SKUS):
+        return None
+    audit = report.get("audit")
+    if not isinstance(audit, list) or not audit:
+        return None
+    inventory_attempts = 0
+    for step in audit:
+        if not isinstance(step, dict) or not isinstance(step.get("tool"), str):
+            return None
+        if step["tool"] not in TOOL_NAMES or step.get("status") not in TOOL_STATUS_NAMES:
+            return None
+        if step["tool"] != "inventory_status":
+            continue
+        if step.get("status") != "failed" or step.get("code") != "inventory_timeout":
+            return None
+        if step.get("evidence_id") not in (None, ""):
+            return None
+        inventory_attempts += 1
+    if inventory_attempts < 1:
+        return None
+    evidence = report.get("evidence")
+    if not isinstance(evidence, list) or _has_inventory_evidence(evidence):
+        return None
+    return INVENTORY_REQUERY_NOTICE_TEMPLATE.format(
+        day=day, region=region, sku=sku,
     )
 
 
@@ -2902,7 +2974,7 @@ def _clear_retry_navigation_state() -> None:
 
 
 def show_report(token: str, result: dict, scope: str | None = None,
-                task: dict | None = None) -> None:
+                task: dict | None = None, role: str = "") -> None:
     st.subheader("业务报告")
     report = result if isinstance(result, dict) else {}
     status = str(report.get("status") or "")
@@ -2915,6 +2987,8 @@ def show_report(token: str, result: dict, scope: str | None = None,
     _show_missing_evidence(report, status)
     if scope_notice := _overview_scope_notice(report, task=task):
         st.caption(scope_notice)
+    if requery_notice := _inventory_requery_notice(report, task, role=role):
+        st.caption(requery_notice)
 
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""
@@ -3689,7 +3763,7 @@ def show_thread_runs(
         return
     show_report(
         token, chosen_run["report"], scope=f"{thread_id}:{chosen}",
-        task=chosen_run.get("task"),
+        task=chosen_run.get("task"), role=role,
     )
     if role == "analyst" and identity:
         show_sales_comparison(identity, thread_id, chosen, runs)
