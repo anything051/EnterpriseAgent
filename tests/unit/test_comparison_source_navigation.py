@@ -57,6 +57,13 @@ def _key_hash(run_id: str, report_id: str | None = None, thread_id: str = THREAD
     return sha256(f"{thread_id}:{run_id}|{report_id}".encode()).hexdigest()[:16]
 
 
+def _visible_thread_id(app) -> str:
+    boxes = [box for box in app.selectbox if box.label == "当前会话"]
+    if boxes and isinstance(boxes[0].value, str) and boxes[0].value:
+        return boxes[0].value
+    return THREAD
+
+
 def _positioned_sales_run(
     run_id: str, *, day: str, region: str, order_count: int, units: int,
     revenue_cents: int, filler_calls: int = 0, sales_section_index: int = 0,
@@ -103,12 +110,25 @@ def _assert_no_stale_focus(app, target_run_id: str, *, thread_id: str = THREAD) 
     assert not [
         key for key in keys
         if key.startswith((
-            "source-", "trace-call-", "section-focus-", "trace-nav-",
-            "sales-source-nav-",
+            "source-", "section-focus-", "trace-nav-", "sales-source-nav-",
         ))
     ]
     assert app.session_state.get(workbench_ui.SALES_COMPARISON_SELECTION_KEY) is None
-    assert f"trace-call-{_key_hash(target_run_id, thread_id=thread_id)}" not in app.session_state
+    trace_keys = [key for key in keys if key.startswith("trace-call-")]
+    call_boxes = [box for box in app.selectbox if box.label == "查看单次调用依据"]
+    if not call_boxes:
+        assert trace_keys == []
+        return
+    assert len(call_boxes) == 1
+    visible_run_id = _current_run_value(app)
+    assert isinstance(visible_run_id, str) and visible_run_id
+    visible_thread_id = _visible_thread_id(app)
+    expected_key = f"trace-call-{_key_hash(visible_run_id, thread_id=visible_thread_id)}"
+    assert trace_keys == [expected_key]
+    assert app.session_state.get(expected_key) == 0
+    assert call_boxes[0].value == 0
+    if target_run_id != visible_run_id or thread_id != visible_thread_id:
+        assert f"trace-call-{_key_hash(target_run_id, thread_id=thread_id)}" not in app.session_state
 
 
 def _invalid_warnings(app) -> list[str]:
@@ -481,20 +501,41 @@ def test_current_record_eviction_before_click_does_not_select_neighbor(monkeypat
 
 
 def test_other_side_eviction_before_actual_current_side_click_invalidates(monkeypatch):
-    runs = _seed_runs()
-    fake = FakeWorkbenchAPI(
-        threads_enabled=True,
-        runs={THREAD: [runs["run-east-0601"], runs["run-east-0602"]]},
+    earlier = _positioned_sales_run(
+        "run-early-positioned",
+        day="2026-06-01", region="华东",
+        order_count=2, units=12, revenue_cents=145000,
+        filler_calls=1, sales_section_index=0,
     )
+    later = _positioned_sales_run(
+        "run-later-positioned",
+        day="2026-06-02", region="华东",
+        order_count=1, units=4, revenue_cents=60000,
+        filler_calls=2, sales_section_index=1,
+    )
+    fake = FakeWorkbenchAPI(threads_enabled=True, runs={THREAD: [later, earlier]})
     app = _open_analyst(monkeypatch, fake)
-    _click_button(app, "定位对应调用")
-    _click_button(app, "定位对应章节")
-    _select_comparison(app, "run-east-0602")
-    assert EARLIER_LABEL in _button_labels(app)
-    requests_before = len(fake.requests)
+    assert _current_run_value(app) == later["run_id"]
+    _select_comparison(app, earlier["run_id"])
+    assert LATER_LABEL in _button_labels(app)
+    assert _call_box_value(app) == 0
+    later_hash = _key_hash(later["run_id"])
+    earlier_hash = _key_hash(earlier["run_id"])
 
-    fake.runs[THREAD] = [runs["run-east-0601"]]
-    _click_button(app, EARLIER_LABEL)
+    _click_button(app, "定位对应调用")
+    assert not app.exception and not app.error
+    assert _call_box_value(app) == 2
+    assert app.session_state.get(f"trace-call-{later_hash}") == 2
+    assert "第 3 条调用依据" in _rendered_text(app)
+    _click_button(app, "定位对应章节")
+    assert not app.exception and not app.error
+    assert app.session_state.get(f"section-focus-{later_hash}") == 1
+    assert _call_box_value(app) == 2
+    assert "▶ 当前定位章节" in _rendered_text(app)
+
+    fake.runs[THREAD] = [later]
+    requests_before = len(fake.requests)
+    _click_button(app, LATER_LABEL)
 
     assert not app.exception and not app.error
     rendered = _rendered_text(app)
@@ -503,12 +544,30 @@ def test_other_side_eviction_before_actual_current_side_click_invalidates(monkey
     assert "已定位当前记录" not in rendered
     assert "已切换到" not in rendered
     assert "差额（后日−前日）" not in rendered
-    assert _current_run_value(app) == "run-east-0601"
-    _assert_no_stale_focus(app, "run-east-0602")
+    assert _current_run_value(app) == later["run_id"]
+    assert _call_box_value(app) == 0
+    assert app.session_state.get(f"trace-call-{later_hash}") == 0
+    assert app.session_state.get(f"trace-call-{earlier_hash}") is None
+    assert app.session_state.get(f"section-focus-{earlier_hash}") is None
+    assert "第 3 条调用依据" not in rendered
+    assert "▶ 当前定位章节" not in rendered
+    _assert_no_stale_focus(app, later["run_id"])
     for internal in (
-        "run-east-0601", "run-east-0602", "ev-sales", "合成销售问题",
+        "run-early-positioned", "run-later-positioned", "ev-sales", "合成销售问题",
     ):
         assert internal not in warnings[0]
+    _assert_only_read_only_refresh(fake.requests[requests_before:])
+
+    app.run()
+    assert not app.exception and not app.error
+    assert _invalid_warnings(app) == []
+    assert _current_run_value(app) == later["run_id"]
+    assert _call_box_value(app) == 0
+    assert app.session_state.get(f"trace-call-{later_hash}") == 0
+    rendered = _rendered_text(app)
+    assert "第 3 条调用依据" not in rendered
+    assert "▶ 当前定位章节" not in rendered
+    _assert_no_stale_focus(app, later["run_id"])
     _assert_only_read_only_refresh(fake.requests[requests_before:])
 
 
@@ -634,13 +693,32 @@ def test_identity_change_before_click_invalidates_and_clears_old_focus(monkeypat
         current_run_id="run-east-0601", selected_run_id="run-east-0602",
         target_run_id="run-east-0602", side="later",
     )
+    viewer_run = {
+        "run_id": "run-viewer-policy",
+        "task": {"kind": "policy", "question": "合成制度查阅问题"},
+        "report": _report(
+            task_id="run-viewer-policy",
+            sections=[{"title": "制度摘要", "text": "合成制度查阅记录"}],
+            evidence=[],
+            audit=[],
+            missing_tools=[],
+        ),
+    }
+    fake.runs[THREAD] = [viewer_run]
     app.text_input[0].input(VIEWER_TOKEN)
     app.run()
 
     assert not app.exception and not app.error
-    assert INVALID_WARNING in _rendered_text(app)
+    rendered = _rendered_text(app)
+    assert INVALID_WARNING in rendered
+    assert "制度摘要" in rendered
+    assert not [box for box in app.selectbox if box.label == "查看单次调用依据"]
+    for hidden in (
+        "run-east-0601", "run-east-0602", "ev-sales", "销售汇总", "合成销售问题",
+    ):
+        assert hidden not in rendered
     _assert_no_stale_focus(app, "run-east-0602")
-    assert "销售报告只读比较" not in _rendered_text(app)
+    assert "销售报告只读比较" not in rendered
     _assert_only_read_only_refresh(fake.requests)
 
 
