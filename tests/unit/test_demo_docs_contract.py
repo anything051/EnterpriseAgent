@@ -750,10 +750,14 @@ def test_demo_describes_inventory_requery_guidance():
 
     assert "分析员同会话已选且唯一绑定的业务概览部分报告" in section
     assert "库存为唯一缺项" in section
-    assert "审计中至少一次库存调用且全部为 `failed` + `inventory_timeout`" in section
+    assert "审计中恰有两条同组库存调用（执行键与调用 ID 一致且非空）" in section
+    assert "按序为第 1、2 次尝试且均为 `failed` + `inventory_timeout`（非复用、无关联证据）" in section
+    assert "停止原因与重试计数一致（`stop_reason` 为 `missing_evidence`、`retries` 为 1、`reused_results` 为 0）" in section
     assert "报告中无任何库存证据" in section
+    assert "章节与依据绑定无库存冲突" in section
     assert "报告未生成/已完成/拒绝/错绑" in section
-    assert "任务含未知字段、审计存在歧义、成功库存证据冲突、角色受限时均不显示" in section
+    assert "任务含未知字段、单次/重复/乱序/异组/复用/畸形审计、停止原因或重试计数矛盾、成功库存证据或库存章节冲突、角色受限时均不显示" in section
+    assert "至少一次" not in section
     assert "原任务白名单日期、区域与商品说明销售筛选" in section
     assert "独立商品快照范围" in section
     assert "先核对本会话已有记录避免重复" in section

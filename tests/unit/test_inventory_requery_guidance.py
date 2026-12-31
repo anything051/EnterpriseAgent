@@ -26,12 +26,12 @@ from test_requery_comparison import (
     _runs,
 )
 from test_workbench_api import (
-    ANALYST_TOKEN,
     _FakeRedisFactory,
     _all_text,
     _select,
 )
 from test_workbench_memory import (
+    ANALYST_TOKEN,
     VIEWER_TOKEN,
     FakeWorkbenchAPI,
     _enter_token,
@@ -58,6 +58,11 @@ def _partial_inventory_report(task_id: str = "run-partial") -> dict:
         "status": "partial",
         "stop_reason": "missing_evidence",
         "missing_tools": ["inventory_status"],
+        "sections": [{
+            "title": "销售汇总",
+            "text": "2026-06-02 华南：1 笔订单，共 6 件，销售额 ¥480.00。",
+            "evidence_id": "ev-sales",
+        }],
         "evidence": [{
             "source_type": "sql",
             "evidence_id": "ev-sales",
@@ -66,17 +71,24 @@ def _partial_inventory_report(task_id: str = "run-partial") -> dict:
         "audit": [
             {
                 "tool": "sales_summary", "status": "ok", "code": "ok",
-                "attempt": 1, "evidence_id": "ev-sales",
+                "attempt": 1, "evidence_id": "ev-sales", "reused": False,
+                "execution_key": "exec-sales", "call_id": "call-sales",
             },
             {
                 "tool": "inventory_status", "status": "failed",
                 "code": "inventory_timeout", "attempt": 1, "evidence_id": None,
+                "reused": False, "execution_key": "exec-inventory",
+                "call_id": "call-inventory",
             },
             {
                 "tool": "inventory_status", "status": "failed",
                 "code": "inventory_timeout", "attempt": 2, "evidence_id": None,
+                "reused": False, "execution_key": "exec-inventory",
+                "call_id": "call-inventory",
             },
         ],
+        "retries": 1,
+        "reused_results": 0,
     })
     return report
 
@@ -217,11 +229,158 @@ def test_inventory_requery_notice_hides_ambiguous_audit(audit):
     ) is None
 
 
+def _inventory_step(attempt, **overrides) -> dict:
+    step = {
+        "tool": "inventory_status", "status": "failed",
+        "code": "inventory_timeout", "attempt": attempt,
+        "evidence_id": None, "reused": False,
+        "execution_key": "exec-inventory", "call_id": "call-inventory",
+    }
+    step.update(overrides)
+    return step
+
+
+def _sales_step() -> dict:
+    return {
+        "tool": "sales_summary", "status": "ok", "code": "ok",
+        "attempt": 1, "evidence_id": "ev-sales", "reused": False,
+        "execution_key": "exec-sales", "call_id": "call-sales",
+    }
+
+
+@pytest.mark.parametrize(("audit", "retries"), [
+    ([_sales_step(), _inventory_step(1)], 0),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2), _inventory_step(3)], 2),
+    ([_sales_step(), _inventory_step(1), _inventory_step(1)], 1),
+    ([_sales_step(), _inventory_step(2), _inventory_step(1)], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(3)], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2, execution_key="other-key")], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2, call_id="other-call")], 1),
+    ([_sales_step(), _inventory_step(1, execution_key=""), _inventory_step(2, execution_key="")], 1),
+    ([_sales_step(), _inventory_step(1, call_id="   "), _inventory_step(2, call_id="   ")], 1),
+    ([_sales_step(), _inventory_step(1, execution_key=None), _inventory_step(2, execution_key=None)], 1),
+    ([_sales_step(), _inventory_step(1, call_id=None), _inventory_step(2, call_id=None)], 1),
+    ([_sales_step(), _inventory_step(1, reused=True), _inventory_step(2)], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2, reused=True)], 1),
+    ([_sales_step(), _inventory_step(1, reused="false"), _inventory_step(2)], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2, reused=None)], 1),
+    ([_sales_step(), _inventory_step(True), _inventory_step(2)], 1),
+    ([_sales_step(), _inventory_step("1"), _inventory_step(2)], 1),
+    ([_sales_step(), _inventory_step(0), _inventory_step(2)], 1),
+    ([_sales_step(), _inventory_step(None), _inventory_step(2)], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2), _inventory_step(3, status="ok", code="ok")], 1),
+    ([_sales_step(), _inventory_step(1), _inventory_step(2, evidence_id="ev-stock")], 1),
+    ([_sales_step(), _inventory_step(1), "not-a-step"], 1),
+])
+def test_inventory_requery_notice_rejects_untrusted_inventory_retry_shape(audit, retries):
+    report = _partial_inventory_report()
+    report["audit"] = audit
+    report["retries"] = retries
+    assert workbench_ui._inventory_requery_notice(
+        report, _overview_task(), role="analyst",
+    ) is None
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("status", ["failed"]),
+    ("status", {"value": "failed"}),
+    ("tool", ["inventory_status"]),
+    ("tool", {"value": "inventory_status"}),
+    ("code", ["inventory_timeout"]),
+    ("code", {"value": "inventory_timeout"}),
+])
+def test_inventory_requery_notice_rejects_non_string_audit_fields(field, value):
+    report = _partial_inventory_report()
+    bad = _inventory_step(2)
+    bad[field] = value
+    report["audit"] = [_sales_step(), _inventory_step(1), bad]
+    assert workbench_ui._inventory_requery_notice(
+        report, _overview_task(), role="analyst",
+    ) is None
+
+    sales_report = _partial_inventory_report()
+    bad_sales = _sales_step()
+    bad_sales[field] = value
+    sales_report["audit"] = [bad_sales, _inventory_step(1), _inventory_step(2)]
+    assert workbench_ui._inventory_requery_notice(
+        sales_report, _overview_task(), role="analyst",
+    ) is None
+
+
+@pytest.mark.parametrize("stop_reason", [
+    "permission_denied", "done", "time_budget", "call_budget",
+    "no_tool_calls", "", None, 123, ["missing_evidence"],
+])
+def test_inventory_requery_notice_rejects_conflicting_stop_reason(stop_reason):
+    report = _partial_inventory_report()
+    report["stop_reason"] = stop_reason
+    assert workbench_ui._inventory_requery_notice(
+        report, _overview_task(), role="analyst",
+    ) is None
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("retries", 0), ("retries", 2), ("retries", True), ("retries", "1"),
+    ("retries", None), ("retries", 1.0),
+    ("reused_results", 1), ("reused_results", True), ("reused_results", "0"),
+    ("reused_results", None),
+])
+def test_inventory_requery_notice_rejects_conflicting_retry_counts(field, value):
+    report = _partial_inventory_report()
+    report[field] = value
+    assert workbench_ui._inventory_requery_notice(
+        report, _overview_task(), role="analyst",
+    ) is None
+
+
+@pytest.mark.parametrize("sections", [
+    None,
+    "not-sections",
+    ["not-a-section"],
+    [{"title": "库存快照", "text": "C300 在库 11 件。", "evidence_id": "ev-sales"}],
+    [{"title": "销售汇总", "text": "安全库存 9 件。", "evidence_id": "ev-sales"}],
+    [{"title": "销售汇总", "text": "C300 在库 11 件。", "evidence_id": "ev-sales"}],
+    [{"title": "销售汇总", "text": "销售额 ¥480.00。", "evidence_id": "ev-missing"}],
+    [{"title": "销售汇总", "text": "销售额 ¥480.00。"}],
+    [{"title": "销售汇总", "text": "销售额 ¥480.00。", "evidence_id": "ev-sales"},
+     {"title": "库存快照", "text": "C300 在库 11 件。", "evidence_id": "ev-sales"}],
+])
+def test_inventory_requery_notice_rejects_inventory_section_conflict(sections):
+    report = _partial_inventory_report()
+    report["sections"] = sections
+    assert workbench_ui._inventory_requery_notice(
+        report, _overview_task(), role="analyst",
+    ) is None
+
+
+def test_inventory_requery_notice_accepts_policy_section_and_step():
+    report = _partial_inventory_report()
+    report["sections"].append({
+        "title": "仓库制度原文",
+        "text": "盘点差异须在 24 小时内登记。",
+        "evidence_id": "ev-policy",
+    })
+    report["evidence"].append({
+        "source_type": "document",
+        "evidence_id": "ev-policy",
+        "data": {"document": {"content": "盘点差异须在 24 小时内登记。"}},
+    })
+    report["audit"].insert(1, {
+        "tool": "warehouse_policy", "status": "ok", "code": "ok",
+        "attempt": 1, "evidence_id": "ev-policy", "reused": False,
+        "execution_key": "exec-policy", "call_id": "call-policy",
+    })
+    assert workbench_ui._inventory_requery_notice(
+        report, _overview_task(), role="analyst",
+    ) == _expected_c300_notice()
+
+
 @pytest.mark.parametrize("evidence", [
     [{"source_type": "api", "evidence_id": "ev-stock", "data": {"sku": "C300"}}],
     [{"source_type": "sql", "evidence_id": "ev-stock", "endpoint": "/inventory/C300"}],
     [{"source_type": "sql", "evidence_id": "ev-stock", "data": {"sku": "C300"}}],
     [{"source_type": "sql", "evidence_id": "ev-stock", "data": {"on_hand": 11}}],
+    [{"source_type": "sql", "data": {"order_count": 1}}],
     ["not-an-item"],
     None,
 ])
@@ -339,7 +498,11 @@ def test_apptest_guidance_hidden_for_viewer_and_mismatched_binding(monkeypatch):
     viewer_app, _ = _open_fake_app(
         monkeypatch, token=VIEWER_TOKEN, runs={"thread-a": [run]},
     )
+    _select(viewer_app, "会话记录", "run-a1")
+    assert not viewer_app.exception and not viewer_app.error
     viewer_text = _all_text(viewer_app)
+    assert "已取得部分结果" in viewer_text
+    assert "缺少依据：库存快照" in viewer_text
     assert "库存缺项只读重查提示" not in viewer_text
     assert _expected_c300_notice() not in viewer_text
 
@@ -349,6 +512,8 @@ def test_apptest_guidance_hidden_for_viewer_and_mismatched_binding(monkeypatch):
         monkeypatch, token=ANALYST_TOKEN,
         runs={"thread-a": [{**run, "report": mismatched}]},
     )
+    _select(mismatch_app, "会话记录", "run-a1")
+    assert not mismatch_app.exception and not mismatch_app.error
     mismatch_text = _all_text(mismatch_app)
     assert "库存缺项只读重查提示" not in mismatch_text
     assert "报告归属无法核实" in mismatch_text
@@ -357,6 +522,8 @@ def test_apptest_guidance_hidden_for_viewer_and_mismatched_binding(monkeypatch):
         monkeypatch, token=ANALYST_TOKEN,
         runs={"thread-a": [{**run, "report": None}]},
     )
+    _select(pending_app, "会话记录", "run-a1")
+    assert not pending_app.exception and not pending_app.error
     pending_text = _all_text(pending_app)
     assert "库存缺项只读重查提示" not in pending_text
     assert "尚未生成报告" in pending_text
@@ -381,6 +548,9 @@ def test_apptest_guidance_hidden_for_completed_report(monkeypatch):
             "run_id": "run-a1", "task": _overview_task(), "report": completed,
         }]},
     )
+    _select(app, "会话记录", "run-a1")
+    assert not app.exception and not app.error
     text = _all_text(app)
+    assert "已完成" in text
     assert "库存缺项只读重查提示" not in text
     assert _expected_c300_notice() not in text

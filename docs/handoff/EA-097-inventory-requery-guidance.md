@@ -1,5 +1,7 @@
 # EA-097 库存缺项部分报告只读重查提示交接（离线合成）
 
+> 注：本卡“至少一次库存调用”的宽松判定已被 EA-097F 退修取代，现行口径见 `docs/handoff/EA-097F-inventory-requery-guidance.md`；以下保留原阶段记录。
+
 - 任务卡：EA-097（依赖 EA-096F2-comparison-memory-replay）
 - 分支：`sol/ea-097-inventory-requery-guidance`
 - 基准：`ee370929ee82b0e3c80ede1ed8325fe88e1bc87d`（开工 `git rev-parse HEAD` 与卡面一致，工作树干净）

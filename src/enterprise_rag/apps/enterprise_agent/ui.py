@@ -1572,6 +1572,34 @@ def _has_inventory_evidence(evidence: list) -> bool:
     return False
 
 
+def _has_inventory_section_conflict(report: dict) -> bool:
+    sections = report.get("sections")
+    evidence = report.get("evidence")
+    if not isinstance(sections, list) or not isinstance(evidence, list):
+        return True
+    evidence_ids = set()
+    for item in evidence:
+        if not isinstance(item, dict):
+            return True
+        evidence_id = item.get("evidence_id")
+        if not _nonempty_str(evidence_id):
+            return True
+        evidence_ids.add(evidence_id)
+    for section in sections:
+        if not isinstance(section, dict):
+            return True
+        title = section.get("title")
+        text = section.get("text")
+        evidence_id = section.get("evidence_id")
+        if not all(_nonempty_str(value) for value in (title, text, evidence_id)):
+            return True
+        if "库存" in title or "安全库存" in text or "在库" in text:
+            return True
+        if evidence_id not in evidence_ids:
+            return True
+    return False
+
+
 def _inventory_requery_notice(
     report, task, *, role: str = "",
 ) -> str | None:
@@ -1593,26 +1621,58 @@ def _inventory_requery_notice(
     if (day not in BUSINESS_DAYS or region not in BUSINESS_REGIONS
             or sku not in INVENTORY_SKUS):
         return None
+    if report.get("stop_reason") != "missing_evidence":
+        return None
+    retries = report.get("retries")
+    reused_results = report.get("reused_results")
+    if isinstance(retries, bool) or not isinstance(retries, int) or retries != 1:
+        return None
+    if (isinstance(reused_results, bool) or not isinstance(reused_results, int)
+            or reused_results != 0):
+        return None
     audit = report.get("audit")
     if not isinstance(audit, list) or not audit:
         return None
-    inventory_attempts = 0
-    for step in audit:
-        if not isinstance(step, dict) or not isinstance(step.get("tool"), str):
+    inventory_members: list[tuple[int, dict, int | None]] = []
+    for order, step in enumerate(audit, start=1):
+        if not isinstance(step, dict):
             return None
-        if step["tool"] not in TOOL_NAMES or step.get("status") not in TOOL_STATUS_NAMES:
+        tool = step.get("tool")
+        status = step.get("status")
+        code = step.get("code")
+        if not isinstance(tool, str) or tool not in TOOL_NAMES:
             return None
-        if step["tool"] != "inventory_status":
+        if not isinstance(status, str) or status not in TOOL_STATUS_NAMES:
+            return None
+        if not isinstance(code, str) or not code:
+            return None
+        if tool != "inventory_status":
             continue
-        if step.get("status") != "failed" or step.get("code") != "inventory_timeout":
+        if status != "failed" or code != "inventory_timeout":
             return None
         if step.get("evidence_id") not in (None, ""):
             return None
-        inventory_attempts += 1
-    if inventory_attempts < 1:
+        identity = _retry_identity(step)
+        attempt = _strict_retry_attempt(step)
+        if identity is None or attempt is None:
+            return None
+        inventory_members.append((order, step, attempt))
+    if len(inventory_members) != 2:
+        return None
+    first_step, retry_step = inventory_members[0][1], inventory_members[1][1]
+    if (inventory_members[0][2], inventory_members[1][2]) != (1, 2):
+        return None
+    if _retry_identity(first_step) != _retry_identity(retry_step):
+        return None
+    if not _valid_retry_group(inventory_members):
+        return None
+    if (_retry_reused_flag(first_step) is not False
+            or _retry_reused_flag(retry_step) is not False):
         return None
     evidence = report.get("evidence")
     if not isinstance(evidence, list) or _has_inventory_evidence(evidence):
+        return None
+    if _has_inventory_section_conflict(report):
         return None
     return INVENTORY_REQUERY_NOTICE_TEMPLATE.format(
         day=day, region=region, sku=sku,
