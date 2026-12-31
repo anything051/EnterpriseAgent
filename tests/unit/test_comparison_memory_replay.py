@@ -45,7 +45,6 @@ from test_comparison_rehearsal import (
 from test_comparison_source_navigation import (
     EARLIER_LABEL,
     LATER_LABEL,
-    _assert_no_stale_focus,
     _call_box_value,
     _current_run_value,
 )
@@ -489,13 +488,13 @@ def test_apptest_comparison_memory_replay_across_failure_report(harness):
     for stale in STALE_DIFFERENCES:
         assert stale not in returned_text
     assert "▶ 当前定位章节" not in returned_text
-    _assert_no_stale_focus(app, partial_run, thread_id=thread_id)
 
     # Independent full-state check for the return to round 2: bind the
-    # current source button to the actual thread, partial run, partial
-    # report and policy section; keep only the current trace-call default;
-    # old section focus, comparison and pending navigation state stay clear;
-    # other reports' source keys and any original-text request are absent.
+    # current source key and original-text button to the actual thread,
+    # partial run, partial report and policy section; keep only the current
+    # trace-call default; old section focus, comparison, source navigation
+    # and pending navigation state stay clear; other reports' source keys
+    # and any original-text request are absent.
     policy_section_indexes = [
         index for index, section in enumerate(partial_report["sections"])
         if section.get("title") == "仓库制度原文"
@@ -521,10 +520,13 @@ def test_apptest_comparison_memory_replay_across_failure_report(harness):
     ] == [expected_source_key]
     other_report_hashes = {first_hash, third_hash}
     assert other_report_hashes.isdisjoint({partial_hash})
-    assert not [
+    source_state_keys = [
         key for key in app.session_state.keys()
         if isinstance(key, str) and key.startswith("source-")
     ]
+    assert set(source_state_keys) == {expected_source_key}
+    assert app.session_state.get(expected_source_key) is False
+    assert [button.value for button in source_buttons] == [False]
     assert not any(
         isinstance(key, str) and any(h in key for h in other_report_hashes)
         for key in app.session_state.keys()
@@ -540,7 +542,11 @@ def test_apptest_comparison_memory_replay_across_failure_report(harness):
         and key != f"trace-call-{partial_hash}"
     ]
     assert app.session_state.get(f"trace-call-{partial_hash}") == 0
-    assert _call_box_value(app) == 0
+    call_boxes = [
+        box for box in app.selectbox if box.label == "查看单次调用依据"
+    ]
+    assert len(call_boxes) == 1
+    assert call_boxes[0].value == 0
     assert not [
         key for key in app.session_state.keys()
         if isinstance(key, str) and key.startswith("section-focus-")
@@ -551,6 +557,10 @@ def test_apptest_comparison_memory_replay_across_failure_report(harness):
     assert not [
         key for key in app.session_state.keys()
         if isinstance(key, str) and key.startswith("trace-nav-")
+    ]
+    assert not [
+        key for key in app.session_state.keys()
+        if isinstance(key, str) and key.startswith("sales-source-nav-")
     ]
     policy_expanders = [
         expander for expander in app.expander
@@ -603,18 +613,51 @@ def test_apptest_comparison_memory_replay_across_failure_report(harness):
     assert _current_run_value(app) == third_run
     assert _comparison_box(app).value is None
     assert len(harness.requests("GET", "/agent/memories")) == 1
-    third_policy_section_index = next(
+    third_policy_section_indexes = [
         index for index, section in enumerate(third_report["sections"])
         if section.get("title") == "仓库制度原文"
-    )
-    assert [
-        button.key for button in app.button
+    ]
+    assert len(third_policy_section_indexes) == 1
+    third_policy_section_index = third_policy_section_indexes[0]
+    third_policy_evidence_id = third_report["sections"][third_policy_section_index][
+        "evidence_id"
+    ]
+    third_policy_evidence = [
+        item for item in third_report["evidence"]
+        if item.get("evidence_id") == third_policy_evidence_id
+    ]
+    assert len(third_policy_evidence) == 1
+    assert third_policy_evidence[0]["source_type"] == "document"
+    expected_third_source_key = f"source-{third_hash}-{third_policy_section_index}"
+    third_source_buttons = [
+        button for button in app.button
         if button.label == "读取完整原文单元"
-    ] == [f"source-{third_hash}-{third_policy_section_index}"]
+    ]
+    assert [button.key for button in third_source_buttons] == [
+        expected_third_source_key
+    ]
+    assert [button.value for button in third_source_buttons] == [False]
+    third_source_state_keys = [
+        key for key in app.session_state.keys()
+        if isinstance(key, str) and key.startswith("source-")
+    ]
+    assert set(third_source_state_keys) == {expected_third_source_key}
+    assert app.session_state.get(expected_third_source_key) is False
+    other_third_report_hashes = {first_hash, partial_hash}
     assert not any(
-        isinstance(key, str) and partial_hash in key
+        isinstance(key, str) and any(h in key for h in other_third_report_hashes)
         for key in app.session_state.keys()
     )
+    assert not any(
+        isinstance(button.key, str)
+        and any(h in button.key for h in other_third_report_hashes)
+        for button in app.button
+    )
+    assert harness.tools.policy_source_calls == []
+    assert not [
+        entry for entry in harness.http_log
+        if entry["path"].startswith("/agent/sources/")
+    ]
 
     before_http = len(harness.http_log)
     _comparison_box(app).select(first_run).run()
