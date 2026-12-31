@@ -212,6 +212,12 @@ PENDING_SUBMIT_KEY = "enterprise_pending_submit"
 SALES_COMPARISON_PREFIX = "sales-comparison-"
 SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
 SALES_COMPARISON_SCOPE_KEY = f"{SALES_COMPARISON_PREFIX}scope"
+SALES_SOURCE_NAV_PREFIX = "sales-source-nav-"
+SALES_SOURCE_NAV_KEY = f"{SALES_SOURCE_NAV_PREFIX}pending"
+SALES_SOURCE_NAV_INVALID_WARNING = (
+    "销售依据来源无法重新核实或已移出加载窗口；未自动切换到其他记录，"
+    "已清除旧依据定位与比较选择，也未重算或提交。"
+)
 HISTORY_WINDOW_LIMIT = 25
 HISTORY_EVICTED_PREFIX = "enterprise-history-evicted-"
 REPORT_BINDING_UNVERIFIED_WARNING = (
@@ -1643,8 +1649,10 @@ def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
         "order_count": values.order_count,
         "units": values.units,
         "revenue_cents": values.revenue_cents,
+        "section_index": section_index,
         "section_number": section_index + 1,
         "section_title": _section_title(sections[section_index]),
+        "call_index": link["index"],
         "call_number": link["order"],
     }, None
 
@@ -1686,6 +1694,145 @@ def _sales_comparison(current_run: dict, other_run: dict) -> dict:
         "difference": difference,
         "breakdown": breakdown,
     }
+
+
+def _sales_navigation_fingerprint(record: dict) -> str:
+    material = repr((
+        record.get("run_id"),
+        record.get("day"),
+        record.get("region"),
+        record.get("section_index"),
+        record.get("call_index"),
+        record.get("order_count"),
+        record.get("units"),
+        record.get("revenue_cents"),
+    ))
+    return sha256(material.encode("utf-8")).hexdigest()
+
+
+def _unique_loaded_run(runs: list[dict], run_id) -> dict | None:
+    if not _nonempty_str(run_id):
+        return None
+    matches = [
+        run for run in _as_list(runs)
+        if isinstance(run, dict) and run.get("run_id") == run_id
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _sales_navigation_side(summary: dict, side: str) -> dict | None:
+    if side == "earlier":
+        record = summary.get("earlier")
+    elif side == "later":
+        record = summary.get("later")
+    else:
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def _queue_sales_source_navigation(
+    identity: str, thread_id: str, current_run_id: str, target_run_id: str,
+    side: str, day: str, region: str, fingerprint: str,
+) -> None:
+    if side not in {"earlier", "later"}:
+        return
+    if not all(_nonempty_str(value) for value in (
+        identity, thread_id, current_run_id, target_run_id, day, region, fingerprint,
+    )):
+        return
+    st.session_state[SALES_SOURCE_NAV_KEY] = {
+        "identity": identity,
+        "thread": thread_id,
+        "current_run_id": current_run_id,
+        "target_run_id": target_run_id,
+        "side": side,
+        "day": day,
+        "region": region,
+        "fingerprint": fingerprint,
+    }
+
+
+def _consume_sales_source_navigation(
+    identity: str, thread_id: str, runs: list[dict], run_key: str,
+) -> None:
+    intent = st.session_state.pop(SALES_SOURCE_NAV_KEY, None)
+    if intent is None:
+        return
+    target_record = None
+    target_run = None
+    valid = False
+    side = None
+    target_run_id = None
+    previous_current = st.session_state.get(run_key)
+    if isinstance(intent, dict):
+        side = intent.get("side")
+        target_run_id = intent.get("target_run_id")
+        current_run_id = intent.get("current_run_id")
+        if (
+            intent.get("identity") == identity
+            and intent.get("thread") == thread_id
+            and _nonempty_str(previous_current)
+            and previous_current == current_run_id
+            and side in {"earlier", "later"}
+        ):
+            target_run = _unique_loaded_run(runs, target_run_id)
+            if target_run is not None:
+                target_record, _ = _sales_record_from_run(target_run)
+            if isinstance(target_record, dict):
+                expected_day = intent.get("day")
+                expected_region = intent.get("region")
+                fingerprint = intent.get("fingerprint")
+                if (
+                    target_record.get("day") == expected_day
+                    and target_record.get("region") == expected_region
+                    and _sales_navigation_fingerprint(target_record) == fingerprint
+                ):
+                    if target_run_id == current_run_id:
+                        valid = True
+                    else:
+                        current_run = _unique_loaded_run(runs, current_run_id)
+                        if current_run is not None:
+                            summary = _sales_comparison(current_run, target_run)
+                            side_record = (
+                                _sales_navigation_side(summary, side)
+                                if summary.get("status") == "ready" else None
+                            )
+                            if (
+                                isinstance(side_record, dict)
+                                and side_record.get("run_id") == target_run_id
+                                and side_record.get("day") == expected_day
+                                and side_record.get("region") == expected_region
+                                and _sales_navigation_fingerprint(side_record) == fingerprint
+                            ):
+                                valid = True
+    if not valid:
+        _clear_evidence_state()
+        st.warning(SALES_SOURCE_NAV_INVALID_WARNING)
+        return
+    cross_report = target_run_id != previous_current
+    if cross_report:
+        _clear_evidence_state()
+    else:
+        _clear_state_with_prefixes("source-", "trace-call-", "section-focus-", "trace-nav-")
+    st.session_state[run_key] = target_run_id
+    report = target_run.get("report")
+    report_id = report.get("task_id") if isinstance(report, dict) else None
+    key_hash = sha256(
+        f"{thread_id}:{target_run_id}|{report_id}".encode("utf-8")
+    ).hexdigest()[:16]
+    st.session_state[f"trace-call-{key_hash}"] = target_record["call_index"]
+    st.session_state[f"section-focus-{key_hash}"] = target_record["section_index"]
+    side_label = "前日" if side == "earlier" else "后日"
+    if cross_report:
+        st.info(
+            f"已切换到{side_label}销售记录并定位对应销售依据；"
+            "原比较选择已清除，未自动重算或提交。"
+        )
+    else:
+        st.caption(
+            f"已定位当前记录中的{side_label}销售依据；"
+            "比较选择保持不变，未重算或提交。"
+        )
 
 
 def _round_half_away_from_zero(value: Fraction) -> int:
@@ -2431,7 +2578,9 @@ def _clear_sales_comparison_state() -> None:
 
 
 def _clear_evidence_state() -> None:
-    _clear_state_with_prefixes("source-", "trace-call-", "section-focus-", "trace-nav-")
+    _clear_state_with_prefixes(
+        "source-", "trace-call-", "section-focus-", "trace-nav-", SALES_SOURCE_NAV_PREFIX,
+    )
     _clear_sales_comparison_state()
 
 
@@ -3260,6 +3409,32 @@ def show_sales_comparison(
     )
     st.caption(_sales_side_caption("前日", earlier))
     st.caption(_sales_side_caption("后日", later))
+    nav_sides = (
+        ("earlier", "查看前日销售依据", earlier),
+        ("later", "查看后日销售依据", later),
+    )
+    if all(_unique_loaded_run(runs, side.get("run_id")) is not None for _, _, side in nav_sides):
+        nav_columns = st.columns(2)
+        for column, (side_name, label, side) in zip(nav_columns, nav_sides):
+            with column:
+                button_hash = sha256(
+                    f"{current_run_id}|{side['run_id']}|{side_name}".encode("utf-8")
+                ).hexdigest()[:12]
+                st.button(
+                    label,
+                    key=f"{SALES_SOURCE_NAV_PREFIX}button-{button_hash}",
+                    on_click=_queue_sales_source_navigation,
+                    args=(
+                        identity,
+                        thread_id,
+                        current_run_id,
+                        side["run_id"],
+                        side_name,
+                        side["day"],
+                        side["region"],
+                        _sales_navigation_fingerprint(side),
+                    ),
+                )
     st.caption(
         f"差额（后日−前日）：订单笔数 {_signed_integer(difference['order_count'])} 笔 · "
         f"件数 {_signed_integer(difference['units'])} 件 · 金额 {difference['revenue_yuan']}"
@@ -3348,6 +3523,7 @@ def show_thread_runs(
     by_id = {run["run_id"]: run for run in runs}
     key = _history_run_key(thread_id)
     saved_key = _history_saved_run_key(thread_id)
+    _consume_sales_source_navigation(identity, thread_id, runs, key)
     if not runs:
         _remember_history_selection(thread_id)
         st.session_state.pop(key, None)

@@ -683,3 +683,22 @@ def test_demo_describes_requery_comparison_after_recovery():
     assert "tests/unit/test_requery_comparison.py" in section
     assert "不代表真实浏览器、真实库存服务或真实模型" in section
     assert (ROOT / "tests/unit/test_requery_comparison.py").exists()
+
+
+def test_demo_describes_comparison_source_navigation():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "比较来源导航（EA-095）")
+
+    assert "查看前日销售依据" in section
+    assert "查看后日销售依据" in section
+    assert "同身份、同线程、已加载且唯一的运行记录" in section
+    assert "严格销售证据绑定" in section
+    assert "不按列表顺序或相同调用序号猜测" in section
+    assert "原比较选择已清除，未自动重算或提交" in section
+    assert "部分报告、报告/任务错配、重复证据或重复调用绑定不显示入口" in section
+    assert "不跳到相邻记录，也不残留旧依据焦点" in section
+    assert "tests/unit/test_comparison_source_navigation.py" in section
+    assert "查看前日销售依据" in ui
+    assert "查看后日销售依据" in ui
+    assert (ROOT / "tests/unit/test_comparison_source_navigation.py").exists()
