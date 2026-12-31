@@ -772,3 +772,39 @@ def test_demo_describes_inventory_requery_guidance():
     assert "库存缺项只读重查提示" in ui
     assert "INVENTORY_REQUERY_NOTICE_TEMPLATE" in ui
     assert (ROOT / "tests/unit/test_inventory_requery_guidance.py").exists()
+
+
+def test_demo_describes_same_scope_history_hint():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "同范围历史记录只读提示（EA-098）")
+
+    assert "仅分析员" in section
+    assert "“库存缺项只读重查提示（EA-097）”可见时" in section
+    assert "原报告判断与 EA-097 提示不变" in section
+    assert "同会话已加载窗口（最近 25 条运行记录）" in section
+    assert "排除当前记录自身" in section
+    assert "严格同业务概览、同销售日期、同区域、同商品" in section
+    assert "不按问题文本匹配" in section
+    assert "窗口内 `run_id` 唯一且报告 `task_id` 与 `run_id` 一致" in section
+    assert "明确带时区且按 UTC 比较严格晚于当前记录" in section
+    assert "缺失、无时区、同刻或更早均不计入" in section
+    assert "报告已完成且无缺项（`status` 为 `completed`、`missing_tools` 为空）" in section
+    assert "销售与库存证据各自通过既有严格契约、内容摘要、唯一绑定与参数范围校验" in section
+    assert "销售为唯一 `sql` 证据且参数日期/区域与任务一致" in section
+    assert "库存为唯一 `api` 证据且商品与任务一致" in section
+    assert "只展示可核实条数并引导从“会话记录”中逐条核对" in section
+    assert "零条不追加提示" in section
+    assert "不推断窗口外" in section
+    assert "仅表示范围相同，不证明问题相同、存在重试关系、旧报告已补齐或服务已恢复" in section
+    assert "不泄露运行/证据标识、问题文本、原始值或任务参数" in section
+    assert "不加操作控件、不自动跳转、不发起请求、不写入状态" in section
+    assert "三轮离线合成 AppTest" in section
+    assert "回看第二轮可见“另有 1 条”，第三轮无提示" in section
+    assert "不新增 PUT/POST/恢复或状态写入" in section
+    assert "覆盖多条、缺失或同刻或更早时间、时区换算、跨范围、错绑、证据冲突、受限角色、切会话与窗口移出" in section
+    assert "tests/unit/test_same_scope_history.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "SAME_SCOPE_HISTORY_NOTICE_TEMPLATE" in ui
+    assert "同范围记录提示" in ui
+    assert (ROOT / "tests/unit/test_same_scope_history.py").exists()

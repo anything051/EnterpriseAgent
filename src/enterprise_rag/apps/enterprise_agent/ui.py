@@ -243,6 +243,13 @@ INVENTORY_REQUERY_NOTICE_TEMPLATE = (
     "本提示只读，不自动填表、提交或恢复；只说明该次运行的原任务范围，"
     "不代表当前库存服务已恢复或发生故障，也不代表表单已回填或已有后续成功运行。"
 )
+SAME_SCOPE_HISTORY_NOTICE_TEMPLATE = (
+    "同范围记录提示：本会话已加载窗口中另有 {count} 条与当前记录范围相同的已完成记录"
+    "（同业务概览、同销售日期、同区域、同商品，且开始时间严格晚于当前记录）。"
+    "仅表示范围相同，不证明问题相同、存在重试关系、旧报告已补齐或服务已恢复；"
+    "仅统计已加载窗口内可核实的记录，不推断窗口外；"
+    "请从“会话记录”中逐条核对。本提示只读，不自动跳转、不发起请求，也不修改任何记录。"
+)
 
 
 class UIError(Exception):
@@ -531,6 +538,21 @@ def _parse_datetime(value) -> datetime | None:
         return None
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _strict_tz_datetime(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
     return parsed.astimezone(timezone.utc)
 
 
@@ -1677,6 +1699,148 @@ def _inventory_requery_notice(
     return INVENTORY_REQUERY_NOTICE_TEMPLATE.format(
         day=day, region=region, sku=sku,
     )
+
+
+_SAME_SCOPE_TASK_KEYS = frozenset({"kind", "question", "day", "region", "sku"})
+
+
+def _strict_completed_overview_evidence(
+    report: dict, *, day: str, region: str, sku: str,
+) -> bool:
+    evidence = report.get("evidence")
+    audit = report.get("audit")
+    sections = report.get("sections")
+    if not all(isinstance(value, list) for value in (evidence, audit, sections)):
+        return False
+    seen_ids: set[str] = set()
+    sales_items: list[dict] = []
+    inventory_items: list[dict] = []
+    for item in evidence:
+        if not isinstance(item, dict):
+            return False
+        evidence_id = item.get("evidence_id")
+        if not _nonempty_str(evidence_id) or evidence_id in seen_ids:
+            return False
+        seen_ids.add(evidence_id)
+        source_type = item.get("source_type")
+        if source_type == "sql":
+            sales_items.append(item)
+        elif source_type == "api":
+            inventory_items.append(item)
+        elif source_type != "document":
+            return False
+    if len(sales_items) != 1 or len(inventory_items) != 1:
+        return False
+    verified_sales = _verified_report_evidence(report, "sales_summary", "sql")
+    if verified_sales is None or verified_sales is not sales_items[0]:
+        return False
+    sales_contract, _ = _strict_sales_evidence(verified_sales)
+    if sales_contract is None:
+        return False
+    sales_params, _ = sales_contract
+    if (
+        sales_params.day != day
+        or sales_params.region != region
+        or sales_params.day not in BUSINESS_DAYS
+        or sales_params.region not in BUSINESS_REGIONS
+    ):
+        return False
+    verified_inventory = _verified_report_evidence(report, "inventory_status", "api")
+    if verified_inventory is None or verified_inventory is not inventory_items[0]:
+        return False
+    inventory_summary, _ = _inventory_threshold_result(verified_inventory, verified=True)
+    if inventory_summary is None:
+        return False
+    if inventory_summary.get("SKU") != sku or sku not in INVENTORY_SKUS:
+        return False
+    return True
+
+
+def _same_scope_completed_run(
+    row, *, day: str, region: str, sku: str, current_started: datetime,
+) -> bool:
+    candidate_task = row.get("task")
+    if not isinstance(candidate_task, dict):
+        return False
+    if set(candidate_task) - _SAME_SCOPE_TASK_KEYS:
+        return False
+    if not _valid_task_shape(candidate_task) or candidate_task.get("kind") != "overview":
+        return False
+    if (
+        candidate_task.get("day") != day
+        or candidate_task.get("region") != region
+        or candidate_task.get("sku") != sku
+    ):
+        return False
+    started = _strict_tz_datetime(row.get("started_at"))
+    if started is None or not started > current_started:
+        return False
+    report = row.get("report")
+    if not isinstance(report, dict) or not _report_matches_run(row):
+        return False
+    if not _valid_report_shape(report):
+        return False
+    if report.get("status") != "completed" or report.get("missing_tools") != []:
+        return False
+    return _strict_completed_overview_evidence(report, day=day, region=region, sku=sku)
+
+
+def _same_scope_history_count(
+    runs, *, current_run_id, task, role: str = "",
+) -> int:
+    if role != "analyst":
+        return 0
+    if not _nonempty_str(current_run_id) or not isinstance(task, dict):
+        return 0
+    if task.get("kind") != "overview" or set(task) - _SAME_SCOPE_TASK_KEYS:
+        return 0
+    if not _valid_task_shape(task):
+        return 0
+    day, region, sku = task.get("day"), task.get("region"), task.get("sku")
+    if (day not in BUSINESS_DAYS or region not in BUSINESS_REGIONS
+            or sku not in INVENTORY_SKUS):
+        return 0
+    rows = runs if isinstance(runs, list) else []
+    counts: dict[str, int] = {}
+    for row in rows:
+        if isinstance(row, dict) and _nonempty_str(row.get("run_id")):
+            counts[row["run_id"]] = counts.get(row["run_id"], 0) + 1
+    if counts.get(current_run_id) != 1:
+        return 0
+    current_started = None
+    for row in rows:
+        if isinstance(row, dict) and row.get("run_id") == current_run_id:
+            current_started = _strict_tz_datetime(row.get("started_at"))
+            break
+    if current_started is None:
+        return 0
+    matched = 0
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        run_id = row.get("run_id")
+        if not _nonempty_str(run_id) or run_id == current_run_id:
+            continue
+        if counts.get(run_id) != 1:
+            continue
+        if _same_scope_completed_run(
+            row, day=day, region=region, sku=sku, current_started=current_started,
+        ):
+            matched += 1
+    return matched
+
+
+def _same_scope_history_notice(
+    report, task, *, runs=None, current_run_id=None, role: str = "",
+) -> str | None:
+    if _inventory_requery_notice(report, task, role=role) is None:
+        return None
+    count = _same_scope_history_count(
+        runs, current_run_id=current_run_id, task=task, role=role,
+    )
+    if count <= 0:
+        return None
+    return SAME_SCOPE_HISTORY_NOTICE_TEMPLATE.format(count=count)
 
 
 def _sales_missing_evidence_label(missing_tools) -> str | None:
@@ -3034,7 +3198,8 @@ def _clear_retry_navigation_state() -> None:
 
 
 def show_report(token: str, result: dict, scope: str | None = None,
-                task: dict | None = None, role: str = "") -> None:
+                task: dict | None = None, role: str = "",
+                runs: list[dict] | None = None, run_id: str | None = None) -> None:
     st.subheader("业务报告")
     report = result if isinstance(result, dict) else {}
     status = str(report.get("status") or "")
@@ -3049,6 +3214,10 @@ def show_report(token: str, result: dict, scope: str | None = None,
         st.caption(scope_notice)
     if requery_notice := _inventory_requery_notice(report, task, role=role):
         st.caption(requery_notice)
+        if history_notice := _same_scope_history_notice(
+            report, task, runs=runs, current_run_id=run_id, role=role,
+        ):
+            st.caption(history_notice)
 
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""
@@ -3823,7 +3992,7 @@ def show_thread_runs(
         return
     show_report(
         token, chosen_run["report"], scope=f"{thread_id}:{chosen}",
-        task=chosen_run.get("task"), role=role,
+        task=chosen_run.get("task"), role=role, runs=runs, run_id=chosen,
     )
     if role == "analyst" and identity:
         show_sales_comparison(identity, thread_id, chosen, runs)
