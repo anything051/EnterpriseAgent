@@ -179,6 +179,9 @@ def _run_group(tmp_path, name: str, *, inventory_timeout: bool) -> dict:
 
                 runs = _runs(harness, target_thread)
                 assert len(runs) == 1
+                assert runs[0]["task"]["region"] == REGION
+                assert runs[0]["task"]["sku"] == SKU
+                assert runs[0]["task"]["day"] == "2026-06-02"
                 report = runs[0]["report"]
                 assert report is not None
 
