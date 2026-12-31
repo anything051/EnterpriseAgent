@@ -1629,6 +1629,7 @@ def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
         return None, "未找到销售 SQL 证据"
     if len(sql_items) != 1:
         return None, "销售证据存在歧义（多条 SQL 证据）"
+    sales_step = audit[successful_sales[0]]
     link = evidence_links(audit, evidence, sections)["calls"][successful_sales[0]]
     if not link.get("matched"):
         return None, "销售证据未成功唯一绑定"
@@ -1636,7 +1637,21 @@ def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
     if (isinstance(section_index, bool) or not isinstance(section_index, int)
             or not 0 <= section_index < len(sections)):
         return None, "销售证据未成功唯一绑定"
-    contract, reason = _strict_sales_evidence(sql_items[0])
+    sales_item = sql_items[0]
+    section = sections[section_index]
+    if not isinstance(section, dict):
+        return None, "销售证据未成功唯一绑定"
+    evidence_id = sales_item.get("evidence_id")
+    call_evidence_id = sales_step.get("evidence_id")
+    section_evidence_id = section.get("evidence_id")
+    if (
+        not all(_nonempty_str(value) for value in (
+            evidence_id, call_evidence_id, section_evidence_id,
+        ))
+        or len({evidence_id, call_evidence_id, section_evidence_id}) != 1
+    ):
+        return None, "销售证据未成功唯一绑定"
+    contract, reason = _strict_sales_evidence(sales_item)
     if contract is None:
         return None, reason
     params, values = contract
@@ -1654,6 +1669,12 @@ def _sales_record_from_run(run: dict) -> tuple[dict | None, str | None]:
         "section_title": _section_title(sections[section_index]),
         "call_index": link["index"],
         "call_number": link["order"],
+        "evidence_id": evidence_id,
+        "call_evidence_id": call_evidence_id,
+        "section_evidence_id": section_evidence_id,
+        "content_hash": sales_item.get("content_hash"),
+        "snapshot": sales_item.get("snapshot"),
+        "query_id": sales_item.get("query_id"),
     }, None
 
 
@@ -1706,6 +1727,12 @@ def _sales_navigation_fingerprint(record: dict) -> str:
         record.get("order_count"),
         record.get("units"),
         record.get("revenue_cents"),
+        record.get("evidence_id"),
+        record.get("call_evidence_id"),
+        record.get("section_evidence_id"),
+        record.get("content_hash"),
+        record.get("snapshot"),
+        record.get("query_id"),
     ))
     return sha256(material.encode("utf-8")).hexdigest()
 
@@ -1731,24 +1758,36 @@ def _sales_navigation_side(summary: dict, side: str) -> dict | None:
 
 
 def _queue_sales_source_navigation(
-    identity: str, thread_id: str, current_run_id: str, target_run_id: str,
-    side: str, day: str, region: str, fingerprint: str,
+    identity: str, thread_id: str, current_run_id: str, selected_run_id: str,
+    target_run_id: str, side: str, earlier_run_id: str, later_run_id: str,
+    earlier_fingerprint: str, later_fingerprint: str,
 ) -> None:
     if side not in {"earlier", "later"}:
         return
     if not all(_nonempty_str(value) for value in (
-        identity, thread_id, current_run_id, target_run_id, day, region, fingerprint,
+        identity, thread_id, current_run_id, selected_run_id, target_run_id,
+        earlier_run_id, later_run_id, earlier_fingerprint, later_fingerprint,
     )):
+        return
+    if len({current_run_id, selected_run_id}) != 2:
+        return
+    if {current_run_id, selected_run_id} != {earlier_run_id, later_run_id}:
+        return
+    if earlier_run_id == later_run_id or target_run_id not in {earlier_run_id, later_run_id}:
+        return
+    if (target_run_id == earlier_run_id) != (side == "earlier"):
         return
     st.session_state[SALES_SOURCE_NAV_KEY] = {
         "identity": identity,
         "thread": thread_id,
         "current_run_id": current_run_id,
+        "selected_run_id": selected_run_id,
         "target_run_id": target_run_id,
         "side": side,
-        "day": day,
-        "region": region,
-        "fingerprint": fingerprint,
+        "earlier_run_id": earlier_run_id,
+        "later_run_id": later_run_id,
+        "earlier_fingerprint": earlier_fingerprint,
+        "later_fingerprint": later_fingerprint,
     }
 
 
@@ -1768,43 +1807,58 @@ def _consume_sales_source_navigation(
         side = intent.get("side")
         target_run_id = intent.get("target_run_id")
         current_run_id = intent.get("current_run_id")
+        selected_run_id = intent.get("selected_run_id")
+        earlier_run_id = intent.get("earlier_run_id")
+        later_run_id = intent.get("later_run_id")
+        earlier_fingerprint = intent.get("earlier_fingerprint")
+        later_fingerprint = intent.get("later_fingerprint")
         if (
             intent.get("identity") == identity
             and intent.get("thread") == thread_id
             and _nonempty_str(previous_current)
             and previous_current == current_run_id
+            and _nonempty_str(selected_run_id)
+            and selected_run_id != current_run_id
+            and st.session_state.get(SALES_COMPARISON_SELECTION_KEY) == selected_run_id
             and side in {"earlier", "later"}
+            and all(_nonempty_str(value) for value in (
+                target_run_id, earlier_run_id, later_run_id,
+                earlier_fingerprint, later_fingerprint,
+            ))
+            and earlier_run_id != later_run_id
+            and {current_run_id, selected_run_id} == {earlier_run_id, later_run_id}
+            and target_run_id in {earlier_run_id, later_run_id}
+            and (target_run_id == earlier_run_id) == (side == "earlier")
         ):
+            current_run = _unique_loaded_run(runs, current_run_id)
+            selected_run = _unique_loaded_run(runs, selected_run_id)
             target_run = _unique_loaded_run(runs, target_run_id)
-            if target_run is not None:
-                target_record, _ = _sales_record_from_run(target_run)
-            if isinstance(target_record, dict):
-                expected_day = intent.get("day")
-                expected_region = intent.get("region")
-                fingerprint = intent.get("fingerprint")
-                if (
-                    target_record.get("day") == expected_day
-                    and target_record.get("region") == expected_region
-                    and _sales_navigation_fingerprint(target_record) == fingerprint
-                ):
-                    if target_run_id == current_run_id:
-                        valid = True
-                    else:
-                        current_run = _unique_loaded_run(runs, current_run_id)
-                        if current_run is not None:
-                            summary = _sales_comparison(current_run, target_run)
-                            side_record = (
-                                _sales_navigation_side(summary, side)
-                                if summary.get("status") == "ready" else None
-                            )
-                            if (
-                                isinstance(side_record, dict)
-                                and side_record.get("run_id") == target_run_id
-                                and side_record.get("day") == expected_day
-                                and side_record.get("region") == expected_region
-                                and _sales_navigation_fingerprint(side_record) == fingerprint
-                            ):
-                                valid = True
+            if current_run is None or selected_run is None or target_run is None:
+                pass
+            else:
+                summary = _sales_comparison(current_run, selected_run)
+                if summary.get("status") == "ready":
+                    earlier = summary.get("earlier")
+                    later = summary.get("later")
+                    if (
+                        isinstance(earlier, dict)
+                        and isinstance(later, dict)
+                        and earlier.get("run_id") == earlier_run_id
+                        and later.get("run_id") == later_run_id
+                        and _sales_navigation_fingerprint(earlier) == earlier_fingerprint
+                        and _sales_navigation_fingerprint(later) == later_fingerprint
+                    ):
+                        side_record = _sales_navigation_side(summary, side)
+                        side_fingerprint = (
+                            earlier_fingerprint if side == "earlier" else later_fingerprint
+                        )
+                        if (
+                            isinstance(side_record, dict)
+                            and side_record.get("run_id") == target_run_id
+                            and _sales_navigation_fingerprint(side_record) == side_fingerprint
+                        ):
+                            target_record = side_record
+                            valid = True
     if not valid:
         _clear_evidence_state()
         st.warning(SALES_SOURCE_NAV_INVALID_WARNING)
@@ -3245,7 +3299,7 @@ def _sales_comparison_scope(identity: str, thread_id: str, current_run_id: str, 
     return sha256(material.encode("utf-8")).hexdigest()
 
 
-def _sales_comparison_option_label(run: dict) -> str:
+def _sales_comparison_option_label(run: dict, *, window_position: int | None = None) -> str:
     if not isinstance(run, dict):
         return "未知任务 · 范围未知 · 未知 · 状态未知"
     run_id = run.get("run_id") if isinstance(run, dict) else None
@@ -3257,7 +3311,25 @@ def _sales_comparison_option_label(run: dict) -> str:
     scope = f"{day} {region}" if isinstance(day, str) and isinstance(region, str) else "范围未知"
     state = _sales_report_state_label(report)
     short_id = run_id[:8] if isinstance(run_id, str) and run_id else "未知"
-    return f"{kind} · {scope} · {short_id} · {state}"
+    label = f"{kind} · {scope} · {short_id} · {state}"
+    if window_position is None:
+        return label
+    return f"{label} · 窗口第 {window_position} 条"
+
+
+def _sales_comparison_option_labels(by_id: dict[str, dict]) -> dict[str, str]:
+    ordered = list(by_id.items())
+    base = {run_id: _sales_comparison_option_label(run) for run_id, run in ordered}
+    counts: dict[str, int] = {}
+    for label in base.values():
+        counts[label] = counts.get(label, 0) + 1
+    return {
+        run_id: (
+            _sales_comparison_option_label(run, window_position=position)
+            if counts[base[run_id]] > 1 else base[run_id]
+        )
+        for position, (run_id, run) in enumerate(ordered, start=1)
+    }
 
 
 def _thread_run_label(run: dict, runs: list[dict]) -> str:
@@ -3385,8 +3457,9 @@ def show_sales_comparison(
     selected_state = st.session_state.get(SALES_COMPARISON_SELECTION_KEY)
     if selected_state is not None and selected_state not in options:
         st.session_state.pop(SALES_COMPARISON_SELECTION_KEY, None)
+    option_labels = _sales_comparison_option_labels(by_id)
     selectbox_options = {
-        "format_func": lambda run_id: _sales_comparison_option_label(by_id[run_id]),
+        "format_func": lambda run_id: option_labels[run_id],
         "key": SALES_COMPARISON_SELECTION_KEY,
     }
     if SALES_COMPARISON_SELECTION_KEY not in st.session_state:
@@ -3428,11 +3501,13 @@ def show_sales_comparison(
                         identity,
                         thread_id,
                         current_run_id,
+                        selected,
                         side["run_id"],
                         side_name,
-                        side["day"],
-                        side["region"],
-                        _sales_navigation_fingerprint(side),
+                        earlier["run_id"],
+                        later["run_id"],
+                        _sales_navigation_fingerprint(earlier),
+                        _sales_navigation_fingerprint(later),
                     ),
                 )
     st.caption(

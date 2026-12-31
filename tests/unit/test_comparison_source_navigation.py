@@ -13,6 +13,7 @@ from test_sales_comparison import (
     _anomaly_pair,
     _assert_no_business_writes,
     _audit,
+    _comparison_box,
     _open_analyst,
     _sales_item,
     _sales_run,
@@ -101,28 +102,70 @@ def _assert_no_stale_focus(app, target_run_id: str, *, thread_id: str = THREAD) 
     keys = [key for key in app.session_state.keys() if isinstance(key, str)]
     assert not [
         key for key in keys
-        if key.startswith(("source-", "section-focus-", "trace-nav-", "sales-source-nav-"))
+        if key.startswith((
+            "source-", "trace-call-", "section-focus-", "trace-nav-",
+            "sales-source-nav-",
+        ))
     ]
     assert app.session_state.get(workbench_ui.SALES_COMPARISON_SELECTION_KEY) is None
     assert f"trace-call-{_key_hash(target_run_id, thread_id=thread_id)}" not in app.session_state
 
 
+def _invalid_warnings(app) -> list[str]:
+    return [
+        str(warning.value) for warning in app.warning
+        if INVALID_WARNING in str(warning.value)
+    ]
+
+
+def _task_id_lines(app) -> list[str]:
+    return [
+        str(caption.value) for caption in app.caption
+        if str(caption.value).startswith("任务 ID ")
+    ]
+
+
+def _rebind_sales_evidence(run: dict, new_evidence_id: str) -> dict:
+    rebound = copy.deepcopy(run)
+    report = rebound["report"]
+    old_evidence_id = next(
+        item["evidence_id"] for item in report["evidence"]
+        if isinstance(item, dict) and item.get("source_type") == "sql"
+    )
+    for item in report["evidence"]:
+        if isinstance(item, dict) and item.get("evidence_id") == old_evidence_id:
+            item["evidence_id"] = new_evidence_id
+    for step in report["audit"]:
+        if isinstance(step, dict) and step.get("evidence_id") == old_evidence_id:
+            step["evidence_id"] = new_evidence_id
+    for section in report["sections"]:
+        if isinstance(section, dict) and section.get("evidence_id") == old_evidence_id:
+            section["evidence_id"] = new_evidence_id
+    return rebound
+
+
 def _queue_pending_navigation(
     app, runs: list[dict], *, identity_token: str, thread_id: str,
-    current_run_id: str, target_run_id: str, side: str,
+    current_run_id: str, selected_run_id: str, target_run_id: str, side: str,
 ) -> None:
     by_id = {run["run_id"]: run for run in runs}
-    record, reason = workbench_ui._sales_record_from_run(by_id[target_run_id])
-    assert record is not None and reason is None
+    summary = workbench_ui._sales_comparison(
+        by_id[current_run_id], by_id[selected_run_id],
+    )
+    assert summary["status"] == "ready"
+    earlier = summary["earlier"]
+    later = summary["later"]
     app.session_state[workbench_ui.SALES_SOURCE_NAV_KEY] = {
         "identity": sha256(identity_token.encode()).hexdigest(),
         "thread": thread_id,
         "current_run_id": current_run_id,
+        "selected_run_id": selected_run_id,
         "target_run_id": target_run_id,
         "side": side,
-        "day": record["day"],
-        "region": record["region"],
-        "fingerprint": workbench_ui._sales_navigation_fingerprint(record),
+        "earlier_run_id": earlier["run_id"],
+        "later_run_id": later["run_id"],
+        "earlier_fingerprint": workbench_ui._sales_navigation_fingerprint(earlier),
+        "later_fingerprint": workbench_ui._sales_navigation_fingerprint(later),
     }
 
 
@@ -274,6 +317,21 @@ def test_same_day_multiple_records_select_exact_target(monkeypatch):
     app = _open_analyst(monkeypatch, fake)
     _select_comparison(app, second["run_id"])
     assert "差额（后日−前日）" in _rendered_text(app)
+    comparison_box = _comparison_box(app)
+    assert len(comparison_box.options) == 2
+    assert len(set(comparison_box.options)) == 2
+    assert all("窗口第" in option for option in comparison_box.options)
+    assert comparison_box.value == second["run_id"]
+
+    _select_comparison(app, first["run_id"])
+    assert _comparison_box(app).value == first["run_id"]
+    _select_comparison(app, second["run_id"])
+    assert _comparison_box(app).value == second["run_id"]
+    for label in _button_labels(app):
+        assert first["run_id"] not in label
+        assert second["run_id"] not in label
+        assert "ev-sales" not in label
+        assert "合成销售问题" not in label
 
     _click_button(app, EARLIER_LABEL)
     assert not app.exception and not app.error
@@ -284,8 +342,24 @@ def test_same_day_multiple_records_select_exact_target(monkeypatch):
     first_hash = _key_hash(first["run_id"])
     assert app.session_state.get(f"trace-call-{first_hash}") is None
     assert app.session_state.get(f"section-focus-{first_hash}") is None
-    assert first["run_id"] not in _rendered_text(app)
-    assert second["run_id"] not in _rendered_text(app)
+    rendered = _rendered_text(app)
+    task_lines = _task_id_lines(app)
+    assert len(task_lines) == 1
+    assert task_lines[0].startswith(f"任务 ID {second['run_id']} · ")
+    assert not task_lines[0].startswith(f"任务 ID {first['run_id']} · ")
+    assert f"任务 ID {first['run_id']} ·" not in rendered
+    switched_feedback = [
+        str(info.value) for info in app.info
+        if "已切换到" in str(info.value)
+    ]
+    assert switched_feedback == [
+        "已切换到前日销售记录并定位对应销售依据；原比较选择已清除，未自动重算或提交。"
+    ]
+    for value in switched_feedback:
+        assert first["run_id"] not in value
+        assert second["run_id"] not in value
+        assert "ev-sales" not in value
+        assert "合成销售问题" not in value
     _assert_only_read_only_refresh(fake.requests)
 
     _select_comparison(app, later["run_id"])
@@ -295,6 +369,18 @@ def test_same_day_multiple_records_select_exact_target(monkeypatch):
     assert app.session_state.get(f"trace-call-{second_hash}") == 0
     assert app.session_state.get(f"section-focus-{second_hash}") == 0
     assert app.session_state.get(f"trace-call-{first_hash}") is None
+    same_report_feedback = [
+        str(caption.value) for caption in app.caption
+        if "已定位当前记录中的" in str(caption.value)
+    ]
+    assert same_report_feedback == [
+        "已定位当前记录中的前日销售依据；比较选择保持不变，未重算或提交。"
+    ]
+    for value in same_report_feedback:
+        assert first["run_id"] not in value
+        assert second["run_id"] not in value
+        assert "ev-sales" not in value
+        assert "合成销售问题" not in value
     _assert_only_read_only_refresh(fake.requests)
 
 
@@ -354,7 +440,8 @@ def test_source_eviction_before_click_invalidates_without_jumping_to_neighbor(mo
     _queue_pending_navigation(
         app, [runs["run-east-0601"], runs["run-east-0602"]],
         identity_token=ANALYST_TOKEN, thread_id=THREAD,
-        current_run_id="run-east-0601", target_run_id="run-east-0602", side="later",
+        current_run_id="run-east-0601", selected_run_id="run-east-0602",
+        target_run_id="run-east-0602", side="later",
     )
     fake.runs[THREAD] = [runs["run-east-0601"]]
     app.run()
@@ -380,7 +467,8 @@ def test_current_record_eviction_before_click_does_not_select_neighbor(monkeypat
     _queue_pending_navigation(
         app, [runs["run-east-0602"], runs["run-east-0601"]],
         identity_token=ANALYST_TOKEN, thread_id=THREAD,
-        current_run_id="run-east-0602", target_run_id="run-east-0602", side="later",
+        current_run_id="run-east-0602", selected_run_id="run-east-0601",
+        target_run_id="run-east-0602", side="later",
     )
     fake.runs[THREAD] = [runs["run-east-0601"]]
     app.run()
@@ -389,6 +477,145 @@ def test_current_record_eviction_before_click_does_not_select_neighbor(monkeypat
     assert INVALID_WARNING in _rendered_text(app)
     assert _current_run_value(app) is None
     _assert_no_stale_focus(app, "run-east-0602")
+    _assert_only_read_only_refresh(fake.requests)
+
+
+def test_other_side_eviction_before_actual_current_side_click_invalidates(monkeypatch):
+    runs = _seed_runs()
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={THREAD: [runs["run-east-0601"], runs["run-east-0602"]]},
+    )
+    app = _open_analyst(monkeypatch, fake)
+    _click_button(app, "定位对应调用")
+    _click_button(app, "定位对应章节")
+    _select_comparison(app, "run-east-0602")
+    assert EARLIER_LABEL in _button_labels(app)
+    requests_before = len(fake.requests)
+
+    fake.runs[THREAD] = [runs["run-east-0601"]]
+    _click_button(app, EARLIER_LABEL)
+
+    assert not app.exception and not app.error
+    rendered = _rendered_text(app)
+    warnings = _invalid_warnings(app)
+    assert warnings == [INVALID_WARNING]
+    assert "已定位当前记录" not in rendered
+    assert "已切换到" not in rendered
+    assert "差额（后日−前日）" not in rendered
+    assert _current_run_value(app) == "run-east-0601"
+    _assert_no_stale_focus(app, "run-east-0602")
+    for internal in (
+        "run-east-0601", "run-east-0602", "ev-sales", "合成销售问题",
+    ):
+        assert internal not in warnings[0]
+    _assert_only_read_only_refresh(fake.requests[requests_before:])
+
+
+def test_equal_value_evidence_rebind_before_actual_current_side_click_invalidates(monkeypatch):
+    runs = _seed_runs()
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={THREAD: [runs["run-east-0601"], runs["run-east-0602"]]},
+    )
+    app = _open_analyst(monkeypatch, fake)
+    _click_button(app, "定位对应调用")
+    _click_button(app, "定位对应章节")
+    _select_comparison(app, "run-east-0602")
+    assert EARLIER_LABEL in _button_labels(app)
+
+    rebound = _rebind_sales_evidence(runs["run-east-0602"], "ev-sales-rebound")
+    old_record, old_reason = workbench_ui._sales_record_from_run(runs["run-east-0602"])
+    new_record, new_reason = workbench_ui._sales_record_from_run(rebound)
+    assert old_record is not None and old_reason is None
+    assert new_record is not None and new_reason is None
+    for field in (
+        "order_count", "units", "revenue_cents",
+        "section_index", "section_number", "call_index", "call_number",
+    ):
+        assert new_record[field] == old_record[field]
+    assert (
+        workbench_ui._sales_navigation_fingerprint(new_record)
+        != workbench_ui._sales_navigation_fingerprint(old_record)
+    )
+    assert workbench_ui._sales_comparison(runs["run-east-0601"], rebound)["status"] == "ready"
+
+    fake.runs[THREAD] = [runs["run-east-0601"], rebound]
+    requests_before = len(fake.requests)
+    _click_button(app, EARLIER_LABEL)
+
+    assert not app.exception and not app.error
+    rendered = _rendered_text(app)
+    warnings = _invalid_warnings(app)
+    assert warnings == [INVALID_WARNING]
+    assert "已定位当前记录" not in rendered
+    assert "已切换到" not in rendered
+    assert "差额（后日−前日）" not in rendered
+    assert _current_run_value(app) == "run-east-0601"
+    _assert_no_stale_focus(app, "run-east-0602")
+    for internal in (
+        "run-east-0601", "run-east-0602", "ev-sales", "ev-sales-rebound",
+        "合成销售问题",
+    ):
+        assert internal not in warnings[0]
+    _assert_only_read_only_refresh(fake.requests[requests_before:])
+
+
+def test_pending_navigation_rejects_tampered_side(monkeypatch):
+    runs = _seed_runs()
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={THREAD: [runs["run-east-0601"], runs["run-east-0602"]]},
+    )
+    app = _open_analyst(monkeypatch, fake)
+    _click_button(app, "定位对应调用")
+    _click_button(app, "定位对应章节")
+    _select_comparison(app, "run-east-0602")
+    _queue_pending_navigation(
+        app, [runs["run-east-0601"], runs["run-east-0602"]],
+        identity_token=ANALYST_TOKEN, thread_id=THREAD,
+        current_run_id="run-east-0601", selected_run_id="run-east-0602",
+        target_run_id="run-east-0601", side="later",
+    )
+    app.run()
+
+    assert not app.exception and not app.error
+    assert _invalid_warnings(app) == [INVALID_WARNING]
+    assert _current_run_value(app) == "run-east-0601"
+    assert "差额（后日−前日）" not in _rendered_text(app)
+    _assert_no_stale_focus(app, "run-east-0601")
+    _assert_only_read_only_refresh(fake.requests)
+
+
+def test_pending_navigation_rejects_changed_comparison_selection(monkeypatch):
+    runs = _seed_runs()
+    third = _sales_run(
+        "run-east-0601-third",
+        day="2026-06-01", region="华东",
+        order_count=2, units=12, revenue_cents=145000,
+    )
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True,
+        runs={THREAD: [runs["run-east-0601"], runs["run-east-0602"], third]},
+    )
+    app = _open_analyst(monkeypatch, fake)
+    _click_button(app, "定位对应调用")
+    _click_button(app, "定位对应章节")
+    _select_comparison(app, "run-east-0602")
+    _queue_pending_navigation(
+        app, [runs["run-east-0601"], runs["run-east-0602"], third],
+        identity_token=ANALYST_TOKEN, thread_id=THREAD,
+        current_run_id="run-east-0601", selected_run_id="run-east-0602",
+        target_run_id="run-east-0601", side="earlier",
+    )
+    app.session_state[workbench_ui.SALES_COMPARISON_SELECTION_KEY] = third["run_id"]
+    app.run()
+
+    assert not app.exception and not app.error
+    assert _invalid_warnings(app) == [INVALID_WARNING]
+    assert _current_run_value(app) == "run-east-0601"
+    assert "差额（后日−前日）" not in _rendered_text(app)
+    _assert_no_stale_focus(app, "run-east-0601")
     _assert_only_read_only_refresh(fake.requests)
 
 
@@ -404,7 +631,8 @@ def test_identity_change_before_click_invalidates_and_clears_old_focus(monkeypat
     _queue_pending_navigation(
         app, [runs["run-east-0601"], runs["run-east-0602"]],
         identity_token=ANALYST_TOKEN, thread_id=THREAD,
-        current_run_id="run-east-0601", target_run_id="run-east-0602", side="later",
+        current_run_id="run-east-0601", selected_run_id="run-east-0602",
+        target_run_id="run-east-0602", side="later",
     )
     app.text_input[0].input(VIEWER_TOKEN)
     app.run()
@@ -432,7 +660,8 @@ def test_thread_change_before_click_invalidates_and_clears_old_focus(monkeypatch
     _queue_pending_navigation(
         app, fake.runs["thread-a"],
         identity_token=ANALYST_TOKEN, thread_id="thread-a",
-        current_run_id="run-east-0601", target_run_id="run-east-0602", side="later",
+        current_run_id="run-east-0601", selected_run_id="run-east-0602",
+        target_run_id="run-east-0602", side="later",
     )
     _select_thread(app, "thread-b")
 

@@ -695,6 +695,10 @@ def test_demo_describes_comparison_source_navigation():
     assert "同身份、同线程、已加载且唯一的运行记录" in section
     assert "严格销售证据绑定" in section
     assert "不按列表顺序或相同调用序号猜测" in section
+    assert "原比较双方" in section
+    assert "同金额同位置下证据 ID 与引用同步换绑也会安全失效" in section
+    assert "同日同前缀记录在比较下拉中以当前窗口序位区分" in section
+    assert "选中值仍绑定具体运行而非序位" in section
     assert "原比较选择已清除，未自动重算或提交" in section
     assert "部分报告、报告/任务错配、重复证据或重复调用绑定不显示入口" in section
     assert "不跳到相邻记录，也不残留旧依据焦点" in section
