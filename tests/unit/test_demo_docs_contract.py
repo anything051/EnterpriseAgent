@@ -706,3 +706,38 @@ def test_demo_describes_comparison_source_navigation():
     assert "查看前日销售依据" in ui
     assert "查看后日销售依据" in ui
     assert (ROOT / "tests/unit/test_comparison_source_navigation.py").exists()
+
+
+def test_demo_describes_comparison_memory_replay():
+    demo = _read(DEMO)
+    section = _section(demo, "比较—记忆—失败报告联动回查（EA-096）")
+
+    assert "首轮 `2026-06-01` 华南销售汇总" in section
+    assert "次轮 `2026-06-02` 华南 C300 业务概览在库存持续超时下生成部分报告" in section
+    assert "第三轮同范围重新提交成功" in section
+    assert "加载记忆并建立有效比较" in section
+    assert "点击“加载记忆”一次（只读 `GET /agent/memories`）" in section
+    assert "订单笔数 0 笔 · 件数 +3 件 · 金额 ¥180.00" in section
+    assert "查看前日销售依据" in section
+    assert "查看单次调用依据" in section
+    assert "章节焦点落在“销售汇总”" in section
+    assert "2026-06-01 华南：1 笔订单，共 3 件，销售额 ¥300.00。" in section
+    assert "来源报告状态：已取得部分结果（缺少依据：库存快照）" in section
+    assert "库存查询商品：C300" in section
+    assert "已加载窗口第 2 条 · 其他运行" in section
+    assert "定位来源运行" in section
+    assert "库存服务超时，未取得有效结果" in section
+    assert "缺少依据：库存快照" in section
+    assert "无库存快照、无“安全库存对比”" in section
+    assert "旧差额与旧定位焦点均不显示" in section
+    assert "已定位当前记录中的后日销售依据；比较选择保持不变，未重算或提交。" in section
+    assert "已切换到后日销售记录并定位对应销售依据；原比较选择已清除，未自动重算或提交。" in section
+    assert "不误跳同日失败记录" in section
+    assert "3 次只读 GET" in section
+    assert "不新增 PUT/POST、恢复或记忆写入" in section
+    assert "三份报告深快照与记忆 API 内容在回查前后保持一致" in section
+    assert "测试取证直连请求不计入界面请求日志" in section
+    assert "不代表真实浏览器布局/滚动、真实库存服务、真实模型或真实网络超时" in section
+    assert "未运行公开集或 holdout" in section
+    assert "tests/unit/test_comparison_memory_replay.py" in section
+    assert (ROOT / "tests/unit/test_comparison_memory_replay.py").exists()
