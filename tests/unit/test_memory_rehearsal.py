@@ -9,6 +9,8 @@ by DemoHarness. No report or memory payload is preloaded.
 
 from __future__ import annotations
 
+import math
+
 from fastapi.testclient import TestClient
 import httpx
 import pytest
@@ -163,7 +165,16 @@ def _expected_preview_lines(
         if position is None:
             lines.append(f"第 {order} 条 · {label} · 未关联")
         else:
-            lines.append(f"第 {order} 条 · {label} · 对应已加载列表第 {position} 条")
+            line = f"第 {order} 条 · {label} · 对应已加载列表第 {position} 条"
+            score = item.get("score")
+            if (
+                not isinstance(score, bool)
+                and isinstance(score, (int, float))
+                and math.isfinite(score)
+                and 0 <= score <= 1
+            ):
+                line += f" · 词面相关分 {float(score):.4f}"
+            lines.append(line)
     return lines
 
 

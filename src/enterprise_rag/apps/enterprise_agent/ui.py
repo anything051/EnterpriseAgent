@@ -197,6 +197,10 @@ MEMORY_PREVIEW_PRESETS = {
 }
 MEMORY_PREVIEW_LIMIT = 8
 MEMORY_PREVIEW_BUTTON = "预览示例问题的记忆召回"
+MEMORY_PREVIEW_SCORE_NOTE = (
+    "词面相关分（0 至 1，四位小数）由服务端返回，仅用于排序；"
+    "不能证明记忆包含答案、代表置信度或已被模型采纳。"
+)
 PENDING_SUBMIT_KEY = "enterprise_pending_submit"
 SALES_COMPARISON_PREFIX = "sales-comparison-"
 SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
@@ -800,6 +804,23 @@ def _memory_preview_validity_fields(item: dict) -> tuple:
     return _parse_datetime(item.get("valid_until")), normalized_reason
 
 
+def _memory_preview_score_text(item) -> str | None:
+    if not isinstance(item, dict):
+        return None
+    score = item.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return None
+    try:
+        value = float(score)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(value) or value < 0 or value > 1:
+        return None
+    if value == 0:
+        value = 0.0
+    return f"{value:.4f}"
+
+
 def _memory_preview_rows(context_payload, loaded_payload, sections,
                          current_thread: str | None,
                          *, now: datetime | None = None,
@@ -865,12 +886,17 @@ def _memory_preview_rows(context_payload, loaded_payload, sections,
                 == _memory_preview_validity_fields(loaded_raw)
             ):
                 position = index
-        result.append({
+        row = {
             "tier": tier,
             "tier_label": MEMORY_TIERS[tier],
             "matched": position is not None,
             "position": position,
-        })
+        }
+        if position is not None:
+            score_text = _memory_preview_score_text(item)
+            if score_text is not None:
+                row["score"] = score_text
+        result.append(row)
     return result
 
 
@@ -2855,14 +2881,21 @@ def _show_memory_preview(preview: dict, loaded_payload, sections,
     if not rows:
         st.caption("本次示例问题未召回记忆。")
         return {}
+    score_shown = False
     for index, row in enumerate(rows, start=1):
         if row["matched"]:
-            st.caption(
+            line = (
                 f"第 {index} 条 · {row['tier_label']} · "
                 f"对应已加载列表第 {row['position']} 条"
             )
+            if score_text := row.get("score"):
+                line += f" · 词面相关分 {score_text}"
+                score_shown = True
+            st.caption(line)
         else:
             st.caption(f"第 {index} 条 · {row['tier_label']} · 未关联")
+    if score_shown:
+        st.caption(MEMORY_PREVIEW_SCORE_NOTE)
     return _memory_preview_links(rows)
 
 
