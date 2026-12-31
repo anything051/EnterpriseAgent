@@ -111,6 +111,11 @@ EXPECTED_ORDERS = {
     "default": tuple(DEFAULT_EXPECTED_ORDER),
     "inventory": tuple(INVENTORY_EXPECTED_ORDER),
 }
+EXPECTED_CANDIDATE_COUNTS = {
+    "small": {"working": 0, "episodic": 17, "semantic": 17},
+    "large": {"working": 0, "episodic": 217, "semantic": 217},
+}
+BASELINE_SOURCE = "EA-089 fixed EXPECTED_ORDERS (not small-tier observed order)"
 REAL_BASE_TIME = datetime(2026, 6, 1, 9, tzinfo=timezone.utc)
 ARCHIVE_FILES = ("config.json", "metrics.json", "report.md", "samples.jsonl", "warmup.jsonl")
 
@@ -289,6 +294,39 @@ def seed_tier(client, token: str, *, extra_count: int) -> dict:
     }
 
 
+def _parse_context_payload(payload: object, *, expected_query: str) -> dict:
+    """Safely interpret a context response payload without retaining its content."""
+    json_ok = isinstance(payload, dict)
+    structure_ok = False
+    structure_reason = None
+    contents: list[str] = []
+    if json_ok:
+        items = payload.get("items")
+        if not isinstance(items, list):
+            structure_reason = "malformed_payload"
+        else:
+            structure_ok = True
+            for item in items:
+                if not isinstance(item, dict):
+                    structure_ok = False
+                    structure_reason = "malformed_payload"
+                    break
+                content = item.get("content")
+                if not isinstance(content, str):
+                    structure_ok = False
+                    structure_reason = "missing_content"
+                    break
+                contents.append(content)
+    query_echo_ok = bool(json_ok and payload.get("query") == expected_query)
+    return {
+        "json_ok": json_ok,
+        "structure_ok": structure_ok,
+        "structure_reason": structure_reason,
+        "query_echo_ok": query_echo_ok,
+        "contents": contents if structure_ok else [],
+    }
+
+
 def capture_context(client, token: str, thread_id: str, query: str, *, limit: int = LIMIT) -> dict:
     """Run one context read while capturing the real candidates passed to selection."""
     service_module = importlib.import_module(
@@ -307,29 +345,73 @@ def capture_context(client, token: str, thread_id: str, query: str, *, limit: in
         captured["selection_limit"] = limit
         return original(candidates, query, limit=limit)
 
+    error_type = None
+    response = None
     service_module.select_relevant_memories = spy
     try:
-        response = client.get(
-            "/agent/memories/context",
-            headers=_auth(token),
-            params={"query": query, "thread_id": thread_id, "limit": limit},
-        )
+        try:
+            response = client.get(
+                "/agent/memories/context",
+                headers=_auth(token),
+                params={"query": query, "thread_id": thread_id, "limit": limit},
+            )
+        except Exception as exc:  # noqa: BLE001 - recorded, not swallowed
+            error_type = type(exc).__name__
     finally:
         service_module.select_relevant_memories = original
-    payload = response.json() if response.status_code == 200 else None
-    contents = (
-        [item["content"] for item in payload.get("items", [])]
-        if isinstance(payload, dict) else []
-    )
+
+    status_code = response.status_code if response is not None else None
+    payload = None
+    json_ok = False
+    if response is not None and status_code == 200:
+        try:
+            payload = response.json()
+            json_ok = isinstance(payload, dict)
+        except Exception:  # noqa: BLE001 - malformed body is a recorded failure
+            json_ok = False
+    parsed = _parse_context_payload(payload if json_ok else None, expected_query=query)
     return {
-        "status_code": response.status_code,
-        "query_echo_ok": bool(isinstance(payload, dict) and payload.get("query") == query),
+        "status_code": status_code,
+        "exception_type": error_type,
+        "json_ok": json_ok,
+        "structure_ok": parsed["structure_ok"],
+        "structure_reason": parsed["structure_reason"],
+        "query_echo_ok": parsed["query_echo_ok"],
         "candidate_counts": captured.get("candidate_counts", {}),
         "candidate_total": captured.get("candidate_total"),
         "selection_limit": captured.get("selection_limit"),
-        "selected_count": len(contents),
-        "contents": contents,
+        "selected_count": len(parsed["contents"]),
+        "contents": parsed["contents"],
     }
+
+
+def evaluate_control(tier: str, preset: str, captured: dict) -> dict:
+    """Judge pre-measurement validation against fixed EA-089 expectations."""
+    expected_counts = EXPECTED_CANDIDATE_COUNTS[tier]
+    counts = captured.get("candidate_counts") or {}
+    contents = tuple(captured.get("contents") or ())
+    expected_order = EXPECTED_ORDERS[preset]
+    counts_match = counts == expected_counts
+    order_matches = contents == expected_order
+    control_ok = bool(
+        captured.get("exception_type") is None
+        and captured.get("status_code") == 200
+        and captured.get("json_ok")
+        and captured.get("structure_ok")
+        and captured.get("query_echo_ok")
+        and counts_match
+        and order_matches
+        and captured.get("selected_count") == len(expected_order)
+    )
+    row = {key: value for key, value in captured.items() if key != "contents"}
+    row.update({
+        "expected_candidate_counts": expected_counts,
+        "candidate_counts_match": counts_match,
+        "order_matches_expected": order_matches,
+        "order_length": len(contents),
+        "control_ok": control_ok,
+    })
+    return row
 
 
 def _timed_request(
@@ -361,25 +443,27 @@ def _timed_request(
     status_code = response.status_code if response is not None else None
     json_ok = False
     payload = None
-    if status_code == 200:
+    if response is not None and status_code == 200:
         try:
             payload = response.json()
             json_ok = isinstance(payload, dict)
-        except ValueError:
+        except Exception:  # noqa: BLE001 - malformed body is a recorded failure
             json_ok = False
-    items = payload.get("items", []) if json_ok else []
-    contents = [item.get("content") for item in items] if isinstance(items, list) else []
-    query_echo_ok = bool(json_ok and payload.get("query") == spec.query)
+    parsed = _parse_context_payload(payload if json_ok else None, expected_query=spec.query)
+    structure_ok = parsed["structure_ok"]
+    structure_reason = parsed["structure_reason"]
+    contents = parsed["contents"]
+    query_echo_ok = parsed["query_echo_ok"]
     item_count = len(contents)
-    within_limit_ok = item_count <= limit
-    order_ok = tuple(contents) == baseline_order
+    within_limit_ok = structure_ok and item_count <= limit
+    order_ok = structure_ok and tuple(contents) == baseline_order
 
     measurement_ok = (
         error_type is None
         and status_code == 200
         and valid_duration_ms(duration_ms)
     )
-    contract_ok = query_echo_ok and within_limit_ok and order_ok
+    contract_ok = structure_ok and query_echo_ok and within_limit_ok and order_ok
     valid = measurement_ok and contract_ok
 
     failure_reason = None
@@ -392,6 +476,8 @@ def _timed_request(
             failure_reason = "invalid_duration"
         elif not json_ok:
             failure_reason = "invalid_json"
+        elif not structure_ok:
+            failure_reason = structure_reason or "malformed_payload"
         elif not query_echo_ok:
             failure_reason = "query_echo_mismatch"
         elif not within_limit_ok:
@@ -474,6 +560,9 @@ def run_measurement(samples: int, warmup: int) -> tuple[dict[str, list[dict]], d
                 "candidate_growth": {},
                 "order_identical_across_tiers": {},
                 "expected_order_match": {},
+                "baseline_source": BASELINE_SOURCE,
+                "valid_control": True,
+                "invalid_controls": [],
                 "seeded_writes": {},
                 "extra_records": {
                     "count": EXTRA_LARGE_COUNT,
@@ -495,20 +584,18 @@ def run_measurement(samples: int, warmup: int) -> tuple[dict[str, list[dict]], d
                         runtime["client"], ANALYST_TOKEN, runtime["thread_id"],
                         PRESET_QUERIES[preset],
                     )
-                    contents = tuple(captured.pop("contents"))
-                    observed_orders[tier][preset] = contents
-                    validation["tiers"][tier][preset] = {
-                        **captured,
-                        "order_matches_expected": contents == EXPECTED_ORDERS[preset],
-                        "order_length": len(contents),
-                    }
-                    validation["expected_order_match"][f"{tier}_{preset}"] = (
-                        contents == EXPECTED_ORDERS[preset]
-                    )
-            baseline_orders: dict[str, tuple[str, ...]] = observed_orders["small"]
+                    observed_orders[tier][preset] = tuple(captured.get("contents") or ())
+                    row = evaluate_control(tier, preset, captured)
+                    validation["tiers"][tier][preset] = row
+                    validation["expected_order_match"][f"{tier}_{preset}"] = row[
+                        "order_matches_expected"
+                    ]
+                    if not row["control_ok"]:
+                        validation["valid_control"] = False
+                        validation["invalid_controls"].append(f"{tier}_{preset}")
             for preset in PRESETS:
-                small_counts = validation["tiers"]["small"][preset]["candidate_counts"]
-                large_counts = validation["tiers"]["large"][preset]["candidate_counts"]
+                small_counts = validation["tiers"]["small"][preset].get("candidate_counts") or {}
+                large_counts = validation["tiers"]["large"][preset].get("candidate_counts") or {}
                 validation["candidate_growth"][preset] = {
                     layer: large_counts.get(layer, 0) - small_counts.get(layer, 0)
                     for layer in ("working", "episodic", "semantic")
@@ -525,7 +612,7 @@ def run_measurement(samples: int, warmup: int) -> tuple[dict[str, list[dict]], d
                     runtime = runtimes[spec.tier]
                     record = _timed_request(
                         spec, runtime["client"], ANALYST_TOKEN, runtime["thread_id"],
-                        baseline_orders[spec.preset],
+                        EXPECTED_ORDERS[spec.preset],
                         round_no=0, sample_no=warm_index, order_position=position,
                     )
                     record["warmup"] = warm_index
@@ -542,7 +629,7 @@ def run_measurement(samples: int, warmup: int) -> tuple[dict[str, list[dict]], d
                     runtime = runtimes[spec.tier]
                     record = _timed_request(
                         spec, runtime["client"], ANALYST_TOKEN, runtime["thread_id"],
-                        baseline_orders[spec.preset],
+                        EXPECTED_ORDERS[spec.preset],
                         round_no=round_index + 1, sample_no=round_index + 1,
                         order_position=position,
                     )
@@ -701,10 +788,14 @@ def build_config(
             },
             "validity_definition": (
                 "valid = measurement_ok and contract_ok; exception, non-200 status or "
-                "invalid duration are measurement failures; query echo, limit or "
-                "selected-order mismatches are contract failures; invalid samples "
-                "stay in the per-group denominator"
+                "invalid duration are measurement failures; invalid JSON, malformed "
+                "payload (items not a list, item not an object, missing content), "
+                "query echo, limit or selected-order mismatches are contract failures; "
+                "selected order is judged against fixed EA-089 EXPECTED_ORDERS, never "
+                "the small-tier observed order; invalid samples stay in the per-group "
+                "denominator and are excluded from quantiles"
             ),
+            "baseline_source": BASELINE_SOURCE,
             "no_machine_duration_threshold": True,
             "no_online_extrapolation": True,
         },
@@ -757,12 +848,13 @@ def _order_rows(validation: dict) -> list[str]:
     for tier in TIERS:
         for preset in PRESETS:
             data = validation["tiers"][tier][preset]
-            counts = data["candidate_counts"]
+            counts = data.get("candidate_counts") or {}
             rows.append(
                 f"| {tier} | {preset} | {counts.get('working', 0)} | "
                 f"{counts.get('episodic', 0)} | {counts.get('semantic', 0)} | "
-                f"{data['candidate_total']} | {data['selected_count']} | "
-                f"{'是' if data['order_matches_expected'] else '否'} |"
+                f"{data.get('candidate_total')} | {data.get('selected_count', 0)} | "
+                f"{'是' if data.get('order_matches_expected') else '否'} | "
+                f"{'是' if data.get('control_ok') else '否'} |"
             )
     return rows
 
@@ -790,9 +882,12 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "",
         "## 候选规模与顺序校验（计时外）",
         "",
-        "| 档位 | 预设 | working | episodic | semantic | 候选合计 | 入选数 | 顺序符合 EA-089 预期 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+        "| 档位 | 预设 | working | episodic | semantic | 候选合计 | 入选数 | 顺序符合 EA-089 预期 | 对照有效 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
         *_order_rows(validation),
+        "",
+        f"- 顺序判定基准：{validation.get('baseline_source', BASELINE_SOURCE)}。",
+        f"- 预校验对照有效：`{'是' if validation.get('valid_control') else '否'}`；无效对照：`{', '.join(validation.get('invalid_controls') or []) or '无'}`。",
         "",
         "| 预设 | working 增量 | episodic 增量 | semantic 增量 | 两档顺序一致 |",
         "| --- | ---: | ---: | ---: | --- |",
@@ -839,7 +934,7 @@ def build_report_md(config: dict, metrics: dict) -> str:
         "## 失败与分母",
         "",
         f"- 失败样本数：`{metrics['failure_count']}`（逐条保留于 `samples.jsonl` 与 `metrics.json` 的 `failures`，不丢样、不调参续命）。",
-        "- 有效样本定义：`measurement_ok`（无异常、状态 200、时长有效）且 `contract_ok`（查询回显、limit 上限、入选内容顺序一致）。",
+        "- 有效样本定义：`measurement_ok`（无异常、状态 200、时长有效）且 `contract_ok`（结构合法、查询回显、limit 上限、入选内容顺序与 EA-089 固定预期一致）；非法 JSON、`items=[null]`、缺 `content`、非 200、请求异常均安全记入脱敏原因与分母，不计分位数。",
         "",
         "## 环境与复现",
         "",

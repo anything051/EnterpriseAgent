@@ -79,6 +79,11 @@ def test_protocol_constants_lock_scope_and_groups():
     assert scale.PRESETS == ("default", "inventory")
     assert scale.DEFAULT_QUERY != scale.INVENTORY_QUERY
     assert scale.ARCHIVE_FILES == ARCHIVE_FILES
+    assert scale.EXPECTED_CANDIDATE_COUNTS == {
+        "small": {"working": 0, "episodic": 17, "semantic": 17},
+        "large": {"working": 0, "episodic": 217, "semantic": 217},
+    }
+    assert "EXPECTED_ORDERS" in scale.BASELINE_SOURCE
 
 
 def test_seed_reuses_ea089_facts_and_large_extras_have_no_query_overlap():
@@ -376,11 +381,28 @@ def test_live_measurement_reproduces_candidate_counts_and_order_contract():
     assert set(records) == set(GROUPS)
     assert set(warmups) == set(GROUPS)
     validation = metadata["validation"]
+    assert validation["valid_control"] is True
+    assert validation["invalid_controls"] == []
+    assert validation["baseline_source"] == scale.BASELINE_SOURCE
     assert validation["tiers"]["small"]["default"]["candidate_counts"] == {
         "working": 0, "episodic": 17, "semantic": 17,
     }
     assert validation["tiers"]["large"]["default"]["candidate_counts"] == {
         "working": 0, "episodic": 217, "semantic": 217,
+    }
+    for tier in ("small", "large"):
+        for preset in ("default", "inventory"):
+            row = validation["tiers"][tier][preset]
+            assert row["candidate_counts"] == scale.EXPECTED_CANDIDATE_COUNTS[tier]
+            assert row["candidate_counts_match"] is True
+            assert row["order_matches_expected"] is True
+            assert row["control_ok"] is True
+            assert row["selected_count"] == len(scale.EXPECTED_ORDERS[preset])
+            assert row["status_code"] == 200
+            assert row["query_echo_ok"] is True
+    assert validation["candidate_growth"] == {
+        preset: {"working": 0, "episodic": 200, "semantic": 200}
+        for preset in ("default", "inventory")
     }
     assert validation["order_identical_across_tiers"] == {
         "default": True, "inventory": True,
@@ -390,6 +412,327 @@ def test_live_measurement_reproduces_candidate_counts_and_order_contract():
         assert len(records[group]) == 30
         assert all(record["valid"] for record in records[group])
         assert all(record["status_code"] == 200 for record in records[group])
+        assert all(record["query_echo_ok"] for record in records[group])
+        assert all(record["within_limit_ok"] for record in records[group])
         assert all(record["order_ok"] for record in records[group])
+        assert all(record["item_count"] == 8 for record in records[group])
         assert len(warmups[group]) == 1
         assert all(record["valid"] for record in warmups[group])
+
+
+class _FakeResponse:
+    def __init__(self, status_code, payload=None, json_error=None):
+        self.status_code = status_code
+        self._payload = payload
+        self._json_error = json_error
+
+    def json(self):
+        if self._json_error is not None:
+            raise self._json_error
+        return self._payload
+
+
+class _FakeClient:
+    def __init__(self, responses):
+        self._responses = list(responses)
+
+    def get(self, *args, **kwargs):
+        response = self._responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def _valid_context_payload(preset):
+    return {
+        "query": scale.PRESET_QUERIES[preset],
+        "items": [{"content": content} for content in scale.EXPECTED_ORDERS[preset]],
+    }
+
+
+def _timed_with(spec, response, *, round_no=1, sample_no=1, order_position=1):
+    return scale._timed_request(
+        spec, _FakeClient([response]), "token", "thread",
+        scale.EXPECTED_ORDERS[spec.preset],
+        round_no=round_no, sample_no=sample_no, order_position=order_position,
+    )
+
+
+def test_synthetic_wrong_order_and_wrong_query_are_rejected_by_real_judgment():
+    spec = scale.GROUP_SPECS["small_default"]
+
+    wrong_order = _valid_context_payload("default")
+    wrong_order["items"] = list(reversed(wrong_order["items"]))
+    record = _timed_with(spec, _FakeResponse(200, wrong_order))
+    assert record["valid"] is False
+    assert record["measurement_ok"] is True
+    assert record["contract_ok"] is False
+    assert record["order_ok"] is False
+    assert record["failure_reason"] == "order_mismatch"
+
+    wrong_query = _valid_context_payload("default")
+    wrong_query["query"] = scale.PRESET_QUERIES["inventory"]
+    record = _timed_with(spec, _FakeResponse(200, wrong_query))
+    assert record["valid"] is False
+    assert record["query_echo_ok"] is False
+    assert record["order_ok"] is True
+    assert record["failure_reason"] == "query_echo_mismatch"
+
+
+@pytest.mark.parametrize(
+    ("response", "expected_reason"),
+    [
+        (
+            _FakeResponse(
+                200,
+                {"query": scale.PRESET_QUERIES["default"], "items": [None]},
+            ),
+            "malformed_payload",
+        ),
+        (
+            _FakeResponse(
+                200,
+                {
+                    "query": scale.PRESET_QUERIES["default"],
+                    "items": [{"title": "LEAK_MARKER"}],
+                },
+            ),
+            "missing_content",
+        ),
+        (
+            _FakeResponse(
+                200,
+                {"query": scale.PRESET_QUERIES["default"], "items": "not-a-list"},
+            ),
+            "malformed_payload",
+        ),
+        (_FakeResponse(200, ["not", "an", "object"]), "invalid_json"),
+        (_FakeResponse(200, json_error=ValueError("LEAK_MARKER")), "invalid_json"),
+        (_FakeResponse(500, {"detail": "LEAK_MARKER"}), "non_200_status"),
+        (RuntimeError("LEAK_MARKER"), "exception"),
+    ],
+)
+def test_synthetic_malformed_non200_and_exception_are_safe_and_desensitized(
+    response, expected_reason,
+):
+    spec = scale.GROUP_SPECS["small_default"]
+    record = _timed_with(spec, response)
+    assert record["valid"] is False
+    assert record["failure_reason"] == expected_reason
+    serialized = json.dumps(record, ensure_ascii=False)
+    assert "LEAK_MARKER" not in serialized
+    assert "content" not in record
+    if expected_reason == "exception":
+        assert record["exception_type"] == "RuntimeError"
+        assert record["status_code"] is None
+        assert record["measurement_ok"] is False
+    if expected_reason == "non_200_status":
+        assert record["status_code"] == 500
+        assert record["measurement_ok"] is False
+    if expected_reason in {"malformed_payload", "missing_content"}:
+        assert record["order_ok"] is False
+        assert record["within_limit_ok"] is False
+        assert record["contract_ok"] is False
+
+
+def test_synthetic_failures_stay_in_denominator_and_recovery_is_scored():
+    spec = scale.GROUP_SPECS["small_default"]
+    good = _valid_context_payload("default")
+    wrong_order = _valid_context_payload("default")
+    wrong_order["items"] = list(reversed(wrong_order["items"]))
+    missing = {
+        "query": scale.PRESET_QUERIES["default"],
+        "items": [{"title": "LEAK_MARKER"}],
+    }
+    malformed = {"query": scale.PRESET_QUERIES["default"], "items": [None]}
+    responses = [
+        _FakeResponse(200, wrong_order),
+        _FakeResponse(200, malformed),
+        _FakeResponse(200, missing),
+        _FakeResponse(500, {"detail": "LEAK_MARKER"}),
+        RuntimeError("LEAK_MARKER"),
+        _FakeResponse(200, good),
+    ]
+    client = _FakeClient(responses)
+    records = [
+        scale._timed_request(
+            spec, client, "token", "thread", scale.EXPECTED_ORDERS["default"],
+            round_no=index + 1, sample_no=index + 1, order_position=1,
+        )
+        for index in range(len(responses))
+    ]
+    assert [record["valid"] for record in records] == [
+        False, False, False, False, False, True,
+    ]
+    assert [record["failure_reason"] for record in records] == [
+        "order_mismatch", "malformed_payload", "missing_content",
+        "non_200_status", "exception", None,
+    ]
+    summary = scale.summarize_group(spec, records)
+    assert summary["attempts"] == 6
+    assert summary["total"] == 6
+    assert summary["valid"] == 1
+    assert summary["n"] == 1
+    assert summary["excluded"] == 5
+    assert summary["failure_rate"] == round(5 / 6, 4)
+    assert summary["exclusion_reasons"] == {
+        "order_mismatch": 1,
+        "malformed_payload": 1,
+        "missing_content": 1,
+        "non_200_status": 1,
+        "exception": 1,
+    }
+    assert summary["duration_ms"]["n"] == 1
+    assert summary["duration_ms"]["p50"] == round(records[-1]["duration_ms"], 2)
+    assert summary["duration_ms"]["p95"] == round(records[-1]["duration_ms"], 2)
+    assert "LEAK_MARKER" not in json.dumps(summary, ensure_ascii=False)
+    assert "LEAK_MARKER" not in json.dumps(records, ensure_ascii=False)
+
+
+def test_build_metrics_aggregates_synthetic_failures_without_content_leak():
+    records = {}
+    for group in GROUPS:
+        spec = scale.GROUP_SPECS[group]
+        records[group] = [
+            _timed_with(spec, _FakeResponse(200, _valid_context_payload(spec.preset))),
+        ]
+    spec = scale.GROUP_SPECS["small_default"]
+    records["small_default"].insert(
+        0,
+        _timed_with(
+            spec,
+            _FakeResponse(
+                200,
+                {"query": scale.PRESET_QUERIES["default"], "items": [None]},
+            ),
+            round_no=1,
+        ),
+    )
+    config = {
+        "run_id": "synthetic-run",
+        "created_at": "2026-12-31T00:00:00+00:00",
+        "output": "<external>",
+    }
+    validation = {
+        "tiers": {
+            tier: {preset: {} for preset in scale.PRESETS} for tier in scale.TIERS
+        },
+        "candidate_growth": {
+            preset: {"working": 0, "episodic": 0, "semantic": 0}
+            for preset in scale.PRESETS
+        },
+        "order_identical_across_tiers": {
+            preset: True for preset in scale.PRESETS
+        },
+    }
+    metrics = scale.build_metrics(
+        config, records, {group: [] for group in GROUPS}, validation,
+    )
+    assert metrics["failure_count"] == 1
+    assert metrics["failures"][0]["failure_reason"] == "malformed_payload"
+    assert metrics["groups"]["small_default"]["attempts"] == 2
+    assert metrics["groups"]["small_default"]["valid"] == 1
+    assert metrics["groups"]["small_default"]["excluded"] == 1
+    assert metrics["groups"]["small_default"]["failure_rate"] == 0.5
+    assert "LEAK_MARKER" not in json.dumps(metrics, ensure_ascii=False)
+
+
+def test_evaluate_control_flags_exception_and_scale_mismatch():
+    good = {
+        "status_code": 200,
+        "exception_type": None,
+        "json_ok": True,
+        "structure_ok": True,
+        "structure_reason": None,
+        "query_echo_ok": True,
+        "candidate_counts": {"working": 0, "episodic": 17, "semantic": 17},
+        "candidate_total": 34,
+        "selection_limit": 8,
+        "selected_count": len(scale.EXPECTED_ORDERS["default"]),
+        "contents": list(scale.EXPECTED_ORDERS["default"]),
+    }
+    row = scale.evaluate_control("small", "default", good)
+    assert row["control_ok"] is True
+    assert row["candidate_counts_match"] is True
+    assert row["order_matches_expected"] is True
+    assert "contents" not in row
+
+    mismatch = {
+        **good,
+        "candidate_counts": {"working": 0, "episodic": 16, "semantic": 17},
+    }
+    row = scale.evaluate_control("small", "default", mismatch)
+    assert row["control_ok"] is False
+    assert row["candidate_counts_match"] is False
+
+    exception = {
+        **good,
+        "exception_type": "RuntimeError",
+        "status_code": None,
+        "json_ok": False,
+        "structure_ok": False,
+        "query_echo_ok": False,
+        "candidate_counts": {},
+        "candidate_total": None,
+        "selected_count": 0,
+        "contents": [],
+    }
+    row = scale.evaluate_control("small", "default", exception)
+    assert row["control_ok"] is False
+    assert row["exception_type"] == "RuntimeError"
+
+
+def test_capture_context_handles_exception_and_malformed_payloads():
+    malformed = _FakeResponse(
+        200, {"query": scale.PRESET_QUERIES["default"], "items": [None]},
+    )
+    captured = scale.capture_context(
+        _FakeClient([malformed]), "token", "thread",
+        scale.PRESET_QUERIES["default"],
+    )
+    assert captured["exception_type"] is None
+    assert captured["structure_ok"] is False
+    assert captured["structure_reason"] == "malformed_payload"
+    assert captured["contents"] == []
+    assert scale.evaluate_control("small", "default", captured)["control_ok"] is False
+
+    captured = scale.capture_context(
+        _FakeClient([RuntimeError("LEAK_MARKER")]), "token", "thread",
+        scale.PRESET_QUERIES["default"],
+    )
+    assert captured["exception_type"] == "RuntimeError"
+    assert captured["status_code"] is None
+    assert captured["contents"] == []
+    assert "LEAK_MARKER" not in json.dumps(captured, ensure_ascii=False)
+    assert scale.evaluate_control("small", "default", captured)["control_ok"] is False
+
+
+def test_measurement_baseline_is_fixed_expected_order_not_small_observed(monkeypatch):
+    pytest.importorskip("langgraph.graph")
+    seen_baselines = []
+    real_timed = scale._timed_request
+
+    def spy_timed(spec, client, token, thread_id, baseline_order, **kwargs):
+        seen_baselines.append((spec.preset, tuple(baseline_order)))
+        return real_timed(spec, client, token, thread_id, baseline_order, **kwargs)
+
+    monkeypatch.setattr(scale, "_timed_request", spy_timed)
+
+    real_capture = scale.capture_context
+
+    def fake_capture(client, token, thread_id, query, *, limit=scale.LIMIT):
+        result = real_capture(client, token, thread_id, query, limit=limit)
+        if query == scale.PRESET_QUERIES["default"]:
+            result["contents"] = list(reversed(result["contents"]))
+        return result
+
+    monkeypatch.setattr(scale, "capture_context", fake_capture)
+    records, _, metadata = scale.run_measurement(samples=30, warmup=0)
+    validation = metadata["validation"]
+    assert validation["valid_control"] is False
+    assert set(validation["invalid_controls"]) == {"small_default", "large_default"}
+    assert validation["baseline_source"] == scale.BASELINE_SOURCE
+    assert seen_baselines
+    for preset, baseline in seen_baselines:
+        assert baseline == scale.EXPECTED_ORDERS[preset]
+    assert all(record["valid"] for group in GROUPS for record in records[group])
