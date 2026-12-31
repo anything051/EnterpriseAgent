@@ -1,4 +1,4 @@
-"""EA-094F: static inventory form scope notice next to the product control."""
+"""EA-094F: inventory form scope notice position and single-submit timing."""
 
 from __future__ import annotations
 
@@ -30,7 +30,6 @@ from test_workbench_scenarios import (
     VIEWER_TOKEN as SCENARIO_VIEWER_TOKEN,
     ScenarioAPI,
     _open_app,
-    _submit_report,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,11 +52,68 @@ INVENTORY_FORM_SCOPE_NOTICE = (
 )
 
 
+def _selectbox_values(app, *labels: str) -> dict[str, str]:
+    values = {}
+    for label in labels:
+        matches = [box for box in app.selectbox if box.label == label]
+        assert len(matches) == 1, f"控件 {label} 数量异常：{len(matches)}"
+        values[label] = matches[0].value
+    return values
+
+
+def _form_children(app) -> list:
+    def walk(node):
+        children = list(getattr(node, "children", []) or [])
+        labels = {getattr(child, "label", None) for child in children}
+        if {"商品", "生成报告"} <= labels:
+            return children
+        for child in children:
+            found = walk(child)
+            if found is not None:
+                return found
+        return None
+
+    children = walk(app.main)
+    assert children is not None, "未找到同时包含商品控件与生成报告按钮的表单块"
+    return children
+
+
 def _scope_captions(app) -> list[str]:
-    return [
-        caption.value for caption in app.caption
+    all_notices = [
+        caption.value
+        for caption in app.caption
         if isinstance(caption.value, str) and caption.value.startswith("口径说明：")
     ]
+    products = [box for box in app.selectbox if box.label == "商品"]
+    if not products:
+        assert all_notices == []
+        return []
+    assert len(products) == 1
+
+    children = _form_children(app)
+    product_indices = [
+        index for index, child in enumerate(children)
+        if getattr(child, "label", None) == "商品"
+    ]
+    submit_indices = [
+        index for index, child in enumerate(children)
+        if getattr(child, "label", None) == "生成报告"
+    ]
+    assert len(product_indices) == 1
+    assert len(submit_indices) == 1
+    product_index = product_indices[0]
+    submit_index = submit_indices[0]
+    assert product_index < submit_index
+
+    notices = [
+        child.value
+        for child in children[product_index + 1:submit_index]
+        if isinstance(getattr(child, "value", None), str)
+        and child.value.startswith("口径说明：")
+    ]
+    assert len(notices) == 1
+    assert notices == all_notices
+    return notices
 
 
 def _select_labels(app) -> set[str]:
@@ -163,25 +219,64 @@ def test_apptest_same_sku_date_region_change_keeps_inventory_parameter(monkeypat
     assert not app.exception and not app.error
 
     _select(app, "任务类型", "overview")
+    assert not app.exception and not app.error
+    stage_start = len(fake.requests)
     _select(app, "商品", "C300")
     _select(app, "销售日期", "2026-06-01")
     _select(app, "区域", "华东")
-    _submit_report(app, "口径演练：核对 2026-06-01 华东销售与 C300 库存。")
     assert not app.exception and not app.error
+    assert _selectbox_values(app, "商品", "销售日期", "区域") == {
+        "商品": "C300",
+        "销售日期": "2026-06-01",
+        "区域": "华东",
+    }
+    first_question = "口径演练：核对 2026-06-01 华东销售与 C300 库存。"
+    _set_question(app, first_question)
+    assert not any(method != "GET" for method, _path in fake.requests[stage_start:])
+    puts_before = len(fake.put_payloads)
+    _click(app, "生成报告")
+    assert not app.exception and not app.error
+    assert len(fake.put_payloads) == puts_before + 1
     assert len(fake.put_payloads) == 1
     first = fake.put_payloads[0]["payload"]
+    assert first == {
+        "kind": "overview",
+        "question": first_question,
+        "day": "2026-06-01",
+        "region": "华东",
+        "sku": "C300",
+    }
     assert first["kind"] == "overview"
     assert first["sku"] == "C300"
     assert first["day"] == "2026-06-01"
     assert first["region"] == "华东"
 
+    stage_start = len(fake.requests)
     _select(app, "销售日期", "2026-06-02")
     _select(app, "区域", "华南")
-    assert next(box for box in app.selectbox if box.label == "商品").value == "C300"
-    _submit_report(app, "口径演练：核对 2026-06-02 华南销售与 C300 库存。")
     assert not app.exception and not app.error
+    assert next(box for box in app.selectbox if box.label == "商品").value == "C300"
+    assert _selectbox_values(app, "商品", "销售日期", "区域") == {
+        "商品": "C300",
+        "销售日期": "2026-06-02",
+        "区域": "华南",
+    }
+    second_question = "口径演练：核对 2026-06-02 华南销售与 C300 库存。"
+    _set_question(app, second_question)
+    assert not any(method != "GET" for method, _path in fake.requests[stage_start:])
+    puts_before = len(fake.put_payloads)
+    _click(app, "生成报告")
+    assert not app.exception and not app.error
+    assert len(fake.put_payloads) == puts_before + 1
     assert len(fake.put_payloads) == 2
     second = fake.put_payloads[1]["payload"]
+    assert second == {
+        "kind": "overview",
+        "question": second_question,
+        "day": "2026-06-02",
+        "region": "华南",
+        "sku": "C300",
+    }
     assert second["kind"] == "overview"
     assert second["sku"] == first["sku"] == "C300"
     assert second["day"] == "2026-06-02"
@@ -196,12 +291,26 @@ def test_apptest_same_sku_date_region_change_keeps_inventory_parameter(monkeypat
     }
 
     _select(app, "任务类型", "inventory")
-    assert _scope_captions(app) == [INVENTORY_FORM_SCOPE_NOTICE]
-    _select(app, "商品", "C300")
-    _submit_report(app, "口径演练：查询 C300 固定库存快照。")
     assert not app.exception and not app.error
+    assert _scope_captions(app) == [INVENTORY_FORM_SCOPE_NOTICE]
+    stage_start = len(fake.requests)
+    _select(app, "商品", "C300")
+    assert not app.exception and not app.error
+    assert _selectbox_values(app, "商品") == {"商品": "C300"}
+    inventory_question = "口径演练：查询 C300 固定库存快照。"
+    _set_question(app, inventory_question)
+    assert not any(method != "GET" for method, _path in fake.requests[stage_start:])
+    puts_before = len(fake.put_payloads)
+    _click(app, "生成报告")
+    assert not app.exception and not app.error
+    assert len(fake.put_payloads) == puts_before + 1
     assert len(fake.put_payloads) == 3
     inventory = fake.put_payloads[2]["payload"]
+    assert inventory == {
+        "kind": "inventory",
+        "question": inventory_question,
+        "sku": "C300",
+    }
     assert inventory["kind"] == "inventory"
     assert inventory["sku"] == first["sku"] == "C300"
     assert "day" not in inventory and "region" not in inventory
@@ -244,23 +353,40 @@ def test_apptest_overview_harness_same_c300_changes_date_region_only(scope_harne
 
     assert _scope_captions(app) == [OVERVIEW_FORM_SCOPE_NOTICE]
     calls_start = len(harness.tools.calls)
+    puts_before = len(harness.requests("PUT"))
+    log_start = len(harness.http_log)
     _select(app, "销售日期", "2026-06-01")
     _select(app, "区域", "华东")
     _select(app, "商品", "C300")
-    _set_question(app, "口径演练：核对 2026-06-01 华东销售与 C300 库存。")
+    assert not app.exception and not app.error
+    assert _selectbox_values(app, "销售日期", "区域", "商品") == {
+        "销售日期": "2026-06-01",
+        "区域": "华东",
+        "商品": "C300",
+    }
+    first_question = "口径演练：核对 2026-06-01 华东销售与 C300 库存。"
+    _set_question(app, first_question)
+    assert len(harness.requests("PUT")) == puts_before
+    assert len(harness.tools.calls) == calls_start
+    assert not any(entry["method"] != "GET" for entry in harness.http_log[log_start:])
     _click(app, "生成报告")
     assert not app.exception and not app.error
-    first_run = harness.requests("PUT")[-1]["path"].split("/")[5]
-    first_calls = _calls_by_name(harness.tools.calls[calls_start:])
-    first_runs = _runs(harness, thread_id)
-    first_task = first_runs[first_run]["task"]
-    assert first_task == {
+    assert len(harness.requests("PUT")) == puts_before + 1
+    new_puts = harness.requests("PUT")[puts_before:]
+    assert len(new_puts) == 1
+    first_payload = {
         "kind": "overview",
-        "question": "口径演练：核对 2026-06-01 华东销售与 C300 库存。",
+        "question": first_question,
         "day": "2026-06-01",
         "region": "华东",
         "sku": "C300",
     }
+    assert new_puts[0]["json"] == first_payload
+    first_run = new_puts[0]["path"].split("/")[5]
+    first_calls = _calls_by_name(harness.tools.calls[calls_start:])
+    first_runs = _runs(harness, thread_id)
+    first_task = first_runs[first_run]["task"]
+    assert first_task == first_payload
     assert first_calls["sales_summary"] == [{"day": "2026-06-01", "region": "华东"}]
     assert first_calls["inventory_status"] == [{"sku": "C300"}]
     first_report = first_runs[first_run]["report"]
@@ -276,25 +402,42 @@ def test_apptest_overview_harness_same_c300_changes_date_region_only(scope_harne
     )
     assert _scope_captions(app) == [OVERVIEW_FORM_SCOPE_NOTICE]
 
+    puts_before = len(harness.requests("PUT"))
+    calls_start = len(harness.tools.calls)
+    log_start = len(harness.http_log)
     _select(app, "销售日期", "2026-06-02")
     _select(app, "区域", "华南")
+    assert not app.exception and not app.error
     assert next(box for box in app.selectbox if box.label == "商品").value == "C300"
-    calls_start = len(harness.tools.calls)
-    _set_question(app, "口径演练：核对 2026-06-02 华南销售与 C300 库存。")
+    assert _selectbox_values(app, "销售日期", "区域", "商品") == {
+        "销售日期": "2026-06-02",
+        "区域": "华南",
+        "商品": "C300",
+    }
+    second_question = "口径演练：核对 2026-06-02 华南销售与 C300 库存。"
+    _set_question(app, second_question)
+    assert len(harness.requests("PUT")) == puts_before
+    assert len(harness.tools.calls) == calls_start
+    assert not any(entry["method"] != "GET" for entry in harness.http_log[log_start:])
     _click(app, "生成报告")
     assert not app.exception and not app.error
-    second_run = harness.requests("PUT")[-1]["path"].split("/")[5]
-    assert second_run != first_run
-    second_calls = _calls_by_name(harness.tools.calls[calls_start:])
-    second_runs = _runs(harness, thread_id)
-    second_task = second_runs[second_run]["task"]
-    assert second_task == {
+    assert len(harness.requests("PUT")) == puts_before + 1
+    new_puts = harness.requests("PUT")[puts_before:]
+    assert len(new_puts) == 1
+    second_payload = {
         "kind": "overview",
-        "question": "口径演练：核对 2026-06-02 华南销售与 C300 库存。",
+        "question": second_question,
         "day": "2026-06-02",
         "region": "华南",
         "sku": "C300",
     }
+    assert new_puts[0]["json"] == second_payload
+    second_run = new_puts[0]["path"].split("/")[5]
+    assert second_run != first_run
+    second_calls = _calls_by_name(harness.tools.calls[calls_start:])
+    second_runs = _runs(harness, thread_id)
+    second_task = second_runs[second_run]["task"]
+    assert second_task == second_payload
     assert second_task["day"] != first_task["day"]
     assert second_task["region"] != first_task["region"]
     assert second_task["sku"] == first_task["sku"] == "C300"
@@ -313,20 +456,32 @@ def test_apptest_overview_harness_same_c300_changes_date_region_only(scope_harne
     assert second_api["evidence_id"] != first_api["evidence_id"]
     assert _scope_captions(app) == [OVERVIEW_FORM_SCOPE_NOTICE]
 
+    puts_before = len(harness.requests("PUT"))
     calls_start = len(harness.tools.calls)
+    log_start = len(harness.http_log)
     _select(app, "任务类型", "inventory")
     assert not app.exception and not app.error
     assert _scope_captions(app) == [INVENTORY_FORM_SCOPE_NOTICE]
     _select(app, "商品", "C300")
-    _set_question(app, "口径演练：查询 C300 固定库存快照。")
+    assert not app.exception and not app.error
+    assert _selectbox_values(app, "商品") == {"商品": "C300"}
+    inventory_question = "口径演练：查询 C300 固定库存快照。"
+    _set_question(app, inventory_question)
+    assert len(harness.requests("PUT")) == puts_before
+    assert len(harness.tools.calls) == calls_start
+    assert not any(entry["method"] != "GET" for entry in harness.http_log[log_start:])
     _click(app, "生成报告")
     assert not app.exception and not app.error
-    assert harness.requests("PUT")[-1]["json"] == {
+    assert len(harness.requests("PUT")) == puts_before + 1
+    new_puts = harness.requests("PUT")[puts_before:]
+    assert len(new_puts) == 1
+    inventory_payload = {
         "kind": "inventory",
-        "question": "口径演练：查询 C300 固定库存快照。",
+        "question": inventory_question,
         "sku": "C300",
     }
-    third_run = harness.requests("PUT")[-1]["path"].split("/")[5]
+    assert new_puts[0]["json"] == inventory_payload
+    third_run = new_puts[0]["path"].split("/")[5]
     assert harness.tools.calls[calls_start:] == [("inventory_status", {"sku": "C300"})]
     third_runs = _runs(harness, thread_id)
     third_task = third_runs[third_run]["task"]
@@ -336,6 +491,10 @@ def test_apptest_overview_harness_same_c300_changes_date_region_only(scope_harne
     assert third_api["snapshot"] == SNAPSHOT
     assert third_api["data"] == first_api["data"]
     assert third_api["endpoint"] == "/inventory/C300"
+    assert third_api["content_hash"] == first_api["content_hash"]
+    assert third_api["content_hash"] == content_digest(
+        InventoryData.model_validate(third_api["data"])
+    )
 
     puts_before = len(harness.requests("PUT"))
     _select(app, "任务类型", "sales")
