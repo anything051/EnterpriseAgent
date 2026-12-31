@@ -256,7 +256,9 @@ def test_hint_hidden_when_current_start_is_missing_or_naive(current_started):
     ("2026-06-02T01:30:00+00:00", "2026-06-02T09:30:00+08:00", 0),
     ("2026-06-02T01:30:00+00:00", "2026-06-02T09:29:59+08:00", 0),
     ("2026-06-02T09:30:00+08:00", "2026-06-02T01:30:01+00:00", 1),
-    ("2026-06-02T09:30:00+08:00", "2026-06-02T02:00:00Z", 0),
+    ("2026-06-02T09:30:00+08:00", "2026-06-02T02:00:00Z", 1),
+    ("2026-06-02T09:30:00+08:00", "2026-06-02T01:30:00Z", 0),
+    ("2026-06-02T09:30:00+08:00", "2026-06-02T01:29:59Z", 0),
     ("2026-06-02T02:00:00+00:00", "2026-06-02T10:00:00+08:00", 0),
     ("2026-06-01T20:00:00-05:00", "2026-06-02T02:00:00+00:00", 1),
 ])
@@ -267,6 +269,43 @@ def test_hint_timezone_conversion(current_started, candidate_started, expected):
         _window(current, candidate), current_run_id="run-current",
         task=current["task"], role="analyst",
     ) == expected
+
+
+@pytest.mark.parametrize("current_started", [
+    "0001-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59-01:00",
+])
+def test_hint_hidden_when_current_start_overflows_utc(current_started):
+    current = _current_partial_run(started_at=current_started)
+    candidate = _completed_run("run-later", LATER_STARTED)
+    runs = _window(current, candidate)
+    assert workbench_ui._strict_tz_datetime(current_started) is None
+    assert workbench_ui._same_scope_history_count(
+        runs, current_run_id="run-current", task=current["task"], role="analyst",
+    ) == 0
+    assert workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    ) is None
+
+
+@pytest.mark.parametrize("candidate_started", [
+    "0001-01-01T00:00:00+01:00",
+    "9999-12-31T23:59:59-01:00",
+])
+def test_hint_excludes_only_overflowing_candidate(candidate_started):
+    current = _current_partial_run()
+    overflow = _completed_run("run-overflow", candidate_started)
+    normal = _completed_run("run-later", LATER_STARTED)
+    runs = _window(current, overflow, normal)
+    assert workbench_ui._strict_tz_datetime(candidate_started) is None
+    assert workbench_ui._same_scope_history_count(
+        runs, current_run_id="run-current", task=current["task"], role="analyst",
+    ) == 1
+    assert workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    ) == _notice(1)
 
 
 @pytest.mark.parametrize("task_overrides", [
