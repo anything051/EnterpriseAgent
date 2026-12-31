@@ -27,6 +27,13 @@ MODES = {"overview": "业务概览", "sales": "销售汇总", "inventory": "库�
 BUSINESS_DAYS = ("2026-06-01", "2026-06-02")
 BUSINESS_REGIONS = ("华东", "华南")
 INVENTORY_SKUS = ("A100", "B200", "C300")
+OVERVIEW_FORM_SCOPE_NOTICE = (
+    "口径说明：销售日期与区域只筛选销售汇总，不影响库存；"
+    "库存仅按商品查询固定快照，非实时数据，且无仓区维度。"
+)
+INVENTORY_FORM_SCOPE_NOTICE = (
+    "口径说明：库存仅按商品查询固定快照，非实时数据，且无仓区维度。"
+)
 SOURCE_NAME = {"sql": "PostgreSQL 销售汇总", "api": "库存 HTTP API", "document": "仓库制度原文"}
 STATUSES = {"completed": "已完成", "partial": "已取得部分结果", "incomplete": "未取得有效结果", "denied": "当前角色无权执行"}
 STOP_MESSAGES = {
@@ -3524,6 +3531,11 @@ def _render_workbench() -> None:
                 payload["region"] = region_col.selectbox("区域", list(BUSINESS_REGIONS))
             if kind in {"overview", "inventory"}:
                 payload["sku"] = st.selectbox("商品", list(INVENTORY_SKUS))
+                st.caption(
+                    OVERVIEW_FORM_SCOPE_NOTICE
+                    if kind == "overview"
+                    else INVENTORY_FORM_SCOPE_NOTICE
+                )
             if st.form_submit_button("生成报告", type="primary", disabled=busy):
                 st.session_state.pop("enterprise_report", None)
                 if threaded and pending_existed is not None:
