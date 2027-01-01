@@ -926,6 +926,8 @@ def test_demo_describes_inventory_scope_coverage():
     assert "当前通过原严格校验、来源映射有效且存在至少两个范围内商品" in section
     assert "有可信报告的商品数与范围内商品总数" in section
     assert "未通过核验记录的商品与未筛选“会话记录”列表位置" in section
+    assert "本轮未筛选会话记录列表，从 1 起" in section
+    assert "避免误作对照表内行号" in section
     assert "未纳入不等于零库存" in section
     assert "同一 SKU 有好坏两份记录仍只计一种商品" in section
     assert "不因另有未通过记录判为整种商品缺失" in section
@@ -934,7 +936,10 @@ def test_demo_describes_inventory_scope_coverage():
     assert "不把冲突计作已确认结果" in section
     assert "不披露问题文本、运行/证据标识、原始参数或无效证据数值" in section
     assert "不重复解析、不缓存、不新增请求、写入、控件或权限" in section
-    assert "A100 缺项、B200/C300 可信的 2/3" in section
+    assert "A100 缺项" in section
+    assert "B200/C300 可信的 2/3" in section
+    assert "销售保留、库存持续超时、无库存成功证据或章节的缺项报告" in section
+    assert "矛盾缺项报告反例" in section
     assert "后续 A100 成功变 3/3 但旧缺项未被改写" in section
     assert "坏摘要、单项可信、重复、错绑/跨范围、冲突、移出、切会话与受限身份" in section
     assert "核对选项、只读与解析次数" in section

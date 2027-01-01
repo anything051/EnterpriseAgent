@@ -303,7 +303,9 @@ INVENTORY_SCOPE_INSUFFICIENT_TEMPLATE = (
     "不因另有未通过记录判为整种商品缺失。{details}"
 )
 INVENTORY_SCOPE_MISSING_TEMPLATE = "缺少可信报告的商品：{skus}。"
-INVENTORY_SCOPE_FAILED_TEMPLATE = "未通过核验的记录（未纳入对照）：{records}。"
+INVENTORY_SCOPE_FAILED_TEMPLATE = (
+    "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：{records}。"
+)
 INVENTORY_SCOPE_RECORD_TEMPLATE = "{sku}（第 {position} 条）"
 INVENTORY_SCOPE_BOUNDARY_CAPTION = (
     "未纳入不等于零库存，也不代表已覆盖全部查询；本说明只读，不发起请求或修改记录。"

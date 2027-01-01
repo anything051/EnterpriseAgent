@@ -38,6 +38,7 @@ from test_workbench_memory import (
     FakeWorkbenchAPI,
     _enter_token,
     _open_app,
+    _report,
 )
 
 CURRENT_STARTED = "2026-06-02T01:00:00+00:00"
@@ -972,7 +973,44 @@ def _scope_text(app) -> str:
     return "\n".join(chunks)
 
 
-def _partial_overview(run_id: str, *, sku: str) -> dict:
+def _inventory_missing_overview(
+    run_id: str, *, sku: str, day: str = "2026-06-02", region: str = "华南",
+) -> dict:
+    report = _report(run_id)
+    report.update({
+        "status": "partial",
+        "stop_reason": "missing_evidence",
+        "missing_tools": ["inventory_status"],
+        "sections": [{
+            "title": "销售汇总",
+            "text": "销售汇总正文",
+            "evidence_id": "ev-sales",
+        }],
+        "evidence": [
+            _sales_evidence(day=day, region=region, data=dict(SOUTH_SALES)),
+        ],
+        "audit": [
+            _ok_step("sales_summary", "ev-sales", "call-sales", "exec-sales"),
+            {
+                "tool": "inventory_status", "status": "failed",
+                "code": "inventory_timeout", "attempt": 1,
+                "evidence_id": None, "reused": False,
+                "execution_key": "exec-stock", "call_id": "call-stock",
+            },
+            {
+                "tool": "inventory_status", "status": "failed",
+                "code": "inventory_timeout", "attempt": 2,
+                "evidence_id": None, "reused": False,
+                "execution_key": "exec-stock", "call_id": "call-stock",
+            },
+        ],
+        "retries": 1,
+        "reused_results": 0,
+    })
+    return report
+
+
+def _contradictory_partial_overview(run_id: str, *, sku: str) -> dict:
     report = _completed_overview_report(run_id, sku=sku)
     report["status"] = "partial"
     report["missing_tools"] = ["inventory_status"]
@@ -991,8 +1029,21 @@ def test_scope_coverage_two_of_three_then_later_success_keeps_old_failure():
         _overview_run("run-c300", sku="C300"),
         _overview_run(
             "run-a100-bad", sku="A100",
-            report=_partial_overview("run-a100-bad", sku="A100"),
+            report=_inventory_missing_overview("run-a100-bad", sku="A100"),
         ),
+    ]
+    old_report = copy.deepcopy(runs[2]["report"])
+    assert old_report["status"] == "partial"
+    assert old_report["stop_reason"] == "missing_evidence"
+    assert old_report["missing_tools"] == ["inventory_status"]
+    assert [section["title"] for section in old_report["sections"]] == ["销售汇总"]
+    assert [item["source_type"] for item in old_report["evidence"]] == ["sql"]
+    assert old_report["retries"] == 1
+    assert [step["status"] for step in old_report["audit"]] == [
+        "ok", "failed", "failed",
+    ]
+    assert [step["code"] for step in old_report["audit"][1:]] == [
+        "inventory_timeout", "inventory_timeout",
     ]
     summary = workbench_ui._inventory_comparison(runs, current_run_id="run-b200")
     assert summary["status"] == "ready"
@@ -1011,7 +1062,7 @@ def test_scope_coverage_two_of_three_then_later_success_keeps_old_failure():
     text = "\n".join(workbench_ui._inventory_scope_lines(summary))
     assert "共 3 种商品，其中有可信报告的 2 种" in text
     assert "缺少可信报告的商品：A100。" in text
-    assert "未通过核验的记录（未纳入对照）：A100（第 3 条）。" in text
+    assert "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：A100（第 3 条）。" in text
     assert "未纳入不等于零库存" in text
     for hidden in (
         "run-a100-bad", "run-b200", "run-c300", "ev-sales", "ev-stock",
@@ -1037,10 +1088,39 @@ def test_scope_coverage_two_of_three_then_later_success_keeps_old_failure():
         "failed": [(3, "A100")],
     }
     assert runs[:3] == snapshot
+    assert runs[2]["report"] == old_report
     later_text = "\n".join(workbench_ui._inventory_scope_lines(later))
     assert "共 3 种商品，其中有可信报告的 3 种" in later_text
     assert "缺少可信报告" not in later_text
     assert "A100（第 3 条）" in later_text
+
+
+def test_scope_coverage_contradictory_partial_report_is_untrusted():
+    report = _contradictory_partial_overview(
+        "run-a100-contradiction", sku="A100",
+    )
+    assert report["status"] == "partial"
+    assert [item["source_type"] for item in report["evidence"]] == ["sql", "api"]
+    assert [section["title"] for section in report["sections"]] == [
+        "销售汇总", "库存快照",
+    ]
+    runs = [
+        _overview_run("run-b200", sku="B200"),
+        _overview_run("run-c300", sku="C300"),
+        _overview_run(
+            "run-a100-contradiction", sku="A100", report=report,
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-b200")
+    assert summary["status"] == "ready"
+    assert summary["scope"] == {
+        "day": "2026-06-02",
+        "region": "华南",
+        "trusted": 2,
+        "total": 3,
+        "missing": ["A100"],
+        "failed": [(3, "A100")],
+    }
 
 
 def test_scope_coverage_bad_digest_duplicates_and_single_trusted():
@@ -1084,17 +1164,17 @@ def test_scope_coverage_bad_digest_duplicates_and_single_trusted():
     assert "共 3 种商品，其中有可信报告的 3 种" in duplicate_text
     assert "缺少可信报告" not in duplicate_text
     assert "不因另有未通过记录判为整种商品缺失" in duplicate_text
-    assert "未通过核验的记录（未纳入对照）：A100（第 3 条）。" in duplicate_text
+    assert "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：A100（第 3 条）。" in duplicate_text
 
     single_runs = [
         _overview_run("run-b200", sku="B200"),
         _overview_run(
             "run-a100-partial", sku="A100",
-            report=_partial_overview("run-a100-partial", sku="A100"),
+            report=_inventory_missing_overview("run-a100-partial", sku="A100"),
         ),
         _overview_run(
             "run-c300-partial", sku="C300",
-            report=_partial_overview("run-c300-partial", sku="C300"),
+            report=_inventory_missing_overview("run-c300-partial", sku="C300"),
         ),
     ]
     single = workbench_ui._inventory_comparison(
@@ -1117,7 +1197,10 @@ def test_scope_coverage_bad_digest_duplicates_and_single_trusted():
     assert "共 3 种商品，其中有可信报告的 1 种" in single_text
     assert "不足两个可信商品，暂不出对照表" in single_text
     assert "缺少可信报告的商品：A100、C300。" in single_text
-    assert "A100（第 2 条）" in single_text and "C300（第 3 条）" in single_text
+    assert (
+        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
+        "A100（第 2 条）、C300（第 3 条）。"
+    ) in single_text
 
     only_one_scope = workbench_ui._inventory_comparison(
         [_overview_run("run-b200", sku="B200")], current_run_id="run-b200",
@@ -1191,7 +1274,7 @@ def test_scope_coverage_conflict_takes_priority_over_scope_notice():
         ),
         _overview_run(
             "run-a100-partial", sku="A100",
-            report=_partial_overview("run-a100-partial", sku="A100"),
+            report=_inventory_missing_overview("run-a100-partial", sku="A100"),
         ),
     ]
     summary = workbench_ui._inventory_comparison(runs, current_run_id="run-b200")
@@ -1216,7 +1299,7 @@ def test_scope_coverage_parses_each_candidate_once(monkeypatch):
         _overview_run("run-c300", sku="C300"),
         _overview_run(
             "run-a100-partial", sku="A100",
-            report=_partial_overview("run-a100-partial", sku="A100"),
+            report=_inventory_missing_overview("run-a100-partial", sku="A100"),
         ),
         _overview_run(
             "run-a100-bad", sku="A100",
@@ -1239,7 +1322,7 @@ def test_apptest_scope_coverage_two_of_three_then_later_success(monkeypatch):
         _overview_run("run-c300", sku="C300"),
         _overview_run(
             "run-a100-bad", sku="A100",
-            report=_partial_overview("run-a100-bad", sku="A100"),
+            report=_inventory_missing_overview("run-a100-bad", sku="A100"),
         ),
     ]
     app, fake = _open_fake_app(
@@ -1264,8 +1347,16 @@ def test_apptest_scope_coverage_two_of_three_then_later_success(monkeypatch):
     ):
         assert hidden not in visible
     assert all(method == "GET" for method, _ in fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in fake.requests
 
     snapshot = copy.deepcopy(fake.runs)
+    old_report = copy.deepcopy(fake.runs["thread-a"][2]["report"])
+    assert old_report["status"] == "partial"
+    assert old_report["stop_reason"] == "missing_evidence"
+    assert old_report["missing_tools"] == ["inventory_status"]
+    assert [section["title"] for section in old_report["sections"]] == ["销售汇总"]
+    assert [item["source_type"] for item in old_report["evidence"]] == ["sql"]
+    assert old_report["retries"] == 1
     fake.runs["thread-a"] = runs + [_overview_run("run-a100-ok", sku="A100")]
     before = len(fake.requests)
     app.run()
@@ -1278,9 +1369,11 @@ def test_apptest_scope_coverage_two_of_three_then_later_success(monkeypatch):
     later_text = _scope_text(app)
     assert "共 3 种商品，其中有可信报告的 3 种" in later_text
     assert "缺少可信报告" not in later_text
-    assert "未通过核验的记录（未纳入对照）：A100（第 3 条）。" in later_text
+    assert "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：A100（第 3 条）。" in later_text
     assert fake.runs["thread-a"][:3] == snapshot["thread-a"]
+    assert fake.runs["thread-a"][2]["report"] == old_report
     _window_after(fake, before, "thread-a")
+    assert ("GET", "/agent/threads/thread-a/runs") in fake.requests[before:]
 
 
 def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer(
@@ -1290,11 +1383,11 @@ def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer
         _overview_run("run-b200", sku="B200"),
         _overview_run(
             "run-a100-partial", sku="A100",
-            report=_partial_overview("run-a100-partial", sku="A100"),
+            report=_inventory_missing_overview("run-a100-partial", sku="A100"),
         ),
         _overview_run(
             "run-c300-partial", sku="C300",
-            report=_partial_overview("run-c300-partial", sku="C300"),
+            report=_inventory_missing_overview("run-c300-partial", sku="C300"),
         ),
     ]
     single_app, single_fake = _open_fake_app(
@@ -1311,8 +1404,12 @@ def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer
     assert "核验不足" in single_text
     assert "共 3 种商品，其中有可信报告的 1 种" in single_text
     assert "缺少可信报告的商品：A100、C300。" in single_text
-    assert "A100（第 2 条）" in single_text and "C300（第 3 条）" in single_text
+    assert (
+        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
+        "A100（第 2 条）、C300（第 3 条）。"
+    ) in single_text
     assert all(method == "GET" for method, _ in single_fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in single_fake.requests
 
     runs_a = [
         _overview_run("run-c300", sku="C300"),
@@ -1341,39 +1438,20 @@ def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer
     duplicate_text = _scope_text(app)
     assert "共 3 种商品，其中有可信报告的 3 种" in duplicate_text
     assert "缺少可信报告" not in duplicate_text
-    assert "未通过核验的记录（未纳入对照）：A100（第 3 条）。" in duplicate_text
+    assert "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：A100（第 3 条）。" in duplicate_text
     assert all(method == "GET" for method, _ in fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in fake.requests
 
-    conflicting_sales = {"order_count": 1, "units": 3, "revenue_cents": 30000}
-    conflict_runs = [
-        _overview_run("run-c300-c", sku="C300"),
-        _overview_run(
-            "run-b200-c", sku="B200",
-            sales=_sales_evidence(
-                day="2026-06-02", region="华南", data=conflicting_sales,
-            ),
-        ),
-        _overview_run(
-            "run-a100-c", sku="A100",
-            report=_partial_overview("run-a100-c", sku="A100"),
-        ),
-    ]
-    conflict_app, _ = _open_fake_app(
-        monkeypatch, token=MEMORY_ANALYST_TOKEN,
-        runs={"thread-a": conflict_runs},
-    )
-    _select(conflict_app, "会话记录", "run-c300-c")
-    assert not conflict_app.exception and not conflict_app.error
-    assert _table_rows(conflict_app) == []
-    conflict_text = _all_text(conflict_app)
-    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in conflict_text
-    assert "核验范围说明" not in conflict_text
-    assert "核验不足" not in conflict_text
-    assert "未纳入不等于零库存" not in conflict_text
-
+    before = len(fake.requests)
     _select(app, "当前会话", "thread-b")
+    assert next(box for box in app.selectbox if box.label == "当前会话").value == "thread-b"
     _select(app, "会话记录", "run-c300-b")
     assert not app.exception and not app.error
+    run_box = next(box for box in app.selectbox if box.label == "会话记录")
+    assert run_box.value == "run-c300-b"
+    assert run_box.options == [
+        workbench_ui._thread_run_label(row, runs_b) for row in runs_b
+    ]
     assert _table_rows(app) == [
         _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
         _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
@@ -1382,6 +1460,8 @@ def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer
     assert "共 2 种商品，其中有可信报告的 2 种" in switched_text
     assert "缺少可信报告" not in switched_text
     assert "未通过核验的记录" not in switched_text
+    _window_after(fake, before, "thread-b")
+    assert ("GET", "/agent/threads/thread-b/runs") in fake.requests[before:]
 
     fake.runs["thread-b"] = [runs_b[0]]
     before = len(fake.requests)
@@ -1395,6 +1475,7 @@ def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer
     assert "核验范围说明" not in evicted_text
     assert "核验不足" not in evicted_text
     _window_after(fake, before, "thread-b")
+    assert ("GET", "/agent/threads/thread-b/runs") in fake.requests[before:]
 
     viewer_app, viewer_fake = _open_fake_app(
         monkeypatch, token=MEMORY_VIEWER_TOKEN, runs={"thread-a": runs_a},
@@ -1407,3 +1488,35 @@ def test_apptest_scope_coverage_insufficient_duplicates_conflict_eviction_viewer
     assert "核验不足" not in viewer_text
     assert workbench_ui.INVENTORY_COMPARISON_TITLE not in viewer_text
     assert all(method == "GET" for method, _ in viewer_fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in viewer_fake.requests
+
+
+def test_apptest_scope_coverage_conflict_takes_priority(monkeypatch):
+    conflicting_sales = {"order_count": 1, "units": 3, "revenue_cents": 30000}
+    conflict_runs = [
+        _overview_run("run-c300-c", sku="C300"),
+        _overview_run(
+            "run-b200-c", sku="B200",
+            sales=_sales_evidence(
+                day="2026-06-02", region="华南", data=conflicting_sales,
+            ),
+        ),
+        _overview_run(
+            "run-a100-c", sku="A100",
+            report=_inventory_missing_overview("run-a100-c", sku="A100"),
+        ),
+    ]
+    conflict_app, conflict_fake = _open_fake_app(
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
+        runs={"thread-a": conflict_runs},
+    )
+    _select(conflict_app, "会话记录", "run-c300-c")
+    assert not conflict_app.exception and not conflict_app.error
+    assert _table_rows(conflict_app) == []
+    conflict_text = _all_text(conflict_app)
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in conflict_text
+    assert "核验范围说明" not in conflict_text
+    assert "核验不足" not in conflict_text
+    assert "未纳入不等于零库存" not in conflict_text
+    assert all(method == "GET" for method, _ in conflict_fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in conflict_fake.requests
