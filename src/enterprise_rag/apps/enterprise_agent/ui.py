@@ -250,6 +250,12 @@ SAME_SCOPE_HISTORY_NOTICE_TEMPLATE = (
     "仅统计已加载窗口内可核实的记录，不推断窗口外；"
     "请从“会话记录”中逐条核对。本提示只读，不自动跳转、不发起请求，也不修改任何记录。"
 )
+SAME_SCOPE_HISTORY_POSITION_TEMPLATE = (
+    "位置指引：上述合格记录在本轮“会话记录”下拉列表中自上而下依次为第 {positions} 条"
+    "（从 1 起，按当前未筛选列表的实际选项顺序，包含当前记录与不合格选项占位，不按时间重排）。"
+    "该序号仅对应当前已加载且未筛选的列表，刷新、重排或窗口变动后可能改变，"
+    "请打开对应记录核对；序号不代表问题相同或服务已恢复。"
+)
 
 
 class UIError(Exception):
@@ -1813,36 +1819,48 @@ def _same_scope_completed_run(
     return _strict_completed_overview_evidence(report, day=day, region=region, sku=sku)
 
 
-def _same_scope_history_count(
+def _same_scope_history_matches(
     runs, *, current_run_id, task, role: str = "",
-) -> int:
+) -> tuple[int, list[int] | None]:
     if role != "analyst":
-        return 0
+        return 0, None
     if not _nonempty_str(current_run_id) or not isinstance(task, dict):
-        return 0
+        return 0, None
     if task.get("kind") != "overview" or set(task) - _SAME_SCOPE_TASK_KEYS:
-        return 0
+        return 0, None
     if not _valid_task_shape(task):
-        return 0
+        return 0, None
     day, region, sku = task.get("day"), task.get("region"), task.get("sku")
     if (day not in BUSINESS_DAYS or region not in BUSINESS_REGIONS
             or sku not in INVENTORY_SKUS):
-        return 0
+        return 0, None
     rows = runs if isinstance(runs, list) else []
     counts: dict[str, int] = {}
     for row in rows:
         if isinstance(row, dict) and _nonempty_str(row.get("run_id")):
             counts[row["run_id"]] = counts.get(row["run_id"], 0) + 1
     if counts.get(current_run_id) != 1:
-        return 0
+        return 0, None
     current_started = None
     for row in rows:
         if isinstance(row, dict) and row.get("run_id") == current_run_id:
             current_started = _strict_tz_datetime(row.get("started_at"))
             break
     if current_started is None:
-        return 0
+        return 0, None
+    option_positions: dict[str, int] = {}
+    mapping_verifiable = True
+    for row in rows:
+        if not isinstance(row, dict) or not _nonempty_str(row.get("run_id")):
+            mapping_verifiable = False
+            continue
+        run_id = row["run_id"]
+        if run_id in option_positions:
+            mapping_verifiable = False
+            continue
+        option_positions[run_id] = len(option_positions) + 1
     matched = 0
+    positions: list[int] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -1855,7 +1873,23 @@ def _same_scope_history_count(
             row, day=day, region=region, sku=sku, current_started=current_started,
         ):
             matched += 1
-    return matched
+            position = option_positions.get(run_id)
+            if position is None:
+                mapping_verifiable = False
+            else:
+                positions.append(position)
+    if not mapping_verifiable:
+        return matched, None
+    return matched, sorted(positions)
+
+
+def _same_scope_history_count(
+    runs, *, current_run_id, task, role: str = "",
+) -> int:
+    count, _ = _same_scope_history_matches(
+        runs, current_run_id=current_run_id, task=task, role=role,
+    )
+    return count
 
 
 def _same_scope_history_notice(
@@ -1863,12 +1897,16 @@ def _same_scope_history_notice(
 ) -> str | None:
     if _inventory_requery_notice(report, task, role=role) is None:
         return None
-    count = _same_scope_history_count(
+    count, positions = _same_scope_history_matches(
         runs, current_run_id=current_run_id, task=task, role=role,
     )
     if count <= 0:
         return None
-    return SAME_SCOPE_HISTORY_NOTICE_TEMPLATE.format(count=count)
+    notice = SAME_SCOPE_HISTORY_NOTICE_TEMPLATE.format(count=count)
+    if positions:
+        listed = "、".join(str(position) for position in positions)
+        notice += SAME_SCOPE_HISTORY_POSITION_TEMPLATE.format(positions=listed)
+    return notice
 
 
 def _sales_missing_evidence_label(missing_tools) -> str | None:

@@ -40,8 +40,14 @@ CURRENT_STARTED = "2026-06-02T01:00:00+00:00"
 LATER_STARTED = "2026-06-02T02:00:00+00:00"
 
 
-def _notice(count: int) -> str:
-    return workbench_ui.SAME_SCOPE_HISTORY_NOTICE_TEMPLATE.format(count=count)
+def _notice(count: int, positions=()) -> str:
+    notice = workbench_ui.SAME_SCOPE_HISTORY_NOTICE_TEMPLATE.format(count=count)
+    if positions:
+        listed = "、".join(str(position) for position in positions)
+        notice += workbench_ui.SAME_SCOPE_HISTORY_POSITION_TEMPLATE.format(
+            positions=listed,
+        )
+    return notice
 
 
 def _ok_step(tool: str, evidence_id: str, call_id: str, execution_key: str) -> dict:
@@ -183,7 +189,7 @@ def test_hint_counts_later_completed_same_scope_and_hides_internals():
         current["report"], current["task"], runs=runs,
         current_run_id="run-current", role="analyst",
     )
-    assert notice == _notice(2)
+    assert notice == _notice(2, (1, 2))
     for phrase in (
         "2 条", "同业务概览、同销售日期、同区域、同商品",
         "开始时间严格晚于当前记录", "仅表示范围相同",
@@ -306,7 +312,7 @@ def test_hint_excludes_only_overflowing_candidate(candidate_started):
     assert workbench_ui._same_scope_history_notice(
         current["report"], current["task"], runs=runs,
         current_run_id="run-current", role="analyst",
-    ) == _notice(1)
+    ) == _notice(1, (3,))
 
 
 @pytest.mark.parametrize("task_overrides", [
@@ -613,7 +619,7 @@ def test_apptest_hint_counts_only_verifiable_records_and_stays_read_only(monkeyp
     _select(app, "会话记录", "run-current")
     assert not app.exception and not app.error
 
-    notice = _notice(1)
+    notice = _notice(1, (5,))
     assert _captions(app).count(notice) == 1
     text = _all_text(app)
     assert notice in text
@@ -676,7 +682,7 @@ def test_apptest_hint_is_scoped_to_current_thread_and_loaded_window(monkeypatch)
     _select(app, "当前会话", "thread-a")
     _select(app, "会话记录", "run-a-partial")
     assert not app.exception and not app.error
-    assert _captions(app).count(_notice(1)) == 1
+    assert _captions(app).count(_notice(1, (1,))) == 1
 
     before = len(fake.requests)
     _select(app, "当前会话", "thread-b")
@@ -688,7 +694,7 @@ def test_apptest_hint_is_scoped_to_current_thread_and_loaded_window(monkeypatch)
     _select(app, "当前会话", "thread-a")
     _select(app, "会话记录", "run-a-partial")
     assert not app.exception and not app.error
-    assert _captions(app).count(_notice(1)) == 1
+    assert _captions(app).count(_notice(1, (1,))) == 1
     _window_after(fake, before, "thread-a")
 
     # Evicting the later completed record from the loaded window removes the
@@ -698,7 +704,7 @@ def test_apptest_hint_is_scoped_to_current_thread_and_loaded_window(monkeypatch)
     app.run()
     assert not app.exception and not app.error
     assert "同范围记录提示" not in _all_text(app)
-    assert _captions(app).count(_notice(1)) == 0
+    assert _captions(app).count(_notice(1, (1,))) == 0
     _window_after(fake, before, "thread-a")
     assert all(method == "GET" for method, _ in fake.requests)
 
@@ -774,7 +780,8 @@ def test_apptest_three_round_replay_shows_one_then_none(harness):
     assert "库存缺项只读重查提示" not in third_text
     assert "同范围记录提示" not in third_text
 
-    rows = {row["run_id"]: row for row in _runs(harness, thread_id)}
+    window = _runs(harness, thread_id)
+    rows = {row["run_id"]: row for row in window}
     saved_reports = {
         row["run_id"]: copy.deepcopy(row["report"])
         for row in rows.values()
@@ -794,13 +801,21 @@ def test_apptest_three_round_replay_shows_one_then_none(harness):
     assert not app.exception and not app.error
     assert _window_requests(harness, before_http) == _expected_window(thread_id)
     assert _work_snapshot(harness) == baseline
+    box = next(box for box in app.selectbox if box.label == "会话记录")
+    assert box.options == [
+        workbench_ui._thread_run_label(row, window) for row in window
+    ]
+    third_position = box.options.index(
+        workbench_ui._thread_run_label(rows[third_run], window),
+    ) + 1
+    assert third_position == 1
     partial_captions = _captions(app)
-    assert partial_captions.count(_notice(1)) == 1
+    assert partial_captions.count(_notice(1, (third_position,))) == 1
     returned_text = _all_text(app)
     assert "库存缺项只读重查提示" in returned_text
-    assert _notice(1) in returned_text
-    assert third_run not in _notice(1) and first_run not in _notice(1)
-    assert SOUTH_OVERVIEW_QUESTION not in _notice(1)
+    assert _notice(1, (1,)) in returned_text
+    assert third_run not in _notice(1, (1,)) and first_run not in _notice(1, (1,))
+    assert SOUTH_OVERVIEW_QUESTION not in _notice(1, (1,))
 
     # Selecting round 3 again (completed) shows no hint at all.
     before_http = len(harness.http_log)
@@ -816,7 +831,7 @@ def test_apptest_three_round_replay_shows_one_then_none(harness):
     assert not app.exception and not app.error
     assert _window_requests(harness, before_http) == _expected_window(thread_id)
     assert _work_snapshot(harness) == baseline
-    assert _captions(app).count(_notice(1)) == 1
+    assert _captions(app).count(_notice(1, (1,))) == 1
     after_reports = {
         row["run_id"]: row["report"]
         for row in _runs(harness, thread_id)
@@ -872,7 +887,7 @@ def test_hint_small_window_parses_each_qualified_candidate_once(monkeypatch):
         current["report"], current["task"], runs=runs,
         current_run_id="run-current", role="analyst",
     )
-    assert notice == _notice(2)
+    assert notice == _notice(2, (2, 3))
     # Fixed expectation: one evidence_links call per qualified candidate.
     assert len(calls) == 2
 
@@ -895,7 +910,7 @@ def test_hint_full_window_parses_each_qualified_candidate_once(monkeypatch):
         current["report"], current["task"], runs=runs,
         current_run_id="run-current", role="analyst",
     )
-    assert notice == _notice(24)
+    assert notice == _notice(24, tuple(range(2, 26)))
     assert len(calls) == 24
 
     calls.clear()
@@ -926,7 +941,7 @@ def test_hint_skips_parsing_candidates_eliminated_by_scope_or_time(monkeypatch):
         current["report"], current["task"], runs=runs,
         current_run_id="run-current", role="analyst",
     )
-    assert notice == _notice(1)
+    assert notice == _notice(1, (8,))
     assert len(calls) == 1
 
 
@@ -966,7 +981,7 @@ def test_hint_immediately_invalidates_when_candidate_evidence_turns_bad(monkeypa
 
     assert workbench_ui._same_scope_history_notice(
         current["report"], current["task"], **kwargs,
-    ) == _notice(1)
+    ) == _notice(1, (2,))
     assert len(calls) == 1
 
     _mutate_stock_hash(candidate["report"])
@@ -978,7 +993,7 @@ def test_hint_immediately_invalidates_when_candidate_evidence_turns_bad(monkeypa
     candidate["report"] = _completed_overview_report("run-later")
     assert workbench_ui._same_scope_history_notice(
         current["report"], current["task"], **kwargs,
-    ) == _notice(1)
+    ) == _notice(1, (2,))
     assert len(calls) == 3
 
 
@@ -995,3 +1010,254 @@ def test_verified_report_evidence_standalone_callers_stay_compatible():
         {"audit": "not-a-list", "evidence": [], "sections": []},
         "sales_summary", "sql",
     ) is None
+
+
+def test_hint_position_guidance_lists_non_contiguous_positions_without_ids(monkeypatch):
+    current = _current_partial_run()
+    later_one = _completed_run("run-pos-1", _later_started(1))
+    earlier = _completed_run("run-pos-2", "2026-06-02T00:30:00+00:00")
+    same_instant = _completed_run("run-pos-3", CURRENT_STARTED)
+    cross_scope = _completed_run("run-pos-4", _later_started(2), region="华东")
+    misbound = _completed_run(
+        "run-pos-5", _later_started(3),
+        report=_completed_overview_report("other-run"),
+    )
+    later_two = _completed_run("run-pos-6", _later_started(4))
+    conflict_report = _completed_overview_report("run-pos-7")
+    _mutate_stock_hash(conflict_report)
+    conflict = _completed_run(
+        "run-pos-7", _later_started(5), report=conflict_report,
+    )
+    later_three = _completed_run("run-pos-8", _later_started(6))
+    runs = _window(
+        current, later_one, earlier, same_instant, cross_scope, misbound,
+        later_two, conflict, later_three,
+    )
+    calls = _counting_evidence_links(monkeypatch)
+
+    notice = workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    )
+    assert notice == _notice(3, (2, 7, 9))
+    # Qualified candidates plus the digest-conflict candidate reach
+    # evidence_links once each; earlier/same-instant/cross-scope/misbound are
+    # eliminated before parsing.
+    assert len(calls) == 4
+    for phrase in (
+        "位置指引", "自上而下", "第 2、7、9 条", "从 1 起",
+        "当前未筛选列表的实际选项顺序", "包含当前记录与不合格选项占位",
+        "不按时间重排", "刷新、重排或窗口变动后可能改变",
+        "请打开对应记录核对", "不代表问题相同或服务已恢复",
+    ):
+        assert phrase in notice
+    for hidden in (
+        "run-current", "run-pos-1", "run-pos-2", "run-pos-6", "run-pos-8",
+        "ev-sales", "ev-stock", "当前问题不得回显", "另一问题不得回显",
+        "48000", "C300", "2026-06-02", "华南", "华东",
+    ):
+        assert hidden not in notice
+
+
+def test_hint_positions_hidden_when_option_mapping_unverifiable():
+    current = _current_partial_run()
+    candidate = _completed_run("run-later", LATER_STARTED)
+
+    malformed = _window(current, "not-a-row", candidate)
+    assert workbench_ui._same_scope_history_count(
+        malformed, current_run_id="run-current", task=current["task"], role="analyst",
+    ) == 1
+    assert workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=malformed,
+        current_run_id="run-current", role="analyst",
+    ) == _notice(1)
+
+    duplicate = _completed_run("run-dup", "2026-06-02T03:00:00+00:00")
+    duplicated = _window(current, copy.deepcopy(duplicate), duplicate, candidate)
+    assert workbench_ui._same_scope_history_count(
+        duplicated, current_run_id="run-current", task=current["task"], role="analyst",
+    ) == 1
+    notice = workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=duplicated,
+        current_run_id="run-current", role="analyst",
+    )
+    assert notice == _notice(1)
+    assert "位置指引" not in notice
+
+
+def test_hint_full_window_positions_and_single_parse_per_candidate(monkeypatch):
+    current = _current_partial_run()
+    distractors = [
+        _completed_run("run-d1", "2026-06-02T00:30:00+00:00"),
+        _completed_run("run-d2", CURRENT_STARTED),
+        _completed_run("run-d3", _later_started(1), sku="B200"),
+        _completed_run("run-d4", _later_started(2), day="2026-06-01"),
+        _completed_run("run-d5", _later_started(3), region="华东"),
+        _completed_run(
+            "run-d6", _later_started(4),
+            report=_completed_overview_report("other-run"),
+        ),
+    ]
+    qualified = [
+        _completed_run(f"run-q{index}", _later_started(10 + index))
+        for index in range(18)
+    ]
+    runs = _window(current, *distractors, *qualified)
+    assert len(runs) == 25
+    calls = _counting_evidence_links(monkeypatch)
+
+    notice = workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    )
+    assert notice == _notice(18, tuple(range(8, 26)))
+    assert len(calls) == 18
+
+
+def _dropdown_positions(app, runs: list[dict], qualified_ids: set[str]) -> tuple[int, ...]:
+    box = next(box for box in app.selectbox if box.label == "会话记录")
+    assert box.options == [
+        workbench_ui._thread_run_label(row, runs) for row in runs
+    ]
+    return tuple(
+        box.options.index(workbench_ui._thread_run_label(row, runs)) + 1
+        for row in runs if row["run_id"] in qualified_ids
+    )
+
+
+def _mixed_position_runs() -> tuple[list[dict], set[str]]:
+    current = _current_partial_run()
+    later_one = _completed_run("run-pos-1", _later_started(1))
+    earlier = _completed_run("run-pos-2", "2026-06-02T00:30:00+00:00")
+    same_instant = _completed_run("run-pos-3", CURRENT_STARTED)
+    cross_scope = _completed_run("run-pos-4", _later_started(2), region="华东")
+    misbound = _completed_run(
+        "run-pos-5", _later_started(3),
+        report=_completed_overview_report("other-run"),
+    )
+    later_two = _completed_run("run-pos-6", _later_started(4))
+    conflict_report = _completed_overview_report("run-pos-7")
+    _mutate_stock_hash(conflict_report)
+    conflict = _completed_run(
+        "run-pos-7", _later_started(5), report=conflict_report,
+    )
+    later_three = _completed_run("run-pos-8", _later_started(6))
+    partial_later = _completed_run("run-pos-9", _later_started(7))
+    partial_later["report"] = _partial_inventory_report("run-pos-9")
+    runs = [
+        current, later_one, earlier, same_instant, cross_scope, misbound,
+        later_two, conflict, partial_later, later_three,
+    ]
+    return runs, {"run-pos-1", "run-pos-6", "run-pos-8"}
+
+
+def test_apptest_position_guidance_matches_dropdown_and_stays_read_only(monkeypatch):
+    runs, qualified = _mixed_position_runs()
+    app, fake = _open_fake_app(
+        monkeypatch, token=ANALYST_TOKEN, runs={"thread-a": runs},
+    )
+    _select(app, "会话记录", "run-current")
+    assert not app.exception and not app.error
+
+    positions = _dropdown_positions(app, runs, qualified)
+    assert positions == (2, 7, 10)
+    notice = _notice(3, positions)
+    assert _captions(app).count(notice) == 1
+    assert notice in _all_text(app)
+    assert "位置指引" in _all_text(app)
+    for hidden in ("run-pos-1", "run-pos-6", "run-pos-8", "另一问题不得回显"):
+        assert hidden not in notice
+    assert all(method == "GET" for method, _ in fake.requests)
+
+    snapshot = copy.deepcopy(fake.runs)
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    assert _captions(app).count(notice) == 1
+    assert fake.runs == snapshot
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == "run-current"
+
+    # Refreshing with a reordered loaded window moves the positions; the
+    # selection and stored records are untouched and no new request kind appears.
+    reordered = list(reversed(runs))
+    fake.runs["thread-a"] = reordered
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    positions = _dropdown_positions(app, reordered, qualified)
+    assert positions == (1, 4, 9)
+    reordered_notice = _notice(3, positions)
+    assert _captions(app).count(reordered_notice) == 1
+    assert _captions(app).count(notice) == 0
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == "run-current"
+
+    # Evicting one qualified record updates count and remaining positions.
+    evicted = [row for row in reordered if row["run_id"] != "run-pos-6"]
+    fake.runs["thread-a"] = evicted
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    positions = _dropdown_positions(app, evicted, qualified)
+    assert positions == (1, 8)
+    assert _captions(app).count(_notice(2, positions)) == 1
+    assert _captions(app).count(reordered_notice) == 0
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+
+    # Evicting every qualified record hides both the hint and position guidance.
+    fake.runs["thread-a"] = [row for row in evicted if row["run_id"] == "run-current"]
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    text = _all_text(app)
+    assert "同范围记录提示" not in text
+    assert "位置指引" not in text
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+
+
+def test_apptest_position_guidance_scoped_to_thread_role_and_zero(monkeypatch):
+    current_a = _current_partial_run("run-a-partial")
+    later_a = _completed_run("run-a-later", LATER_STARTED)
+    current_b = _current_partial_run("run-b-partial")
+    later_b = _completed_run("run-b-later", "2026-06-02T04:00:00+00:00")
+    current_c = _current_partial_run("run-c-partial")
+    earlier_c = _completed_run("run-c-earlier", "2026-06-02T00:30:00+00:00")
+    runs = {
+        "thread-a": [later_a, current_a],
+        "thread-b": [current_b, later_b],
+        "thread-c": [current_c, earlier_c],
+    }
+    app, fake = _open_fake_app(monkeypatch, token=ANALYST_TOKEN, runs=runs)
+    _select(app, "当前会话", "thread-a")
+    _select(app, "会话记录", "run-a-partial")
+    assert not app.exception and not app.error
+    assert _captions(app).count(_notice(1, (1,))) == 1
+    assert _dropdown_positions(app, runs["thread-a"], {"run-a-later"}) == (1,)
+
+    before = len(fake.requests)
+    _select(app, "当前会话", "thread-b")
+    _select(app, "会话记录", "run-b-partial")
+    assert not app.exception and not app.error
+    assert _captions(app).count(_notice(1, (2,))) == 1
+    assert _captions(app).count(_notice(1, (1,))) == 0
+    assert _dropdown_positions(app, runs["thread-b"], {"run-b-later"}) == (2,)
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+
+    before = len(fake.requests)
+    _select(app, "当前会话", "thread-c")
+    _select(app, "会话记录", "run-c-partial")
+    assert not app.exception and not app.error
+    text = _all_text(app)
+    assert "同范围记录提示" not in text
+    assert "位置指引" not in text
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+
+    viewer_app, _ = _open_fake_app(
+        monkeypatch, token=VIEWER_TOKEN, runs={"thread-a": [later_a, current_a]},
+    )
+    _select(viewer_app, "会话记录", "run-a-partial")
+    assert not viewer_app.exception and not viewer_app.error
+    viewer_text = _all_text(viewer_app)
+    assert "同范围记录提示" not in viewer_text
+    assert "位置指引" not in viewer_text

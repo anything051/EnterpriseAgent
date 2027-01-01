@@ -808,3 +808,38 @@ def test_demo_describes_same_scope_history_hint():
     assert "SAME_SCOPE_HISTORY_NOTICE_TEMPLATE" in ui
     assert "同范围记录提示" in ui
     assert (ROOT / "tests/unit/test_same_scope_history.py").exists()
+
+
+def test_demo_describes_same_scope_position_guidance():
+    demo = _read(DEMO)
+    ui = _read(UI)
+    section = _section(demo, "同范围历史位置指引（EA-100）")
+
+    assert "同范围历史记录只读提示（EA-098）”可见时" in section
+    assert "同一提示末尾追加只读位置指引" in section
+    assert "原计数、严格判定与边界不变" in section
+    assert "同一次筛选" in section
+    assert "每候选一次解析" in section
+    assert "不二次遍历核验" in section
+    assert "不缓存位置" in section
+    assert "自上而下从 1 起" in section
+    assert "当前未筛选列表的实际选项顺序为准" in section
+    assert "包含当前记录与不合格选项占位" in section
+    assert "不按开始时间重排" in section
+    assert "刷新、重排或窗口变动后可能改变" in section
+    assert "需打开对应记录核对" in section
+    assert "不代表问题相同或服务已恢复" in section
+    assert "无法核实选项映射" in section
+    assert "只隐藏位置指引，保留原计数提示" in section
+    assert "零条仍不追加" in section
+    assert "不显示问题、运行/证据标识与原始参数" in section
+    assert "不加控件、跳转、请求或状态写入" in section
+    assert "三轮回看" in section
+    assert "多个非连续匹配" in section
+    assert "刷新重排或窗口移出" in section
+    assert "切会话、受限角色、零条隐藏与无副作用" in section
+    assert "满窗 25 条校验序号与计数、每合格候选 1 次解析" in section
+    assert "tests/unit/test_same_scope_history.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "SAME_SCOPE_HISTORY_POSITION_TEMPLATE" in ui
+    assert "位置指引" in ui
