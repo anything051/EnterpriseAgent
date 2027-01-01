@@ -949,3 +949,38 @@ def test_demo_describes_inventory_scope_coverage():
     assert "INVENTORY_SCOPE_COVERAGE_TEMPLATE" in ui
     assert "INVENTORY_SCOPE_INSUFFICIENT_TEMPLATE" in ui
     assert "核验范围说明" in ui
+
+
+def test_demo_describes_inventory_coverage_replay():
+    demo = _read(DEMO)
+    section = _section(demo, "库存覆盖失败重查完整演练（EA-104）")
+
+    assert "同一分析员、同一会话" in section
+    assert "不预置报告，不直接注入报告或替换待验计算" in section
+    assert "2026-06-02 华南 B200 成功概览、C300 成功概览" in section
+    assert "A100 库存连续两次超时（`inventory_timeout`）的部分概览" in section
+    assert "四轮均为独立运行（4 次 PUT、0 次恢复）" in section
+    assert "唯一销售与库存证据、内容摘要与唯一调用绑定" in section
+    assert "1 笔订单、6 件、¥480.00，不相加" in section
+    assert "两次同组库存失败尝试（第 1、2 次，`inventory_timeout`、无证据、非复用）" in section
+    assert "停止原因为 `missing_evidence`、重试 1、复用 0" in section
+    assert "旧缺项报告在后续成功只新增记录、不被改写" in section
+    assert "第三轮回选可信概览核验范围为 2/3" in section
+    assert "第四轮成功概览核验 3/3，旧 A100 缺项位置仍在" in section
+    assert "B200 可用 5/安全库存 8/差额 -3" in section
+    assert "C300 可用 10/安全库存 9/差额 +1" in section
+    assert "A100 可用 13/安全库存 10/差额 +3" in section
+    assert "均按固定种子独立断言" in section
+    assert "从可见情景记忆定位旧 A100 缺项报告" in section
+    assert "卡片无库存成功证据、来源报告状态为部分结果" in section
+    assert "报告无库存证据或库存章节" in section
+    assert "只读重查提示准确指向 A100 范围" in section
+    assert "同范围记录提示按实际选项位置指向后一次同范围 A100 成功记录" in section
+    assert "再从“会话记录”选中该成功记录复核完整三商品对照表与旧缺项位置" in section
+    assert "每次界面操作仅发出会话、会话列表、运行列表 3 次只读 GET" in section
+    assert "仅显式“加载记忆”额外一次只读 `GET /agent/memories`" in section
+    assert "无 PUT/POST、恢复、业务请求或记忆写入" in section
+    assert "四份报告深快照、记忆 API 与规划器/工具/尝试/运行计数不变" in section
+    assert "测试取证直连请求与界面读取分开记录，不计入界面请求日志" in section
+    assert "不代表真实浏览器布局/滚动、真实库存服务、真实模型或真实网络超时" in section
+    assert "tests/unit/test_inventory_coverage_replay.py" in section
