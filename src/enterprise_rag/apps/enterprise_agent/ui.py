@@ -1513,7 +1513,7 @@ def _strict_sales_evidence(item: dict) -> tuple[tuple[sales_summary, SalesData] 
     return (params, values), None
 
 
-def _verified_report_evidence(report: dict, tool: str, source_type: str) -> dict | None:
+def _report_evidence_links(report: dict) -> tuple[list, dict] | None:
     audit = report.get("audit")
     evidence = report.get("evidence")
     sections = report.get("sections")
@@ -1521,6 +1521,16 @@ def _verified_report_evidence(report: dict, tool: str, source_type: str) -> dict
         return None
     links = evidence_links(audit, evidence, sections)["calls"]
     evidence_index = _index_evidence(evidence)
+    return links, evidence_index
+
+
+def _verified_report_evidence_from_links(
+    report: dict, tool: str, source_type: str,
+    links: list, evidence_index: dict,
+) -> dict | None:
+    audit = report.get("audit")
+    if not isinstance(audit, list):
+        return None
     matched = []
     for index, step in enumerate(audit):
         if not isinstance(step, dict) or step.get("tool") != tool:
@@ -1535,6 +1545,16 @@ def _verified_report_evidence(report: dict, tool: str, source_type: str) -> dict
         if item.get("source_type") == source_type:
             matched.append(item)
     return matched[0] if len(matched) == 1 else None
+
+
+def _verified_report_evidence(report: dict, tool: str, source_type: str) -> dict | None:
+    parsed = _report_evidence_links(report)
+    if parsed is None:
+        return None
+    links, evidence_index = parsed
+    return _verified_report_evidence_from_links(
+        report, tool, source_type, links, evidence_index,
+    )
 
 
 def _overview_scope_notice(report: dict, task: dict | None = None) -> str | None:
@@ -1731,7 +1751,13 @@ def _strict_completed_overview_evidence(
             return False
     if len(sales_items) != 1 or len(inventory_items) != 1:
         return False
-    verified_sales = _verified_report_evidence(report, "sales_summary", "sql")
+    parsed = _report_evidence_links(report)
+    if parsed is None:
+        return False
+    links, evidence_index = parsed
+    verified_sales = _verified_report_evidence_from_links(
+        report, "sales_summary", "sql", links, evidence_index,
+    )
     if verified_sales is None or verified_sales is not sales_items[0]:
         return False
     sales_contract, _ = _strict_sales_evidence(verified_sales)
@@ -1745,7 +1771,9 @@ def _strict_completed_overview_evidence(
         or sales_params.region not in BUSINESS_REGIONS
     ):
         return False
-    verified_inventory = _verified_report_evidence(report, "inventory_status", "api")
+    verified_inventory = _verified_report_evidence_from_links(
+        report, "inventory_status", "api", links, evidence_index,
+    )
     if verified_inventory is None or verified_inventory is not inventory_items[0]:
         return False
     inventory_summary, _ = _inventory_threshold_result(verified_inventory, verified=True)

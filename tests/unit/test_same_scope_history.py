@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import datetime, timedelta, timezone
 
 from fastapi.testclient import TestClient
 import httpx
@@ -822,3 +823,175 @@ def test_apptest_three_round_replay_shows_one_then_none(harness):
     }
     for run_id, report in saved_reports.items():
         assert after_reports[run_id] == report
+
+
+def _later_started(minutes: int) -> str:
+    base = datetime(2026, 6, 2, 2, 0, tzinfo=timezone.utc)
+    return (base + timedelta(minutes=minutes)).isoformat()
+
+
+def _counting_evidence_links(monkeypatch):
+    calls: list[int] = []
+    real = workbench_ui.evidence_links
+
+    def counting(audit, evidence, sections):
+        calls.append(1)
+        return real(audit, evidence, sections)
+
+    monkeypatch.setattr(workbench_ui, "evidence_links", counting)
+    return calls
+
+
+def _contrast_two_independent_verifications(reports: list[dict]) -> int:
+    # Contrast path only: reproduces the pre-EA-099 two separate
+    # _verified_report_evidence calls per qualified candidate. It is not a run
+    # of the original version.
+    verified = 0
+    for report in reports:
+        sales = workbench_ui._verified_report_evidence(
+            report, "sales_summary", "sql",
+        )
+        inventory = workbench_ui._verified_report_evidence(
+            report, "inventory_status", "api",
+        )
+        if sales is not None and inventory is not None:
+            verified += 1
+    return verified
+
+
+def test_hint_small_window_parses_each_qualified_candidate_once(monkeypatch):
+    current = _current_partial_run()
+    candidates = [
+        _completed_run(f"run-later-{index}", _later_started(index))
+        for index in range(2)
+    ]
+    runs = _window(current, *candidates)
+    calls = _counting_evidence_links(monkeypatch)
+
+    notice = workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    )
+    assert notice == _notice(2)
+    # Fixed expectation: one evidence_links call per qualified candidate.
+    assert len(calls) == 2
+
+    calls.clear()
+    reports = [row["report"] for row in candidates]
+    assert _contrast_two_independent_verifications(reports) == 2
+    assert len(calls) == 4
+
+
+def test_hint_full_window_parses_each_qualified_candidate_once(monkeypatch):
+    current = _current_partial_run()
+    candidates = [
+        _completed_run(f"run-later-{index}", _later_started(index))
+        for index in range(24)
+    ]
+    runs = _window(current, *candidates)
+    calls = _counting_evidence_links(monkeypatch)
+
+    notice = workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    )
+    assert notice == _notice(24)
+    assert len(calls) == 24
+
+    calls.clear()
+    reports = [row["report"] for row in candidates]
+    assert _contrast_two_independent_verifications(reports) == 24
+    assert len(calls) == 48
+
+
+def test_hint_skips_parsing_candidates_eliminated_by_scope_or_time(monkeypatch):
+    current = _current_partial_run()
+    valid = _completed_run("run-valid", _later_started(1))
+    earlier = _completed_run("run-earlier", "2026-06-02T00:30:00+00:00")
+    same_instant = _completed_run("run-same", CURRENT_STARTED)
+    other_sku = _completed_run("run-sku", _later_started(2), sku="B200")
+    other_day = _completed_run("run-day", _later_started(3), day="2026-06-01")
+    other_region = _completed_run("run-region", _later_started(4), region="华东")
+    other_kind = _completed_run("run-kind", _later_started(5), task={
+        "kind": "sales", "question": "q", "day": "2026-06-02",
+        "region": "华南", "sku": "C300",
+    })
+    runs = _window(
+        current, earlier, same_instant, other_sku, other_day, other_region,
+        other_kind, valid,
+    )
+    calls = _counting_evidence_links(monkeypatch)
+
+    notice = workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], runs=runs,
+        current_run_id="run-current", role="analyst",
+    )
+    assert notice == _notice(1)
+    assert len(calls) == 1
+
+
+def test_hint_mixed_window_excludes_untrusted_candidates(monkeypatch):
+    current = _current_partial_run()
+    valid = _completed_run("run-valid", _later_started(1))
+    misbound_report = _completed_overview_report("other-run")
+    misbound = _completed_run("run-misbound", _later_started(2), report=misbound_report)
+    duplicate_report = _completed_overview_report("run-dup")
+    _mutate_duplicate_evidence_id(duplicate_report)
+    duplicate = _completed_run("run-dup", _later_started(3), report=duplicate_report)
+    conflict_report = _completed_overview_report("run-conflict")
+    _mutate_stock_hash(conflict_report)
+    conflict = _completed_run("run-conflict", _later_started(4), report=conflict_report)
+    same_instant = _completed_run("run-same", CURRENT_STARTED)
+    cross_scope = _completed_run("run-cross", _later_started(5), region="华东")
+    runs = _window(
+        current, valid, misbound, duplicate, conflict, same_instant, cross_scope,
+    )
+    calls = _counting_evidence_links(monkeypatch)
+
+    assert workbench_ui._same_scope_history_count(
+        runs, current_run_id="run-current", task=current["task"], role="analyst",
+    ) == 1
+    # Only the valid candidate and the digest-conflict candidate reach
+    # evidence_links; misbinding, duplicate IDs, same instant and cross-scope
+    # candidates are eliminated before parsing.
+    assert len(calls) == 2
+
+
+def test_hint_immediately_invalidates_when_candidate_evidence_turns_bad(monkeypatch):
+    current = _current_partial_run()
+    candidate = _completed_run("run-later", _later_started(1))
+    runs = _window(current, candidate)
+    calls = _counting_evidence_links(monkeypatch)
+    kwargs = {"runs": runs, "current_run_id": "run-current", "role": "analyst"}
+
+    assert workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], **kwargs,
+    ) == _notice(1)
+    assert len(calls) == 1
+
+    _mutate_stock_hash(candidate["report"])
+    assert workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], **kwargs,
+    ) is None
+    assert len(calls) == 2
+
+    candidate["report"] = _completed_overview_report("run-later")
+    assert workbench_ui._same_scope_history_notice(
+        current["report"], current["task"], **kwargs,
+    ) == _notice(1)
+    assert len(calls) == 3
+
+
+def test_verified_report_evidence_standalone_callers_stay_compatible():
+    report = _completed_overview_report("run-later")
+    sales = workbench_ui._verified_report_evidence(report, "sales_summary", "sql")
+    inventory = workbench_ui._verified_report_evidence(
+        report, "inventory_status", "api",
+    )
+    assert sales is report["evidence"][0]
+    assert inventory is report["evidence"][1]
+    assert workbench_ui._verified_report_evidence(report, "sales_summary", "api") is None
+    assert workbench_ui._verified_report_evidence(
+        {"audit": "not-a-list", "evidence": [], "sections": []},
+        "sales_summary", "sql",
+    ) is None
