@@ -278,6 +278,17 @@ INVENTORY_COMPARISON_BOUNDARY_CAPTION = (
     "仅对照当前固定快照，不推断趋势、采购量或盘点差异；"
     "低于安全库存不等于账实不符，也不触发差异登记；本对照只读，不发起请求或修改记录。"
 )
+INVENTORY_CONFLICT_TRACE_TITLE = (
+    "冲突只读溯源：按销售汇总与各白名单商品库存分别列出有分歧的字段，"
+    "字段内按同值归组并列出本轮未筛选“会话记录”来源序号（从 1 起，含当前与不合格选项占位）；"
+    "组间不指定谁正确，不展示冲突数值、原文、标识或参数，不推荐采购。"
+)
+INVENTORY_CONFLICT_SALES_LINE_TEMPLATE = (
+    "销售汇总字段“{field}”存在分歧（同值归组）：{groups}。"
+)
+INVENTORY_CONFLICT_SKU_LINE_TEMPLATE = (
+    "{sku} 库存字段“{field}”存在分歧（同值归组）：{groups}。"
+)
 
 
 class UIError(Exception):
@@ -1995,6 +2006,49 @@ def _completed_overview_comparison_record(run) -> dict | None:
     return result
 
 
+def _conflict_field_groups(
+    entries: list[tuple[int, dict]],
+    field_specs: tuple[tuple[str, str], ...],
+) -> list[dict]:
+    conflicts: list[dict] = []
+    for label, key in field_specs:
+        groups: dict[object, list[int]] = {}
+        for position, record in entries:
+            groups.setdefault(record.get(key), []).append(position)
+        if len(groups) < 2:
+            continue
+        ordered_groups = sorted(
+            (sorted(positions) for positions in groups.values()),
+            key=lambda positions: positions[0],
+        )
+        conflicts.append({"field": label, "groups": ordered_groups})
+    return conflicts
+
+
+def _inventory_conflict_groups_text(groups) -> str:
+    return "；".join(
+        "第 " + "、".join(str(position) for position in positions) + " 条"
+        for positions in groups
+    )
+
+
+def _inventory_conflict_lines(summary: dict) -> list[str]:
+    lines = []
+    for conflict in summary.get("sales", []):
+        lines.append(INVENTORY_CONFLICT_SALES_LINE_TEMPLATE.format(
+            field=conflict["field"],
+            groups=_inventory_conflict_groups_text(conflict["groups"]),
+        ))
+    for entry in summary.get("inventory", []):
+        for conflict in entry["fields"]:
+            lines.append(INVENTORY_CONFLICT_SKU_LINE_TEMPLATE.format(
+                sku=entry["sku"],
+                field=conflict["field"],
+                groups=_inventory_conflict_groups_text(conflict["groups"]),
+            ))
+    return lines
+
+
 def _inventory_comparison(runs, *, current_run_id) -> dict:
     if not _nonempty_str(current_run_id) or not isinstance(runs, list):
         return {"status": "unavailable", "reason": "会话窗口无效"}
@@ -2028,25 +2082,41 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
             if record is None:
                 continue
         records.append((option_positions[run_id], record))
-    sales_values = {
-        (record["order_count"], record["units"], record["revenue_cents"])
-        for _, record in records
-    }
-    if len(sales_values) > 1:
-        return {"status": "conflict", "reason": "同销售范围销售汇总不一致"}
+    sales_conflicts = _conflict_field_groups(
+        records,
+        (("订单数", "order_count"), ("件数", "units"), ("销售额", "revenue_cents")),
+    )
     grouped: dict[str, list[tuple[int, dict]]] = {}
     for position, record in records:
         grouped.setdefault(record["sku"], []).append((position, record))
-    for members in grouped.values():
-        inventory_fields = {
+    inventory_conflicts: list[dict] = []
+    for sku in INVENTORY_SKUS:
+        members = grouped.get(sku)
+        if not members:
+            continue
+        fields = _conflict_field_groups(
+            members,
             (
-                record["snapshot"], record["on_hand"],
-                record["reserved"], record["safety_stock"],
-            )
-            for _, record in members
+                ("在库", "on_hand"),
+                ("预留", "reserved"),
+                ("安全库存", "safety_stock"),
+                ("固定快照", "snapshot"),
+            ),
+        )
+        if fields:
+            inventory_conflicts.append({"sku": sku, "fields": fields})
+    if sales_conflicts or inventory_conflicts:
+        reasons = []
+        if sales_conflicts:
+            reasons.append("同销售范围销售汇总不一致")
+        if inventory_conflicts:
+            reasons.append("同快照同商品库存字段不一致")
+        return {
+            "status": "conflict",
+            "reason": "；".join(reasons),
+            "sales": sales_conflicts,
+            "inventory": inventory_conflicts,
         }
-        if len(inventory_fields) > 1:
-            return {"status": "conflict", "reason": "同快照同商品库存字段不一致"}
     if current["sku"] not in grouped or len(grouped) < 2:
         return {"status": "insufficient", "reason": "不足两个可信商品"}
     rows = []
@@ -4104,6 +4174,9 @@ def show_inventory_comparison(
     summary = _inventory_comparison(runs, current_run_id=current_run_id)
     if summary["status"] == "conflict":
         st.warning(INVENTORY_COMPARISON_CONFLICT_WARNING)
+        st.caption(INVENTORY_CONFLICT_TRACE_TITLE)
+        for line in _inventory_conflict_lines(summary):
+            st.caption(line)
         return
     if summary["status"] != "ready":
         return

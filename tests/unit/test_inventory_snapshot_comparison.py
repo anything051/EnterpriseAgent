@@ -566,3 +566,397 @@ def test_apptest_same_thread_two_south_overviews_cross_sku_table(comparison_harn
     comparison_text = _comparison_text(app)
     for hidden in (b200_run, c300_run, API_ANALYST_TOKEN):
         assert hidden not in comparison_text
+
+
+def _conflict_line(field: str, groups: str, sku: str | None = None) -> str:
+    if sku is None:
+        return workbench_ui.INVENTORY_CONFLICT_SALES_LINE_TEMPLATE.format(
+            field=field, groups=groups,
+        )
+    return workbench_ui.INVENTORY_CONFLICT_SKU_LINE_TEMPLATE.format(
+        sku=sku, field=field, groups=groups,
+    )
+
+
+def _conflict_trace_text(app) -> str:
+    chunks = []
+    for caption in app.caption:
+        text = str(caption.value)
+        if "冲突只读溯源" in text or "存在分歧" in text:
+            chunks.append(text)
+    for warning in app.warning:
+        text = str(warning.value)
+        if workbench_ui.INVENTORY_COMPARISON_TITLE in text:
+            chunks.append(text)
+    return "\n".join(chunks)
+
+
+def test_conflict_trace_sales_only_groups_same_values_by_position():
+    runs = [
+        _overview_run("run-c300", sku="C300", sales=_sales_evidence(
+            day="2026-06-02", region="华南",
+            data={"order_count": 1, "units": 6, "revenue_cents": 48000},
+        )),
+        _overview_run("run-b200", sku="B200", sales=_sales_evidence(
+            day="2026-06-02", region="华南",
+            data={"order_count": 1, "units": 3, "revenue_cents": 30000},
+        )),
+        _overview_run("run-a100", sku="A100", sales=_sales_evidence(
+            day="2026-06-02", region="华南",
+            data={"order_count": 1, "units": 6, "revenue_cents": 48000},
+        )),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["status"] == "conflict"
+    assert "rows" not in summary
+    assert "销售汇总" in summary["reason"]
+    assert "库存字段" not in summary["reason"]
+    assert summary["inventory"] == []
+    assert summary["sales"] == [
+        {"field": "件数", "groups": [[1, 3], [2]]},
+        {"field": "销售额", "groups": [[1, 3], [2]]},
+    ]
+    assert workbench_ui._inventory_conflict_lines(summary) == [
+        _conflict_line("件数", "第 1、3 条；第 2 条"),
+        _conflict_line("销售额", "第 1、3 条；第 2 条"),
+    ]
+
+
+def test_conflict_trace_inventory_only_compares_on_hand_and_reserved_not_available():
+    runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=4),
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["status"] == "conflict"
+    assert summary["sales"] == []
+    assert summary["inventory"] == [{
+        "sku": "B200",
+        "fields": [
+            {"field": "在库", "groups": [[2], [3]]},
+            {"field": "预留", "groups": [[2], [3]]},
+        ],
+    }]
+    assert workbench_ui._inventory_conflict_lines(summary) == [
+        _conflict_line("在库", "第 2 条；第 3 条", sku="B200"),
+        _conflict_line("预留", "第 2 条；第 3 条", sku="B200"),
+    ]
+    assert 9 - 4 == 7 - 2
+
+
+def test_conflict_trace_collects_sales_and_inventory_conflicts_together():
+    runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+            sales=_sales_evidence(
+                day="2026-06-02", region="华南",
+                data={"order_count": 2, "units": 6, "revenue_cents": 48000},
+            ),
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["status"] == "conflict"
+    assert "销售汇总" in summary["reason"] and "库存字段" in summary["reason"]
+    assert summary["sales"] == [{"field": "订单数", "groups": [[1, 2], [3]]}]
+    assert summary["inventory"] == [{
+        "sku": "B200",
+        "fields": [{"field": "在库", "groups": [[2], [3]]}],
+    }]
+
+
+def test_conflict_trace_groups_duplicate_same_values_and_third_differing_value():
+    runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run("run-b200-b", sku="B200"),
+        _overview_run(
+            "run-b200-c", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["inventory"] == [{
+        "sku": "B200",
+        "fields": [{"field": "在库", "groups": [[2, 3], [4]]}],
+    }]
+    assert workbench_ui._inventory_conflict_lines(summary) == [
+        _conflict_line("在库", "第 2、3 条；第 4 条", sku="B200"),
+    ]
+
+
+def test_conflict_trace_excludes_cross_scope_bad_digest_and_unrelated_products():
+    bad_digest = _completed_overview_report(
+        "run-bad-digest", sku="B200",
+        inventory=_inventory_for("B200", on_hand=99),
+    )
+    bad_digest["evidence"][1]["content_hash"] = "0" * 64
+    runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+        _overview_run("run-bad-digest", sku="B200", report=bad_digest),
+        _overview_run(
+            "run-cross-day", sku="B200", day="2026-06-01",
+            inventory=_inventory_for("B200", on_hand=88, reserved=2),
+        ),
+        _overview_run(
+            "run-cross-region", sku="B200", region="华东",
+            inventory=_inventory_for("B200", on_hand=77, reserved=2),
+        ),
+        _overview_run(
+            "run-unrelated", sku="D400",
+            inventory=_inventory_evidence(
+                sku="D400",
+                data={
+                    "sku": "D400", "snapshot": SNAPSHOT_NAME,
+                    "on_hand": 66, "reserved": 1, "safety_stock": 5,
+                },
+            ),
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["status"] == "conflict"
+    assert summary["sales"] == []
+    assert summary["inventory"] == [{
+        "sku": "B200",
+        "fields": [{"field": "在库", "groups": [[2], [3]]}],
+    }]
+
+
+def test_conflict_trace_hidden_when_current_or_mapping_untrustworthy():
+    partial = _completed_overview_report("run-current", sku="C300")
+    partial["status"] = "partial"
+    partial["missing_tools"] = ["inventory_status"]
+    runs = [
+        _overview_run("run-current", sku="C300", report=partial),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-current")
+    assert summary["status"] == "unavailable"
+    assert "sales" not in summary and "inventory" not in summary
+
+    duplicated = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+        _overview_run("run-b200", sku="B200"),
+    ]
+    summary = workbench_ui._inventory_comparison(duplicated, current_run_id="run-c300")
+    assert summary["status"] == "unavailable"
+    assert "sales" not in summary and "inventory" not in summary
+
+
+def test_conflict_path_parses_each_same_scope_candidate_once(monkeypatch):
+    calls = []
+    original = workbench_ui.evidence_links
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workbench_ui, "evidence_links", counting)
+    bad_digest = _completed_overview_report("run-bad-digest", sku="A100")
+    bad_digest["evidence"][1]["content_hash"] = "0" * 64
+    partial = _completed_overview_report("run-partial", sku="B200")
+    partial["status"] = "partial"
+    partial["missing_tools"] = ["inventory_status"]
+    runs = [
+        _overview_run("run-current", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run(
+            "run-b200-conflict", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+        _overview_run("run-a100", sku="A100"),
+        _overview_run("run-bad-digest", sku="A100", report=bad_digest),
+        _overview_run("run-partial", sku="B200", report=partial),
+        _overview_run("run-cross", sku="B200", region="华东"),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-current")
+    assert summary["status"] == "conflict"
+    assert len(calls) == 5
+
+
+def test_apptest_conflict_trace_sales_only_and_inventory_only(monkeypatch):
+    conflicting_sales = {"order_count": 1, "units": 3, "revenue_cents": 30000}
+    sales_runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run(
+            "run-b200", sku="B200",
+            sales=_sales_evidence(
+                day="2026-06-02", region="华南", data=conflicting_sales,
+            ),
+        ),
+    ]
+    sales_app, sales_fake = _open_fake_app(
+        monkeypatch, token=MEMORY_ANALYST_TOKEN, runs={"thread-a": sales_runs},
+    )
+    _select(sales_app, "会话记录", "run-c300")
+    assert not sales_app.exception and not sales_app.error
+    assert _table_rows(sales_app) == []
+    sales_text = _conflict_trace_text(sales_app)
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in sales_text
+    assert _conflict_line("件数", "第 1 条；第 2 条") in sales_text
+    assert _conflict_line("销售额", "第 1 条；第 2 条") in sales_text
+    assert "B200 库存字段" not in sales_text
+    assert all(method == "GET" for method, _ in sales_fake.requests)
+
+    inventory_runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=4),
+        ),
+    ]
+    inventory_app, inventory_fake = _open_fake_app(
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
+        runs={"thread-a": inventory_runs},
+    )
+    _select(inventory_app, "会话记录", "run-c300")
+    assert not inventory_app.exception and not inventory_app.error
+    assert _table_rows(inventory_app) == []
+    inventory_text = _conflict_trace_text(inventory_app)
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in inventory_text
+    assert _conflict_line("在库", "第 2 条；第 3 条", sku="B200") in inventory_text
+    assert _conflict_line("预留", "第 2 条；第 3 条", sku="B200") in inventory_text
+    assert "销售汇总字段" not in inventory_text
+    assert all(method == "GET" for method, _ in inventory_fake.requests)
+
+
+def test_apptest_conflict_trace_collects_all_conflicts_and_groups_duplicates(monkeypatch):
+    conflicting_sales = {"order_count": 2, "units": 6, "revenue_cents": 48000}
+    runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=4),
+            sales=_sales_evidence(
+                day="2026-06-02", region="华南", data=conflicting_sales,
+            ),
+        ),
+        _overview_run(
+            "run-b200-c", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=4),
+        ),
+    ]
+    app, fake = _open_fake_app(
+        monkeypatch, token=MEMORY_ANALYST_TOKEN, runs={"thread-a": runs},
+    )
+    _select(app, "会话记录", "run-c300")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == []
+    text = _conflict_trace_text(app)
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in text
+    assert workbench_ui.INVENTORY_CONFLICT_TRACE_TITLE in text
+    assert _conflict_line("订单数", "第 1、2、4 条；第 3 条") in text
+    assert _conflict_line("在库", "第 2 条；第 3、4 条", sku="B200") in text
+    assert _conflict_line("预留", "第 2 条；第 3、4 条", sku="B200") in text
+    assert all(method == "GET" for method, _ in fake.requests)
+    for hidden in ("run-c300", "run-b200-a", "run-b200-b", "合成问题不得回显"):
+        assert hidden not in text
+
+
+def test_apptest_conflict_trace_reorder_resolution_eviction_and_restricted_role(monkeypatch):
+    runs_a = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+    ]
+    runs_b = [
+        _overview_run("run-b200-b2", sku="B200"),
+        _overview_run(
+            "run-b200-c2", sku="B200",
+            inventory=_inventory_for("B200", on_hand=11, reserved=2),
+        ),
+        _overview_run("run-c300-b2", sku="C300"),
+    ]
+    app, fake = _open_fake_app(
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
+        runs={"thread-a": runs_a, "thread-b": runs_b},
+    )
+    _select(app, "当前会话", "thread-a")
+    _select(app, "会话记录", "run-c300")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == []
+    text = _conflict_trace_text(app)
+    assert workbench_ui.INVENTORY_CONFLICT_TRACE_TITLE in text
+    assert _conflict_line("在库", "第 2 条；第 3 条", sku="B200") in text
+    for hidden in ("run-c300", "run-b200-a", "run-b200-b", "合成问题不得回显"):
+        assert hidden not in text
+
+    snapshot = copy.deepcopy(fake.runs)
+    before = len(fake.requests)
+    _select_record(app, "run-b200-a")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == []
+    _window_after(fake, before, "thread-a")
+    assert fake.runs == snapshot
+
+    fake.runs["thread-a"] = [runs_a[2], runs_a[1], runs_a[0]]
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    text = _conflict_trace_text(app)
+    assert _conflict_line("在库", "第 1 条；第 2 条", sku="B200") in text
+    _window_after(fake, before, "thread-a")
+
+    fake.runs["thread-a"] = [runs_a[1], runs_a[0]]
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
+    ]
+    assert workbench_ui.INVENTORY_CONFLICT_TRACE_TITLE not in _all_text(app)
+    _window_after(fake, before, "thread-a")
+
+    before = len(fake.requests)
+    _select(app, "当前会话", "thread-b")
+    _select(app, "会话记录", "run-c300-b2")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == []
+    text = _conflict_trace_text(app)
+    assert _conflict_line("在库", "第 1 条；第 2 条", sku="B200") in text
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+
+    fake.runs["thread-b"] = [runs_b[0]]
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    assert _table_rows(app) == []
+    assert workbench_ui.INVENTORY_CONFLICT_TRACE_TITLE not in _all_text(app)
+    _window_after(fake, before, "thread-b")
+
+    viewer_app, viewer_fake = _open_fake_app(
+        monkeypatch, token=MEMORY_VIEWER_TOKEN, runs={"thread-a": runs_a},
+    )
+    _select(viewer_app, "会话记录", "run-c300")
+    assert not viewer_app.exception and not viewer_app.error
+    assert _table_rows(viewer_app) == []
+    viewer_text = _all_text(viewer_app)
+    assert workbench_ui.INVENTORY_CONFLICT_TRACE_TITLE not in viewer_text
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING not in viewer_text
+    assert all(method == "GET" for method, _ in viewer_fake.requests)

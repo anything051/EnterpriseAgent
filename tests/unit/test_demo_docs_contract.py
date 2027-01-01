@@ -878,3 +878,36 @@ def test_demo_describes_inventory_snapshot_comparison():
     assert "INVENTORY_COMPARISON_TITLE" in ui
     assert "INVENTORY_COMPARISON_CONFLICT_WARNING" in ui
     assert "同快照跨商品库存只读对照" in ui
+
+
+def test_demo_describes_inventory_conflict_sources():
+    demo = _read(DEMO)
+    section = _section(demo, "同快照跨商品库存冲突只读溯源（EA-102）")
+    ui = _read(UI)
+
+    assert "保留原总警告与禁出表规则" in section
+    assert "同一轮核验一次性收集销售与各白名单商品库存的全部冲突" in section
+    assert "同销售日期与区域、白名单 SKU" in section
+    assert "坏摘要、错绑、缺项、非白名单商品" in section
+    assert "当前不合格或映射不可信窗口不参与、不显示" in section
+    assert "销售只比较订单数、件数、销售额" in section
+    assert "库存逐白名单 SKU 比较在库、预留、安全库存" in section
+    assert "不能只比较可用量" in section
+    assert "在库与预留同增而可用量相等仍判为冲突" in section
+    assert "按同值归组列出本轮未筛选“会话记录”来源序号" in section
+    assert "组间不指定谁正确" in section
+    assert "不展示冲突数值、原文、内部标识或参数，不推荐采购" in section
+    assert "冲突解除后恢复原对照表，受限角色不显示" in section
+    assert "沿用 EA-099/EA-101 单份报告一次解析" in section
+    assert "不新增请求、写入、控件、跨刷新缓存或权限/后端变更" in section
+    assert "销售单独、库存单独（在库与预留同增而可用量相等）、两类并发" in section
+    assert "同值重复加第三份异值、跨范围与坏摘要干扰" in section
+    assert "实际选项重排、切会话、窗口移出、受限角色与冲突解除恢复表格" in section
+    assert "并核只读与解析次数" in section
+    assert "保留 101F 与历史、销售回归" in section
+    assert "tests/unit/test_inventory_snapshot_comparison.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "INVENTORY_CONFLICT_TRACE_TITLE" in ui
+    assert "INVENTORY_CONFLICT_SALES_LINE_TEMPLATE" in ui
+    assert "INVENTORY_CONFLICT_SKU_LINE_TEMPLATE" in ui
+    assert "冲突只读溯源" in ui
