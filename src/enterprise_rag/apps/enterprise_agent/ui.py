@@ -256,6 +256,28 @@ SAME_SCOPE_HISTORY_POSITION_TEMPLATE = (
     "该序号仅对应当前已加载且未筛选的列表，刷新、重排或窗口变动后可能改变，"
     "请打开对应记录核对；序号不代表问题相同或服务已恢复。"
 )
+INVENTORY_COMPARISON_TITLE = "同快照跨商品库存只读对照"
+INVENTORY_COMPARISON_CONFLICT_WARNING = (
+    "同快照跨商品库存只读对照：同销售范围记录之间存在销售汇总或同快照同商品库存字段冲突，"
+    "需核对，暂不出对照；不任取最新记录，不自动推断、合并或改写。"
+)
+INVENTORY_COMPARISON_SCOPE_TEMPLATE = (
+    "对照口径：同销售范围 {day} {region} 的已加载完整业务概览；"
+    "销售汇总一致（{order_count} 笔订单、{units} 件、销售额 {revenue}），"
+    "销售汇总仅用于确认同范围，不相加、不归因到商品；日期与地区仅筛选销售。"
+)
+INVENTORY_COMPARISON_SNAPSHOT_TEMPLATE = (
+    "库存均为同一固定快照 {snapshot} 下的独立商品快照（每商品独立查询）；"
+    "差额 = 可用量 − 安全库存（带符号）；阈值关系按该固定快照比较。"
+)
+INVENTORY_COMPARISON_SOURCE_TEMPLATE = (
+    "来源序号为本轮“会话记录”未筛选列表中的位置（从 1 起，按当前实际选项顺序，"
+    "包含当前记录与不合格选项占位）；重复同值记录已合并并并列来源序号。"
+)
+INVENTORY_COMPARISON_BOUNDARY_CAPTION = (
+    "仅对照当前固定快照，不推断趋势、采购量或盘点差异；"
+    "低于安全库存不等于账实不符，也不触发差异登记；本对照只读，不发起请求或修改记录。"
+)
 
 
 class UIError(Exception):
@@ -1730,23 +1752,23 @@ def _inventory_requery_notice(
 _SAME_SCOPE_TASK_KEYS = frozenset({"kind", "question", "day", "region", "sku"})
 
 
-def _strict_completed_overview_evidence(
+def _strict_completed_overview_record(
     report: dict, *, day: str, region: str, sku: str,
-) -> bool:
+) -> dict | None:
     evidence = report.get("evidence")
     audit = report.get("audit")
     sections = report.get("sections")
     if not all(isinstance(value, list) for value in (evidence, audit, sections)):
-        return False
+        return None
     seen_ids: set[str] = set()
     sales_items: list[dict] = []
     inventory_items: list[dict] = []
     for item in evidence:
         if not isinstance(item, dict):
-            return False
+            return None
         evidence_id = item.get("evidence_id")
         if not _nonempty_str(evidence_id) or evidence_id in seen_ids:
-            return False
+            return None
         seen_ids.add(evidence_id)
         source_type = item.get("source_type")
         if source_type == "sql":
@@ -1754,40 +1776,65 @@ def _strict_completed_overview_evidence(
         elif source_type == "api":
             inventory_items.append(item)
         elif source_type != "document":
-            return False
+            return None
     if len(sales_items) != 1 or len(inventory_items) != 1:
-        return False
+        return None
     parsed = _report_evidence_links(report)
     if parsed is None:
-        return False
+        return None
     links, evidence_index = parsed
     verified_sales = _verified_report_evidence_from_links(
         report, "sales_summary", "sql", links, evidence_index,
     )
     if verified_sales is None or verified_sales is not sales_items[0]:
-        return False
+        return None
     sales_contract, _ = _strict_sales_evidence(verified_sales)
     if sales_contract is None:
-        return False
-    sales_params, _ = sales_contract
+        return None
+    sales_params, sales_values = sales_contract
     if (
         sales_params.day != day
         or sales_params.region != region
         or sales_params.day not in BUSINESS_DAYS
         or sales_params.region not in BUSINESS_REGIONS
     ):
-        return False
+        return None
     verified_inventory = _verified_report_evidence_from_links(
         report, "inventory_status", "api", links, evidence_index,
     )
     if verified_inventory is None or verified_inventory is not inventory_items[0]:
-        return False
+        return None
     inventory_summary, _ = _inventory_threshold_result(verified_inventory, verified=True)
     if inventory_summary is None:
-        return False
+        return None
     if inventory_summary.get("SKU") != sku or sku not in INVENTORY_SKUS:
-        return False
-    return True
+        return None
+    data = verified_inventory.get("data")
+    if not isinstance(data, dict):
+        return None
+    return {
+        "day": sales_params.day,
+        "region": sales_params.region,
+        "sku": sku,
+        "order_count": sales_values.order_count,
+        "units": sales_values.units,
+        "revenue_cents": sales_values.revenue_cents,
+        "snapshot": inventory_summary["固定快照"],
+        "available": inventory_summary["可用量"],
+        "safety_stock": inventory_summary["安全库存"],
+        "difference": inventory_summary["安全库存差额（可用量−安全库存）"],
+        "comparison": inventory_summary["阈值对比"],
+        "on_hand": data.get("on_hand"),
+        "reserved": data.get("reserved"),
+    }
+
+
+def _strict_completed_overview_evidence(
+    report: dict, *, day: str, region: str, sku: str,
+) -> bool:
+    return _strict_completed_overview_record(
+        report, day=day, region=region, sku=sku,
+    ) is not None
 
 
 def _same_scope_completed_run(
@@ -1907,6 +1954,126 @@ def _same_scope_history_notice(
         listed = "、".join(str(position) for position in positions)
         notice += SAME_SCOPE_HISTORY_POSITION_TEMPLATE.format(positions=listed)
     return notice
+
+
+def _overview_task_scope(task) -> tuple[str, str, str] | None:
+    if not isinstance(task, dict) or set(task) - _SAME_SCOPE_TASK_KEYS:
+        return None
+    if not _valid_task_shape(task) or task.get("kind") != "overview":
+        return None
+    day, region, sku = task.get("day"), task.get("region"), task.get("sku")
+    if (day not in BUSINESS_DAYS or region not in BUSINESS_REGIONS
+            or sku not in INVENTORY_SKUS):
+        return None
+    return day, region, sku
+
+
+def _completed_overview_comparison_record(run) -> dict | None:
+    if not isinstance(run, dict):
+        return None
+    run_id = run.get("run_id")
+    if not _nonempty_str(run_id):
+        return None
+    scope = _overview_task_scope(run.get("task"))
+    if scope is None:
+        return None
+    day, region, sku = scope
+    report = run.get("report")
+    if not isinstance(report, dict) or not _report_matches_run(run):
+        return None
+    if not _valid_report_shape(report):
+        return None
+    if report.get("status") != "completed" or report.get("missing_tools") != []:
+        return None
+    record = _strict_completed_overview_record(
+        report, day=day, region=region, sku=sku,
+    )
+    if record is None:
+        return None
+    result = dict(record)
+    result["run_id"] = run_id
+    return result
+
+
+def _inventory_comparison(runs, *, current_run_id) -> dict:
+    if not _nonempty_str(current_run_id) or not isinstance(runs, list):
+        return {"status": "unavailable", "reason": "会话窗口无效"}
+    option_positions: dict[str, int] = {}
+    for row in runs:
+        if not isinstance(row, dict) or not _nonempty_str(row.get("run_id")):
+            return {"status": "unavailable", "reason": "会话列表来源无法核实"}
+        run_id = row["run_id"]
+        if run_id in option_positions:
+            return {"status": "unavailable", "reason": "会话列表来源无法核实"}
+        option_positions[run_id] = len(option_positions) + 1
+    if current_run_id not in option_positions:
+        return {"status": "unavailable", "reason": "当前记录不在已加载窗口"}
+    current_row = next(row for row in runs if row["run_id"] == current_run_id)
+    current = _completed_overview_comparison_record(current_row)
+    if current is None:
+        return {"status": "unavailable", "reason": "当前报告不是可核实的完整业务概览"}
+    day, region = current["day"], current["region"]
+    records: list[tuple[int, dict]] = []
+    for row in runs:
+        if not isinstance(row, dict):
+            continue
+        run_id = row.get("run_id")
+        if run_id == current_run_id:
+            record = current
+        else:
+            scope = _overview_task_scope(row.get("task"))
+            if scope is None or scope[0] != day or scope[1] != region:
+                continue
+            record = _completed_overview_comparison_record(row)
+            if record is None:
+                continue
+        records.append((option_positions[run_id], record))
+    sales_values = {
+        (record["order_count"], record["units"], record["revenue_cents"])
+        for _, record in records
+    }
+    if len(sales_values) > 1:
+        return {"status": "conflict", "reason": "同销售范围销售汇总不一致"}
+    grouped: dict[str, list[tuple[int, dict]]] = {}
+    for position, record in records:
+        grouped.setdefault(record["sku"], []).append((position, record))
+    for members in grouped.values():
+        inventory_fields = {
+            (
+                record["snapshot"], record["on_hand"],
+                record["reserved"], record["safety_stock"],
+            )
+            for _, record in members
+        }
+        if len(inventory_fields) > 1:
+            return {"status": "conflict", "reason": "同快照同商品库存字段不一致"}
+    if current["sku"] not in grouped or len(grouped) < 2:
+        return {"status": "insufficient", "reason": "不足两个可信商品"}
+    rows = []
+    for sku in INVENTORY_SKUS:
+        members = grouped.get(sku)
+        if not members:
+            continue
+        positions = sorted(position for position, _ in members)
+        record = members[0][1]
+        rows.append({
+            "商品": sku,
+            "可用量": record["available"],
+            "安全库存": record["safety_stock"],
+            "差额（可用量−安全库存）": _signed_integer(record["difference"]),
+            "阈值关系": f"{record['comparison']}安全库存",
+            "来源序号": "第 " + "、".join(str(position) for position in positions) + " 条",
+        })
+    return {
+        "status": "ready",
+        "day": day,
+        "region": region,
+        "snapshot": current["snapshot"],
+        "order_count": current["order_count"],
+        "units": current["units"],
+        "revenue_cents": current["revenue_cents"],
+        "rows": rows,
+    }
 
 
 def _sales_missing_evidence_label(missing_tools) -> str | None:
@@ -3929,6 +4096,33 @@ def show_sales_comparison(
     st.caption(CONTENT_HASH_DISCLAIMER)
 
 
+def show_inventory_comparison(
+    current_run_id: str, runs: list[dict], *, role: str = "",
+) -> None:
+    if role != "analyst":
+        return
+    summary = _inventory_comparison(runs, current_run_id=current_run_id)
+    if summary["status"] == "conflict":
+        st.warning(INVENTORY_COMPARISON_CONFLICT_WARNING)
+        return
+    if summary["status"] != "ready":
+        return
+    st.subheader(INVENTORY_COMPARISON_TITLE)
+    st.caption(INVENTORY_COMPARISON_SCOPE_TEMPLATE.format(
+        day=summary["day"],
+        region=summary["region"],
+        order_count=summary["order_count"],
+        units=summary["units"],
+        revenue=_format_cents_as_yuan(summary["revenue_cents"]),
+    ))
+    st.caption(INVENTORY_COMPARISON_SNAPSHOT_TEMPLATE.format(
+        snapshot=summary["snapshot"],
+    ))
+    st.table(summary["rows"])
+    st.caption(INVENTORY_COMPARISON_SOURCE_TEMPLATE)
+    st.caption(INVENTORY_COMPARISON_BOUNDARY_CAPTION)
+
+
 def select_thread(token: str) -> str | None:
     threads = {row["thread_id"]: row for row in request(token, "GET", "/agent/threads")}
     if st.button("新建会话"):
@@ -4062,6 +4256,7 @@ def show_thread_runs(
     )
     if role == "analyst" and identity:
         show_sales_comparison(identity, thread_id, chosen, runs)
+        show_inventory_comparison(chosen, runs, role=role)
 
 
 def _render_workbench() -> None:

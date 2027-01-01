@@ -843,3 +843,38 @@ def test_demo_describes_same_scope_position_guidance():
     assert "不代表真实浏览器、真实库存服务或真实模型" in section
     assert "SAME_SCOPE_HISTORY_POSITION_TEMPLATE" in ui
     assert "位置指引" in ui
+
+
+def test_demo_describes_inventory_snapshot_comparison():
+    demo = _read(DEMO)
+    section = _section(demo, "同快照跨商品库存只读对照（EA-101）")
+    ui = _read(UI)
+
+    assert "分析员选中同会话已加载窗口内一条已完成业务概览" in section
+    assert "同销售日期与区域" in section
+    assert "不同白名单 SKU" in section
+    assert "同一固定库存快照" in section
+    assert "唯一绑定" in section
+    assert "沿用 EA-099 的单份报告一次解析" in section
+    assert "销售汇总必须一致" in section
+    assert "不相加、不归因到商品" in section
+    assert "带符号差额" in section
+    assert "未筛选“会话记录”列表来源序号" in section
+    assert "同 SKU 同值重复记录合并为一行并并列来源序号" in section
+    assert "提示需核对" in section
+    assert "不任取最新记录" in section
+    assert "不足两个可信商品时不展示表格" in section
+    assert "独立固定快照" in section
+    assert "不推断趋势、采购量或盘点差异" in section
+    assert "不新增请求、写入、控件或权限" in section
+    assert "B200 可用 5、安全库存 8、差额 -3" in section
+    assert "C300 可用 10、安全库存 9、差额 +1" in section
+    assert "6 件、¥480.00，不翻倍" in section
+    assert "重复合并、销售与库存冲突、跨范围、失败缺项、错绑、摘要异常" in section
+    assert "受限角色、切会话、窗口移出与无额外请求写入" in section
+    assert "保留销售比较、EA-098F 至 EA-100 与 EA-096F2 回归" in section
+    assert "tests/unit/test_inventory_snapshot_comparison.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "INVENTORY_COMPARISON_TITLE" in ui
+    assert "INVENTORY_COMPARISON_CONFLICT_WARNING" in ui
+    assert "同快照跨商品库存只读对照" in ui

@@ -1,0 +1,559 @@
+"""EA-101: read-only cross-SKU comparison of fixed inventory snapshots."""
+
+from __future__ import annotations
+
+import copy
+import json
+
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from enterprise_rag.apps.enterprise_agent import ui as workbench_ui
+from enterprise_rag.apps.enterprise_agent.contracts import SNAPSHOT
+
+from test_comparison_rehearsal import (
+    ComparisonHarness,
+    _select_record,
+    _submit,
+)
+from test_same_scope_history import (
+    _completed_overview_report,
+    _inventory_evidence,
+    _ok_step,
+    _sales_evidence,
+    _window_after,
+)
+from test_workbench_api import (
+    ANALYST_TOKEN,
+    VIEWER_TOKEN,
+    _FakeRedisFactory,
+    _all_text,
+    _auth,
+    _click,
+    _select,
+)
+from test_workbench_memory import (
+    FakeWorkbenchAPI,
+    _enter_token,
+    _open_app,
+)
+
+CURRENT_STARTED = "2026-06-02T01:00:00+00:00"
+LATER_STARTED = "2026-06-02T02:00:00+00:00"
+DIFFERENCE_KEY = "差额（可用量−安全库存）"
+SNAPSHOT_NAME = "qh-2026-06-v1"
+SOUTH_SALES = {"order_count": 1, "units": 6, "revenue_cents": 48000}
+INVENTORY_DATA = {
+    "A100": {
+        "sku": "A100", "snapshot": SNAPSHOT_NAME,
+        "on_hand": 18, "reserved": 5, "safety_stock": 10,
+    },
+    "B200": {
+        "sku": "B200", "snapshot": SNAPSHOT_NAME,
+        "on_hand": 7, "reserved": 2, "safety_stock": 8,
+    },
+    "C300": {
+        "sku": "C300", "snapshot": SNAPSHOT_NAME,
+        "on_hand": 11, "reserved": 1, "safety_stock": 9,
+    },
+}
+assert SNAPSHOT == SNAPSHOT_NAME
+
+
+def _inventory_for(sku: str, **overrides) -> dict:
+    data = dict(INVENTORY_DATA[sku])
+    data.update(overrides)
+    return _inventory_evidence(sku=sku, data=data)
+
+
+def _overview_run(
+    run_id: str, *, day: str = "2026-06-02", region: str = "华南",
+    sku: str = "C300", started_at: str = LATER_STARTED,
+    sales: dict | None = None, inventory: dict | None = None,
+    report: dict | None = None, task: dict | None = None,
+    question: str = "合成问题不得回显",
+) -> dict:
+    if report is None:
+        report = _completed_overview_report(
+            run_id, day=day, region=region, sku=sku,
+            sales=sales if sales is not None else _sales_evidence(
+                day=day, region=region, data=dict(SOUTH_SALES),
+            ),
+            inventory=inventory if inventory is not None else _inventory_for(sku),
+        )
+    return {
+        "run_id": run_id,
+        "started_at": started_at,
+        "task": task if task is not None else {
+            "kind": "overview", "question": question,
+            "day": day, "region": region, "sku": sku,
+        },
+        "report": report,
+    }
+
+
+def _expected_row(
+    sku: str, available: int, safety: int, difference: str,
+    relation: str, positions,
+) -> dict:
+    return {
+        "商品": sku,
+        "可用量": available,
+        "安全库存": safety,
+        DIFFERENCE_KEY: difference,
+        "阈值关系": relation,
+        "来源序号": "第 " + "、".join(str(position) for position in positions) + " 条",
+    }
+
+
+def _table_rows(app) -> list[dict]:
+    rows: list[dict] = []
+    for element in app.table:
+        value = element.value
+        if hasattr(value, "to_dict"):
+            raw_rows = value.to_dict("records")
+        elif isinstance(value, list):
+            raw_rows = [row for row in value if isinstance(row, dict)]
+        elif isinstance(value, dict):
+            raw_rows = [value]
+        else:
+            raw_rows = []
+        for row in raw_rows:
+            rows.append({
+                key: (value.item() if hasattr(value, "item") else value)
+                for key, value in row.items()
+            })
+    return rows
+
+
+def _comparison_text(app) -> str:
+    chunks = []
+    for caption in app.caption:
+        text = str(caption.value)
+        if ("对照口径" in text or "固定快照" in text or "来源序号" in text
+                or "不推断趋势" in text):
+            chunks.append(text)
+    for warning in app.warning:
+        text = str(warning.value)
+        if workbench_ui.INVENTORY_COMPARISON_TITLE in text:
+            chunks.append(text)
+    chunks.extend(json.dumps(row, ensure_ascii=False) for row in _table_rows(app))
+    return "\n".join(chunks)
+
+
+def _open_fake_app(monkeypatch, *, token: str, runs: dict):
+    fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs)
+    app = _open_app(monkeypatch, fake)
+    _enter_token(app, token)
+    assert not app.exception and not app.error
+    return app, fake
+
+
+def test_seed_june_second_south_two_overviews_compare_b200_and_c300():
+    runs = [
+        _overview_run("run-b200", sku="B200", started_at=CURRENT_STARTED),
+        _overview_run("run-c300", sku="C300", started_at=LATER_STARTED),
+    ]
+    for current in ("run-b200", "run-c300"):
+        summary = workbench_ui._inventory_comparison(runs, current_run_id=current)
+        assert summary["status"] == "ready"
+        assert summary["day"] == "2026-06-02"
+        assert summary["region"] == "华南"
+        assert summary["snapshot"] == SNAPSHOT_NAME
+        assert summary["order_count"] == 1
+        assert summary["units"] == 6
+        assert summary["revenue_cents"] == 48000
+        assert summary["rows"] == [
+            _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
+            _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
+        ]
+
+
+def test_comparison_merges_duplicate_same_values_and_lists_positions():
+    runs = [
+        _overview_run("run-c300-a", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run("run-b200-b", sku="B200"),
+        _overview_run("run-c300-b", sku="C300"),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-b200-a")
+    assert summary["status"] == "ready"
+    assert summary["rows"] == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [2, 3]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [1, 4]),
+    ]
+
+
+def test_comparison_blocks_on_same_scope_sales_conflict():
+    conflicting_sales = {"order_count": 1, "units": 3, "revenue_cents": 30000}
+    runs = [
+        _overview_run("run-b200", sku="B200"),
+        _overview_run(
+            "run-c300", sku="C300",
+            sales=_sales_evidence(day="2026-06-02", region="华南", data=conflicting_sales),
+        ),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["status"] == "conflict"
+    assert "销售汇总" in summary["reason"]
+    assert "rows" not in summary
+
+
+def test_comparison_blocks_on_same_sku_inventory_field_conflict():
+    runs = [
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+        _overview_run("run-c300", sku="C300"),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-c300")
+    assert summary["status"] == "conflict"
+    assert "库存字段" in summary["reason"]
+    assert "rows" not in summary
+
+
+def test_comparison_excludes_cross_scope_failed_mismatched_and_bad_digest():
+    runs = [
+        _overview_run("run-current", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run("run-cross-day", sku="B200", day="2026-06-01"),
+        _overview_run("run-cross-region", sku="B200", region="华东"),
+        _overview_run("run-cross-sku", sku="A100"),
+    ]
+    partial = _completed_overview_report("run-partial", sku="B200")
+    partial["status"] = "partial"
+    partial["missing_tools"] = ["inventory_status"]
+    runs.append(_overview_run("run-partial", sku="B200", report=partial))
+    mismatched_report = _completed_overview_report("other-run", sku="B200")
+    runs.append(_overview_run("run-mismatch", sku="B200", report=mismatched_report))
+    bad_digest = _completed_overview_report("run-bad-digest", sku="B200")
+    bad_digest["evidence"][0]["content_hash"] = "0" * 64
+    runs.append(_overview_run("run-bad-digest", sku="B200", report=bad_digest))
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-current")
+    assert summary["status"] == "ready"
+    assert summary["rows"] == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [2]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [1]),
+    ]
+
+
+def test_comparison_requires_current_eligible_two_skus_and_verifiable_window():
+    only_c300 = [_overview_run("run-c300", sku="C300")]
+    assert workbench_ui._inventory_comparison(
+        only_c300, current_run_id="run-c300",
+    )["status"] == "insufficient"
+
+    partial = _completed_overview_report("run-partial", sku="C300")
+    partial["status"] = "partial"
+    partial["missing_tools"] = ["inventory_status"]
+    runs = [
+        _overview_run("run-current", sku="C300", report=partial),
+        _overview_run("run-b200", sku="B200"),
+    ]
+    assert workbench_ui._inventory_comparison(
+        runs, current_run_id="run-current",
+    )["status"] == "unavailable"
+
+    duplicated = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run("run-c300", sku="C300"),
+    ]
+    assert workbench_ui._inventory_comparison(
+        duplicated, current_run_id="run-c300",
+    )["status"] == "unavailable"
+
+    malformed = [
+        _overview_run("run-c300", sku="C300"),
+        {"task": {}, "report": None},
+    ]
+    assert workbench_ui._inventory_comparison(
+        malformed, current_run_id="run-c300",
+    )["status"] == "unavailable"
+
+
+def test_comparison_parses_each_same_scope_candidate_once(monkeypatch):
+    calls = []
+    original = workbench_ui.evidence_links
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(workbench_ui, "evidence_links", counting)
+    bad_digest = _completed_overview_report("run-bad-digest", sku="A100")
+    bad_digest["evidence"][1]["content_hash"] = "0" * 64
+    partial = _completed_overview_report("run-partial", sku="B200")
+    partial["status"] = "partial"
+    partial["missing_tools"] = ["inventory_status"]
+    runs = [
+        _overview_run("run-current", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run("run-a100", sku="A100"),
+        _overview_run("run-bad-digest", sku="A100", report=bad_digest),
+        _overview_run("run-partial", sku="B200", report=partial),
+        _overview_run("run-cross", sku="B200", region="华东"),
+    ]
+    summary = workbench_ui._inventory_comparison(runs, current_run_id="run-current")
+    assert summary["status"] == "ready"
+    assert len(calls) == 4
+
+
+def test_apptest_table_positions_switching_window_eviction_and_read_only(monkeypatch):
+    runs_a = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+    ]
+    runs_b = [
+        _overview_run("run-b200-b", sku="B200"),
+        _overview_run("run-c300-b", sku="C300"),
+    ]
+    app, fake = _open_fake_app(
+        monkeypatch, token=ANALYST_TOKEN,
+        runs={"thread-a": runs_a, "thread-b": runs_b},
+    )
+    _select(app, "当前会话", "thread-a")
+    _select(app, "会话记录", "run-c300")
+    assert not app.exception and not app.error
+
+    expected = [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [2]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [1]),
+    ]
+    assert _table_rows(app) == expected
+    assert workbench_ui.INVENTORY_COMPARISON_TITLE in [
+        item.value for item in app.subheader
+    ]
+    text = _all_text(app)
+    assert "销售汇总一致（1 笔订单、6 件、销售额 ¥480.00）" in text
+    assert f"固定快照 {SNAPSHOT_NAME}" in text
+    assert "不推断趋势、采购量或盘点差异" in text
+    assert text.count("销售汇总一致") == 1
+    assert "¥960.00" not in text and "12 件" not in text
+
+    comparison_text = _comparison_text(app)
+    for hidden in (
+        "run-c300", "run-b200", "ev-sales", "ev-stock", "合成问题不得回显",
+    ):
+        assert hidden not in comparison_text
+
+    snapshot = copy.deepcopy(fake.runs)
+    before = len(fake.requests)
+    _select_record(app, "run-b200")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == expected
+    _window_after(fake, before, "thread-a")
+    assert fake.runs == snapshot
+
+    before = len(fake.requests)
+    _select_record(app, "run-c300")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == expected
+    _window_after(fake, before, "thread-a")
+
+    reordered = [runs_a[1], runs_a[0]]
+    fake.runs["thread-a"] = reordered
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
+    ]
+    _window_after(fake, before, "thread-a")
+
+    before = len(fake.requests)
+    _select(app, "当前会话", "thread-b")
+    _select(app, "会话记录", "run-c300-b")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
+    ]
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+
+    fake.runs["thread-b"] = [runs_b[0]]
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    assert _table_rows(app) == []
+    assert workbench_ui.INVENTORY_COMPARISON_TITLE not in [
+        item.value for item in app.subheader
+    ]
+    _window_after(fake, before, "thread-b")
+    assert all(method == "GET" for method, _ in fake.requests)
+
+
+def test_apptest_duplicates_conflicts_exclusions_and_restricted_role(monkeypatch):
+    duplicate_runs = [
+        _overview_run("run-c300-a", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run("run-b200-b", sku="B200"),
+        _overview_run("run-c300-b", sku="C300"),
+    ]
+    app, fake = _open_fake_app(
+        monkeypatch, token=ANALYST_TOKEN,
+        runs={"thread-a": duplicate_runs},
+    )
+    _select(app, "会话记录", "run-c300-a")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [2, 3]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [1, 4]),
+    ]
+    assert all(method == "GET" for method, _ in fake.requests)
+
+    conflicting_sales = {"order_count": 1, "units": 3, "revenue_cents": 30000}
+    sales_conflict_runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run(
+            "run-b200", sku="B200",
+            sales=_sales_evidence(
+                day="2026-06-02", region="华南", data=conflicting_sales,
+            ),
+        ),
+    ]
+    conflict_app, _ = _open_fake_app(
+        monkeypatch, token=ANALYST_TOKEN,
+        runs={"thread-a": sales_conflict_runs},
+    )
+    _select(conflict_app, "会话记录", "run-c300")
+    assert not conflict_app.exception and not conflict_app.error
+    assert _table_rows(conflict_app) == []
+    conflict_text = _all_text(conflict_app)
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in conflict_text
+    assert "需核对" in conflict_text and "不任取最新记录" in conflict_text
+    assert workbench_ui.INVENTORY_COMPARISON_TITLE not in [
+        item.value for item in conflict_app.subheader
+    ]
+
+    inventory_conflict_runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200-a", sku="B200"),
+        _overview_run(
+            "run-b200-b", sku="B200",
+            inventory=_inventory_for("B200", on_hand=9, reserved=2),
+        ),
+    ]
+    inventory_app, _ = _open_fake_app(
+        monkeypatch, token=ANALYST_TOKEN,
+        runs={"thread-a": inventory_conflict_runs},
+    )
+    _select(inventory_app, "会话记录", "run-c300")
+    assert not inventory_app.exception and not inventory_app.error
+    assert _table_rows(inventory_app) == []
+    assert workbench_ui.INVENTORY_COMPARISON_CONFLICT_WARNING in _all_text(inventory_app)
+
+    bad_digest = _completed_overview_report("run-bad-digest", sku="A100")
+    bad_digest["evidence"][1]["content_hash"] = "0" * 64
+    partial = _completed_overview_report("run-partial", sku="A100")
+    partial["status"] = "partial"
+    partial["missing_tools"] = ["inventory_status"]
+    mismatched_report = _completed_overview_report("other-run", sku="A100")
+    mixed_runs = [
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-b200", sku="B200"),
+        _overview_run("run-bad-digest", sku="A100", report=bad_digest),
+        _overview_run("run-partial", sku="A100", report=partial),
+        _overview_run("run-mismatch", sku="A100", report=mismatched_report),
+        _overview_run("run-cross", sku="A100", day="2026-06-01"),
+    ]
+    mixed_app, mixed_fake = _open_fake_app(
+        monkeypatch, token=ANALYST_TOKEN,
+        runs={"thread-a": mixed_runs},
+    )
+    _select(mixed_app, "会话记录", "run-c300")
+    assert not mixed_app.exception and not mixed_app.error
+    assert _table_rows(mixed_app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [2]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [1]),
+    ]
+    assert all(method == "GET" for method, _ in mixed_fake.requests)
+
+    viewer_app, _ = _open_fake_app(
+        monkeypatch, token=VIEWER_TOKEN, runs={"thread-a": duplicate_runs},
+    )
+    _select(viewer_app, "会话记录", "run-c300-a")
+    assert not viewer_app.exception and not viewer_app.error
+    assert _table_rows(viewer_app) == []
+    assert workbench_ui.INVENTORY_COMPARISON_TITLE not in [
+        item.value for item in viewer_app.subheader
+    ]
+    assert workbench_ui.INVENTORY_COMPARISON_TITLE not in _all_text(viewer_app)
+
+
+@pytest.fixture
+def comparison_harness(monkeypatch):
+    pytest.importorskip("langgraph.graph")
+    import enterprise_rag.api.main as main_module
+
+    monkeypatch.setattr(main_module, "Redis", _FakeRedisFactory)
+    harness = ComparisonHarness(monkeypatch)
+    app = harness.build_app()
+    with TestClient(app) as client:
+        harness.client = client
+        original = httpx.Client.request
+        monkeypatch.setattr(httpx.Client, "request", harness.redirect(original))
+        try:
+            yield harness
+        finally:
+            harness.memory_store.close()
+
+
+def test_apptest_same_thread_two_south_overviews_cross_sku_table(comparison_harness):
+    from test_demo_rehearsal import _work_snapshot
+
+    harness = comparison_harness
+    app = harness.open_app()
+    assert not app.exception and not app.error
+    app.text_input[0].input(ANALYST_TOKEN).run()
+    assert not app.exception and not app.error
+    _click(app, "新建会话")
+    assert not app.exception and not app.error
+    thread_id = next(box for box in app.selectbox if box.label == "当前会话").value
+
+    _submit(
+        app, kind="overview", day="2026-06-02", region="华南",
+        question="核对 2026-06-02 华南销售与 B200 库存，并引用盘点差异制度。",
+        sku="B200",
+    )
+    assert not app.exception and not app.error
+    b200_run = harness.requests("PUT")[0]["path"].split("/")[5]
+    _submit(
+        app, kind="overview", day="2026-06-02", region="华南",
+        question="核对 2026-06-02 华南销售与 C300 库存，并引用盘点差异制度。",
+        sku="C300",
+    )
+    assert not app.exception and not app.error
+    c300_run = harness.requests("PUT")[1]["path"].split("/")[5]
+
+    runs = harness.client.get(
+        f"/agent/threads/{thread_id}/runs", headers=_auth(ANALYST_TOKEN),
+    ).json()
+    positions = {row["run_id"]: index + 1 for index, row in enumerate(runs)}
+    expected = [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [positions[b200_run]]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [positions[c300_run]]),
+    ]
+    assert _table_rows(app) == expected
+    text = _all_text(app)
+    assert "销售汇总一致（1 笔订单、6 件、销售额 ¥480.00）" in text
+    assert "¥960.00" not in text and "12 件" not in text
+    assert f"固定快照 {SNAPSHOT_NAME}" in text
+    assert "不推断趋势、采购量或盘点差异" in text
+
+    baseline = _work_snapshot(harness)
+    _select_record(app, b200_run)
+    assert not app.exception and not app.error
+    assert _table_rows(app) == expected
+    _select_record(app, c300_run)
+    assert not app.exception and not app.error
+    assert _table_rows(app) == expected
+    assert _work_snapshot(harness) == baseline
+
+    comparison_text = _comparison_text(app)
+    for hidden in (b200_run, c300_run, ANALYST_TOKEN):
+        assert hidden not in comparison_text
