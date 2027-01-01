@@ -314,6 +314,28 @@ INVENTORY_SCOPE_REASON_REVIEW = "待核对"
 INVENTORY_SCOPE_BOUNDARY_CAPTION = (
     "未纳入不等于零库存，也不代表已覆盖全部查询；本说明只读，不发起请求或修改记录。"
 )
+INVENTORY_THRESHOLD_BRIEF_TEMPLATE = (
+    "低于安全库存归纳（仅当前固定快照已核验商品）："
+    "低于项数/已核验商品数 = {low_count}/{verified}；"
+    "低于项（按固定顺序）：{low_items}。"
+    "等于安全库存（单独辨别，不计入低于）：{equal_items}。"
+    "{unverified}"
+)
+INVENTORY_THRESHOLD_BRIEF_ITEM_TEMPLATE = (
+    "{sku}（差额 {difference}，来源第 {positions} 条）"
+)
+INVENTORY_THRESHOLD_BRIEF_NONE = "无"
+INVENTORY_THRESHOLD_BRIEF_UNVERIFIED_TEMPLATE = (
+    "未核验商品不参与本归纳（缺少可信报告：{skus}），不推断其达标。"
+)
+INVENTORY_THRESHOLD_BRIEF_UNVERIFIED_NONE = (
+    "未核验商品不参与本归纳，不推断其达标。"
+)
+INVENTORY_THRESHOLD_BRIEF_BOUNDARY_CAPTION = (
+    "归纳边界：仅限已核验商品与当前固定快照，不合计不同商品缺口、"
+    "不按区域或销售归因、不建议采购量，也不暗示实时缺货；"
+    "本归纳只读，不发起请求或修改记录。"
+)
 
 
 class UIError(Exception):
@@ -2208,6 +2230,87 @@ def _inventory_scope_lines(summary: dict, *, insufficient: bool = False) -> list
     ]
 
 
+def _inventory_threshold_brief_lines(summary: dict) -> list[str]:
+    if summary.get("status") != "ready":
+        return []
+    brief = summary.get("threshold_brief")
+    if not isinstance(brief, dict):
+        return []
+    low = brief.get("low")
+    equal = brief.get("equal")
+    verified = brief.get("verified")
+    if (
+        not isinstance(low, list)
+        or not isinstance(equal, list)
+        or isinstance(verified, bool)
+        or not isinstance(verified, int)
+        or verified <= 0
+    ):
+        return []
+
+    def item_text(entry) -> str | None:
+        if not isinstance(entry, dict):
+            return None
+        sku = entry.get("sku")
+        difference = entry.get("difference")
+        positions = entry.get("positions")
+        if (
+            sku not in INVENTORY_SKUS
+            or isinstance(difference, bool)
+            or not isinstance(difference, int)
+            or not isinstance(positions, list)
+            or not positions
+            or any(
+                isinstance(position, bool)
+                or not isinstance(position, int)
+                or position < 1
+                for position in positions
+            )
+        ):
+            return None
+        return INVENTORY_THRESHOLD_BRIEF_ITEM_TEMPLATE.format(
+            sku=sku,
+            difference=_signed_integer(difference),
+            positions="、".join(str(position) for position in positions),
+        )
+
+    def items_text(entries: list) -> str | None:
+        rendered = []
+        for entry in entries:
+            text = item_text(entry)
+            if text is None:
+                return None
+            rendered.append(text)
+        return "、".join(rendered) if rendered else INVENTORY_THRESHOLD_BRIEF_NONE
+
+    low_text = items_text(low)
+    equal_text = items_text(equal)
+    if low_text is None or equal_text is None:
+        return []
+    scope = summary.get("scope")
+    missing = scope.get("missing") if isinstance(scope, dict) else None
+    missing_skus = [
+        sku for sku in (missing or [])
+        if isinstance(sku, str) and sku in INVENTORY_SKUS
+    ]
+    if missing_skus:
+        unverified = INVENTORY_THRESHOLD_BRIEF_UNVERIFIED_TEMPLATE.format(
+            skus="、".join(missing_skus),
+        )
+    else:
+        unverified = INVENTORY_THRESHOLD_BRIEF_UNVERIFIED_NONE
+    return [
+        INVENTORY_THRESHOLD_BRIEF_TEMPLATE.format(
+            low_count=len(low),
+            verified=verified,
+            low_items=low_text,
+            equal_items=equal_text,
+            unverified=unverified,
+        ),
+        INVENTORY_THRESHOLD_BRIEF_BOUNDARY_CAPTION,
+    ]
+
+
 def _inventory_comparison(runs, *, current_run_id) -> dict:
     if not _nonempty_str(current_run_id) or not isinstance(runs, list):
         return {"status": "unavailable", "reason": "会话窗口无效"}
@@ -2312,17 +2415,29 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
             result["scope"] = scope
         return result
     rows = []
+    low_items = []
+    equal_items = []
     for sku in INVENTORY_SKUS:
         members = grouped.get(sku)
         if not members:
             continue
         positions = sorted(position for position, _ in members)
         record = members[0][1]
+        difference = record["difference"]
+        brief_item = {
+            "sku": sku,
+            "difference": difference,
+            "positions": positions,
+        }
+        if difference < 0:
+            low_items.append(brief_item)
+        elif difference == 0:
+            equal_items.append(brief_item)
         rows.append({
             "商品": sku,
             "可用量": record["available"],
             "安全库存": record["safety_stock"],
-            "差额（可用量−安全库存）": _signed_integer(record["difference"]),
+            "差额（可用量−安全库存）": _signed_integer(difference),
             "阈值关系": f"{record['comparison']}安全库存",
             "来源序号": "第 " + "、".join(str(position) for position in positions) + " 条",
         })
@@ -2335,6 +2450,11 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
         "units": current["units"],
         "revenue_cents": current["revenue_cents"],
         "rows": rows,
+        "threshold_brief": {
+            "low": low_items,
+            "equal": equal_items,
+            "verified": len(grouped),
+        },
         "scope": scope,
     }
 
@@ -4389,6 +4509,8 @@ def show_inventory_comparison(
         snapshot=summary["snapshot"],
     ))
     st.table(summary["rows"])
+    for line in _inventory_threshold_brief_lines(summary):
+        st.caption(line)
     st.caption(INVENTORY_COMPARISON_SOURCE_TEMPLATE)
     st.caption(INVENTORY_COMPARISON_BOUNDARY_CAPTION)
     for line in _inventory_scope_lines(summary):

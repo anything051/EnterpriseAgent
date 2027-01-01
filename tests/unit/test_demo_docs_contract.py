@@ -1037,3 +1037,34 @@ def test_demo_describes_inventory_scope_failure_reasons():
     assert "INVENTORY_SCOPE_REASON_UNVERIFIED" in ui
     assert "INVENTORY_SCOPE_REASON_REVIEW" in ui
     assert "_inventory_scope_failure_reason" in ui
+
+
+def test_demo_describes_inventory_threshold_brief():
+    demo = _read(DEMO)
+    section = _section(demo, "低于安全库存只读归纳（EA-107）")
+    ui = _read(UI)
+
+    assert "在分析员的 ready 库存对照表旁追加一条带核验范围的只读归纳" in section
+    assert "复用同次已核验去重商品与整数差额，不解析格式化文案、不重复查证" in section
+    assert "不新增请求、控件、写入、缓存、权限或后端变更" in section
+    assert "冲突、核验不足、不可用及受限角色不展示" in section
+    assert "固定按白名单商品顺序列出低于项 SKU、带符号整数差额与原“会话记录”来源序号" in section
+    assert "同 SKU 重复快照并列来源序号" in section
+    assert "并报低于项数/已核验商品数" in section
+    assert "等于安全库存单独辨别、不计入低于" in section
+    assert "无低于项仅限已核验范围" in section
+    assert "未核验商品不参与本归纳、不推断其达标" in section
+    assert "不合计不同商品缺口、不按区域或销售归因、不建议采购量，也不暗示实时缺货" in section
+    assert "本归纳只读，不发起请求或修改记录" in section
+    assert "B200 差额 -3" in section
+    assert "核验范围从 2/3 到 3/3 时低于项为 1/2 到 1/3" in section
+    assert "旧 A100 超时记录不重复计数" in section
+    assert "等于、无低于且有缺证、多项低于、重复快照、冲突、切换与重排移出、受限角色、标识不泄漏、只读与解析次数" in section
+    assert "保留 EA-106 解析次数、EA-105F2 与销售回归" in section
+    assert "tests/unit/test_inventory_threshold_brief.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "未运行公开集或 holdout" in section
+    assert "INVENTORY_THRESHOLD_BRIEF_TEMPLATE" in ui
+    assert "INVENTORY_THRESHOLD_BRIEF_BOUNDARY_CAPTION" in ui
+    assert "_inventory_threshold_brief_lines" in ui
+    assert "threshold_brief" in ui
