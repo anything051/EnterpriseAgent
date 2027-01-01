@@ -268,7 +268,7 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     assert "缺少可信报告的商品：A100。" in scope_three
     assert (
         "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
-        f"A100（第 {positions_three[run_a100_partial]} 条）。"
+        f"A100（第 {positions_three[run_a100_partial]} 条：该次库存连续超时）。"
     ) in scope_three
     assert "未纳入不等于零库存" in scope_three
     three_text = _all_text(app)
@@ -297,9 +297,16 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     assert seeds["A100"]["caption"] in fourth_text
     assert POLICY_PASSAGE in fourth_text
     assert _threshold_payload(app, "A100") == seeds["A100"]["threshold_summary"]
+    window_four = _runs(harness, thread_id)
+    positions_four = {
+        row["run_id"]: index + 1 for index, row in enumerate(window_four)
+    }
     scope_four = _scope_text(app)
     assert "共 3 种商品，其中有可信报告的 3 种" in scope_four
-    assert "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：" in scope_four
+    assert (
+        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
+        f"A100（第 {positions_four[run_a100_partial]} 条：该次库存连续超时）。"
+    ) in scope_four
     assert len(_table_rows(app)) == 3
 
     assert {entry["path"].split("/")[3] for entry in harness.requests("PUT")} == {
@@ -631,7 +638,7 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     assert "缺少可信报告" not in full_scope
     assert (
         "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
-        f"A100（第 {positions[run_a100_partial]} 条）。"
+        f"A100（第 {positions[run_a100_partial]} 条：该次库存连续超时）。"
     ) in full_scope
     assert "未纳入不等于零库存" in full_scope
     assert "库存缺项只读重查提示" not in full_text

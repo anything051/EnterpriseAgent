@@ -306,7 +306,11 @@ INVENTORY_SCOPE_MISSING_TEMPLATE = "缺少可信报告的商品：{skus}。"
 INVENTORY_SCOPE_FAILED_TEMPLATE = (
     "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）：{records}。"
 )
-INVENTORY_SCOPE_RECORD_TEMPLATE = "{sku}（第 {position} 条）"
+INVENTORY_SCOPE_RECORD_TEMPLATE = "{sku}（第 {position} 条：{reason}）"
+INVENTORY_SCOPE_REASON_TIMEOUT = "该次库存连续超时"
+INVENTORY_SCOPE_REASON_INCOMPLETE = "结果不完整"
+INVENTORY_SCOPE_REASON_UNVERIFIED = "完整报告依据未通过核验"
+INVENTORY_SCOPE_REASON_REVIEW = "待核对"
 INVENTORY_SCOPE_BOUNDARY_CAPTION = (
     "未纳入不等于零库存，也不代表已覆盖全部查询；本说明只读，不发起请求或修改记录。"
 )
@@ -2070,6 +2074,32 @@ def _inventory_conflict_lines(summary: dict) -> list[str]:
     return lines
 
 
+def _inventory_scope_failure_reason(report, task) -> str:
+    if not isinstance(report, dict) or not isinstance(task, dict):
+        return INVENTORY_SCOPE_REASON_REVIEW
+    if not _valid_report_shape(report):
+        return INVENTORY_SCOPE_REASON_REVIEW
+    status = report.get("status")
+    missing_tools = report.get("missing_tools")
+    if status == "completed":
+        if missing_tools:
+            return INVENTORY_SCOPE_REASON_REVIEW
+        return INVENTORY_SCOPE_REASON_UNVERIFIED
+    if status != "partial":
+        return INVENTORY_SCOPE_REASON_REVIEW
+    if not missing_tools:
+        return INVENTORY_SCOPE_REASON_REVIEW
+    if _inventory_requery_notice(report, task, role="analyst") is not None:
+        return INVENTORY_SCOPE_REASON_TIMEOUT
+    if "inventory_status" in missing_tools:
+        evidence = report.get("evidence")
+        if (not isinstance(evidence, list)
+                or _has_inventory_evidence(evidence)
+                or _has_inventory_section_conflict(report)):
+            return INVENTORY_SCOPE_REASON_REVIEW
+    return INVENTORY_SCOPE_REASON_INCOMPLETE
+
+
 def _inventory_scope_details(scope: dict) -> str:
     parts = []
     missing = scope.get("missing") or []
@@ -2080,8 +2110,10 @@ def _inventory_scope_details(scope: dict) -> str:
     failed = scope.get("failed") or []
     if failed:
         records = "、".join(
-            INVENTORY_SCOPE_RECORD_TEMPLATE.format(sku=sku, position=position)
-            for position, sku in failed
+            INVENTORY_SCOPE_RECORD_TEMPLATE.format(
+                sku=sku, position=position, reason=reason,
+            )
+            for position, sku, reason in failed
         )
         parts.append(INVENTORY_SCOPE_FAILED_TEMPLATE.format(records=records))
     return "".join(parts)
@@ -2126,7 +2158,7 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
     records: list[tuple[int, dict]] = []
     in_scope_skus: set[str] = set()
     trusted_skus: set[str] = set()
-    failed_records: list[tuple[int, str]] = []
+    failed_records: list[tuple[int, str, str]] = []
     for row in runs:
         if not isinstance(row, dict):
             continue
@@ -2149,7 +2181,12 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
             trusted_skus.add(record["sku"])
         elif bound:
             in_scope_skus.add(sku)
-            failed_records.append((position, sku))
+            failed_records.append((
+                position, sku,
+                _inventory_scope_failure_reason(
+                    row.get("report"), row.get("task"),
+                ),
+            ))
     sales_conflicts = _conflict_field_groups(
         records,
         (("订单数", "order_count"), ("件数", "units"), ("销售额", "revenue_cents")),
