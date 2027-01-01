@@ -26,6 +26,8 @@ client directly and are kept out of the UI request log.
 from __future__ import annotations
 
 import copy
+from hashlib import sha256
+import re
 
 from fastapi.testclient import TestClient
 import httpx
@@ -80,12 +82,22 @@ from test_workbench_api import (
     _click,
     _json_objects,
 )
-from test_workbench_scenarios import _block_text, _section_blocks
+from test_workbench_scenarios import (
+    _all_json_objects,
+    _block_text,
+    _call_entry_block,
+    _section_blocks,
+    _select_index,
+)
 
 SOUTH_DAY = "2026-06-02"
 SOUTH_REGION = "华南"
 A100_SKU_CAPTION = "库存查询商品：A100 · 仅表示请求范围，不代表销售归属或取数成功"
+B200_SKU_CAPTION = "库存查询商品：B200 · 仅表示请求范围，不代表销售归属或取数成功"
 SALES_CONSISTENT = "销售汇总一致（1 笔订单、6 件、销售额 ¥480.00）"
+B200_BRIEF_SOURCE_RE = re.compile(
+    r"低于项（按固定顺序）：B200（差额 -3，来源第 (\d+) 条）。"
+)
 
 
 def _question(sku: str) -> str:
@@ -102,6 +114,10 @@ def _threshold_brief_text(app) -> str:
         if "低于安全库存归纳" in str(caption.value)
         or "归纳边界" in str(caption.value)
     )
+
+
+def _report_key_hash(thread_id: str, run_id: str) -> str:
+    return sha256(f"{thread_id}:{run_id}|{run_id}".encode("utf-8")).hexdigest()[:16]
 
 
 def _seed_inventory(sku: str) -> dict:
@@ -719,3 +735,426 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
         ("GET", f"/agent/threads/{thread_id}/runs"),
     ] * 3 + [("GET", "/agent/memories")]
     assert sorted(lookback_requests) == sorted(expected_lookback)
+
+    # EA-108: trace the visible B200 low-stock induction back to raw inventory
+    # evidence, then fall back to the old A100 timeout record via visible memory.
+    phase_start = len(harness.http_log)
+
+    brief_on_a100 = _threshold_brief_text(app)
+    brief_match = B200_BRIEF_SOURCE_RE.search(brief_on_a100)
+    assert brief_match is not None
+    b200_source_position = int(brief_match.group(1))
+    assert b200_source_position == positions[run_b200]
+    record_box = next(box for box in app.selectbox if box.label == "会话记录")
+    assert 1 <= b200_source_position <= len(record_box.options)
+    expected_b200_label = record_box.options[b200_source_position - 1]
+    assert expected_b200_label == workbench_ui._thread_run_label(
+        by_id[run_b200], runs_window,
+    )
+
+    before_http = len(harness.http_log)
+    _select_index(app, "会话记录", b200_source_position - 1)
+    assert not app.exception and not app.error
+    assert _window_requests(harness, before_http) == _expected_window(thread_id)
+    selected_b200 = _current_run_value(app)
+    assert selected_b200
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    assert _work_snapshot(harness) == baseline
+
+    log_before_selected_forensics = len(harness.http_log)
+    selected_rows = _runs(harness, thread_id)
+    selected_row = next(
+        row for row in selected_rows if row["run_id"] == selected_b200
+    )
+    assert len(harness.http_log) == log_before_selected_forensics
+    assert selected_row["task"]["kind"] == "overview"
+    assert selected_row["task"]["day"] == SOUTH_DAY
+    assert selected_row["task"]["region"] == SOUTH_REGION
+    assert selected_row["task"]["sku"] == "B200"
+    assert selected_row["report"]["task_id"] == selected_b200
+    assert selected_row["report"]["status"] == "completed"
+    assert selected_row["report"]["sections"][1]["text"] == seeds["B200"]["stock_text"]
+    assert selected_row["report"] == saved_reports[run_b200]
+    assert selected_b200 == run_b200
+
+    b200_text = _all_text(app)
+    assert seeds["B200"]["stock_text"] in b200_text
+    assert seeds["B200"]["caption"] in b200_text
+    assert _threshold_payload(app, "B200") == seeds["B200"]["threshold_summary"]
+    assert _table_rows(app)[1] == _expected_row_for(
+        "B200", seeds["B200"], [b200_source_position],
+    )
+    assert "低于项数/已核验商品数 = 1/3" in _threshold_brief_text(app)
+    assert (
+        "低于项（按固定顺序）：B200（差额 -3，来源第 "
+        f"{b200_source_position} 条）。"
+    ) in _threshold_brief_text(app)
+    b200_sections = [_block_text(section) for section in _section_blocks(app)]
+    assert len(b200_sections) == 3
+    assert SALES_SECOND_TEXT in b200_sections[0]
+    assert seeds["B200"]["stock_text"] in b200_sections[1]
+    assert POLICY_PASSAGE in b200_sections[2]
+    assert seeds["A100"]["stock_text"] not in "\n".join(b200_sections)
+    assert seeds["C300"]["stock_text"] not in "\n".join(b200_sections)
+
+    before_http = len(harness.http_log)
+    _click(app, "定位对应调用", index=1)
+    assert not app.exception and not app.error
+    assert _window_requests(harness, before_http) == _expected_window(thread_id) * 2
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    call_box = next(box for box in app.selectbox if box.label == "查看单次调用依据")
+    assert call_box.value == 1
+    assert call_box.options == [
+        "第 1 条 · 销售汇总 · 成功",
+        "第 2 条 · 库存快照 · 成功",
+        "第 3 条 · 仓库制度 · 成功",
+    ]
+    assert "▶ 当前定位章节" not in [str(caption.value) for caption in app.caption]
+    call_text = _block_text(_call_entry_block(app))
+    assert "**第 2 条调用依据** · 库存快照 · 成功" in call_text
+    assert "对应报告章节：第 2 节 · 库存快照" in call_text
+    assert "对应依据：库存 HTTP API" in call_text
+    assert "数据快照 qh-2026-06-v1" in call_text
+    assert "PostgreSQL 销售汇总" not in call_text
+    assert "daily_sales_v1" not in call_text
+    assert "查询参数" not in call_text
+    assert "A100 在库" not in call_text and "C300 在库" not in call_text
+    assert "低于安全库存归纳" not in call_text
+
+    b200_api_payloads = [
+        payload for payload in _all_json_objects(app)
+        if payload.get("接口") == "/inventory/B200"
+    ]
+    assert b200_api_payloads
+    for payload in b200_api_payloads:
+        business = payload["业务数据"]
+        assert business["商品"] == "B200"
+        assert business["快照"] == SNAPSHOT
+        on_hand = business["在库"]
+        reserved = business["预留"]
+        safety_stock = business["安全库存"]
+        assert (on_hand, reserved, safety_stock) == (7, 2, 8)
+        available = on_hand - reserved
+        difference = available - safety_stock
+        assert (available, difference) == (5, -3)
+        assert business["可用量"] == available
+        assert business["安全库存对比"] == {
+            "SKU": "B200",
+            "固定快照": SNAPSHOT,
+            "可用量": available,
+            "安全库存": safety_stock,
+            "安全库存差额（可用量−安全库存）": difference,
+            "阈值对比": "低于",
+        }
+    all_payloads = _all_json_objects(app)
+    assert not [
+        payload for payload in all_payloads
+        if payload.get("接口") in {"/inventory/A100", "/inventory/C300"}
+    ]
+    assert not [
+        payload for payload in all_payloads
+        if (payload.get("业务数据") or {}).get("商品") in {"A100", "C300"}
+    ]
+    sales_payloads = [
+        payload for payload in all_payloads
+        if payload.get("查询") == "daily_sales_v1"
+    ]
+    assert sales_payloads
+    for payload in sales_payloads:
+        assert "接口" not in payload
+        assert "安全库存对比" not in payload.get("业务数据", {})
+        assert payload["查询参数"] == {
+            "销售日期": SOUTH_DAY, "区域": SOUTH_REGION,
+        }
+        assert payload["业务数据"]["订单数"] == 1
+        assert payload["业务数据"]["销售件数"] == 6
+        assert payload["业务数据"]["销售额（元）"] == "¥480.00"
+
+    assert workbench_ui.INVENTORY_THRESHOLD_BRIEF_BOUNDARY_CAPTION in b200_text
+    assert workbench_ui.INVENTORY_COMPARISON_BOUNDARY_CAPTION in b200_text
+    assert (
+        "安全库存对比仅比较当前固定快照；不预测缺货、不生成采购量、不发起业务操作。"
+        in b200_text
+    )
+    assert (
+        "销售按日及地区汇总，库存按商品独立查询；低于阈值不等于账实不符，"
+        "也不触发 24 小时差异登记制度。"
+    ) in b200_text
+    assert "销售汇总仅用于确认同范围，不相加、不归因到商品" in b200_text
+    for extrapolated in (
+        "建议采购", "应采购", "需采购", "建议补货", "需要补货", "补货量",
+        "采购 3", "补货 3", "合计缺口", "缺口合计", "当前缺货", "已缺货",
+    ):
+        assert extrapolated not in b200_text
+
+    before_http = len(harness.http_log)
+    _click(app, "定位对应章节")
+    assert not app.exception and not app.error
+    assert _window_requests(harness, before_http) == _expected_window(thread_id) * 2
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    assert [str(caption.value) for caption in app.caption].count("▶ 当前定位章节") == 1
+    focused_sections = _section_blocks(app)
+    assert len(focused_sections) == 3
+    focused_text = [_block_text(block) for block in focused_sections]
+    assert "▶ 当前定位章节" not in focused_text[0]
+    assert "▶ 当前定位章节" in focused_text[1]
+    assert "▶ 当前定位章节" not in focused_text[2]
+    assert seeds["B200"]["stock_text"] in focused_text[1]
+    assert seeds["B200"]["caption"] in focused_text[1]
+    assert "关联工具调用：第 2 条 · 库存快照 · 成功" in focused_text[1]
+    assert "PostgreSQL 销售汇总" not in focused_text[1]
+    assert "daily_sales_v1" not in focused_text[1]
+    assert "订单数" not in focused_text[1]
+    assert "A100 在库" not in focused_text[1] and "C300 在库" not in focused_text[1]
+    assert next(
+        expander for expander in app.expander
+        if expander.label == "库存 HTTP API"
+    ).proto.expanded is True
+    assert next(box for box in app.selectbox if box.label == "查看单次调用依据").value == 1
+    focused_call_text = _block_text(_call_entry_block(app))
+    assert "**第 2 条调用依据** · 库存快照 · 成功" in focused_call_text
+    assert "对应报告章节：第 2 节 · 库存快照" in focused_call_text
+    assert "对应依据：库存 HTTP API" in focused_call_text
+    assert "PostgreSQL 销售汇总" not in focused_call_text
+    assert "daily_sales_v1" not in focused_call_text
+    assert "A100 在库" not in focused_call_text and "C300 在库" not in focused_call_text
+
+    b200_report = saved_reports[run_b200]
+    b200_api_items = [
+        item for item in b200_report["evidence"]
+        if item.get("source_type") == "api"
+    ]
+    b200_sql_items = [
+        item for item in b200_report["evidence"]
+        if item.get("source_type") == "sql"
+    ]
+    assert len(b200_api_items) == 1 and len(b200_sql_items) == 1
+    b200_api = b200_api_items[0]
+    b200_sql = b200_sql_items[0]
+    b200_audit = b200_report["audit"]
+    assert [step["tool"] for step in b200_audit] == [
+        "sales_summary", "inventory_status", "warehouse_policy",
+    ]
+    assert b200_audit[1]["status"] == "ok"
+    assert b200_audit[1]["evidence_id"] == b200_report["sections"][1]["evidence_id"]
+    assert b200_report["sections"][1]["evidence_id"] == b200_api["evidence_id"]
+    assert b200_audit[0]["evidence_id"] == b200_report["sections"][0]["evidence_id"]
+    assert b200_report["sections"][0]["evidence_id"] == b200_sql["evidence_id"]
+    assert b200_api["evidence_id"] != b200_sql["evidence_id"]
+    assert b200_api["endpoint"] == "/inventory/B200"
+    assert b200_api["snapshot"] == SNAPSHOT
+    assert b200_api["data"] == {
+        "sku": "B200",
+        "snapshot": SNAPSHOT,
+        "on_hand": 7,
+        "reserved": 2,
+        "safety_stock": 8,
+    }
+    assert sum(
+        1 for item in b200_report["evidence"]
+        if item["evidence_id"] == b200_api["evidence_id"]
+    ) == 1
+    assert sum(
+        1 for section in b200_report["sections"]
+        if section["evidence_id"] == b200_api["evidence_id"]
+    ) == 1
+    assert sum(
+        1 for step in b200_audit
+        if step["evidence_id"] == b200_api["evidence_id"]
+    ) == 1
+    for other_run in (run_a100_ok, run_c300):
+        other_api = [
+            item for item in saved_reports[other_run]["evidence"]
+            if item.get("source_type") == "api"
+        ]
+        assert len(other_api) == 1
+        assert other_api[0]["evidence_id"] != b200_api["evidence_id"]
+        assert other_api[0]["data"]["sku"] != "B200"
+        assert other_api[0]["endpoint"] != "/inventory/B200"
+        assert other_api[0]["evidence_id"] not in {
+            step.get("evidence_id") for step in b200_audit
+        }
+        assert other_api[0]["evidence_id"] not in {
+            section.get("evidence_id") for section in b200_report["sections"]
+        }
+    assert {
+        item["evidence_id"] for item in b200_report["evidence"]
+    }.isdisjoint({
+        item["evidence_id"]
+        for item in saved_reports[run_a100_partial]["evidence"]
+    })
+
+    b200_card = _memory_card(
+        app,
+        tier_label="情景记忆",
+        content_text=seeds["B200"]["stock_text"],
+        source_label=(
+            f"来源报告：业务概览 · {SOUTH_DAY} · {SOUTH_REGION} · "
+            f"已加载窗口第 {b200_source_position} 条 · 当前选中；"
+            "仅可回查，不代表本轮采纳"
+        ),
+        status_caption=COMPLETED_STATUS,
+        sku_caption=B200_SKU_CAPTION,
+    )
+    assert SALES_SECOND_TEXT in _block_text(b200_card)
+    assert POLICY_PASSAGE in _block_text(b200_card)
+    a100_partial_card = _memory_card(
+        app,
+        tier_label="情景记忆",
+        content_text=SALES_SECOND_TEXT,
+        source_label=(
+            f"来源报告：业务概览 · {SOUTH_DAY} · {SOUTH_REGION} · "
+            f"已加载窗口第 {positions[run_a100_partial]} 条 · 其他运行；"
+            "仅可回查，不代表本轮采纳"
+        ),
+        status_caption=PARTIAL_INVENTORY_STATUS,
+        sku_caption=A100_SKU_CAPTION,
+    )
+    assert seeds["A100"]["stock_text"] not in _block_text(a100_partial_card)
+
+    b200_hash = _report_key_hash(thread_id, run_b200)
+    assert app.session_state.get(f"trace-call-{b200_hash}") == 1
+    assert app.session_state.get(f"section-focus-{b200_hash}") == 1
+
+    before_http = len(harness.http_log)
+    _click_card_locate(app, a100_partial_card)
+    assert not app.exception and not app.error
+    assert _window_requests(harness, before_http) == _expected_window(thread_id)
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    assert _current_run_value(app) == run_a100_partial
+    assert _work_snapshot(harness) == baseline
+
+    returned_b200_card = _memory_card(
+        app,
+        tier_label="情景记忆",
+        content_text=seeds["B200"]["stock_text"],
+        source_label=(
+            f"来源报告：业务概览 · {SOUTH_DAY} · {SOUTH_REGION} · "
+            f"已加载窗口第 {b200_source_position} 条 · 其他运行；"
+            "仅可回查，不代表本轮采纳"
+        ),
+        status_caption=COMPLETED_STATUS,
+        sku_caption=B200_SKU_CAPTION,
+    )
+    returned_partial_card = _memory_card(
+        app,
+        tier_label="情景记忆",
+        content_text=SALES_SECOND_TEXT,
+        source_label=(
+            f"来源报告：业务概览 · {SOUTH_DAY} · {SOUTH_REGION} · "
+            f"已加载窗口第 {positions[run_a100_partial]} 条 · 当前选中；"
+            "仅可回查，不代表本轮采纳"
+        ),
+        status_caption=PARTIAL_INVENTORY_STATUS,
+        sku_caption=A100_SKU_CAPTION,
+    )
+    returned_text = _all_text(app)
+    assert "业务报告" in [str(item.value) for item in app.subheader]
+    assert "记忆（只读）" in [str(item.value) for item in app.subheader]
+    assert "情景记忆 4 条" in returned_text
+    assert seeds["B200"]["stock_text"] in _block_text(returned_b200_card)
+    assert seeds["A100"]["stock_text"] not in _block_text(returned_partial_card)
+
+    returned_sections = [_block_text(section) for section in _section_blocks(app)]
+    assert len(returned_sections) == 2
+    assert SALES_SECOND_TEXT in returned_sections[0]
+    assert POLICY_PASSAGE in returned_sections[1]
+    assert "关联工具调用：第 1 条 · 销售汇总 · 成功" in returned_sections[0]
+    assert "关联工具调用：第 4 条 · 仓库制度 · 成功" in returned_sections[1]
+    returned_section_text = "\n".join(returned_sections)
+    assert seeds["B200"]["stock_text"] not in returned_section_text
+    assert seeds["B200"]["caption"] not in returned_section_text
+    assert seeds["A100"]["stock_text"] not in returned_section_text
+    assert "库存 HTTP API" not in returned_section_text
+    assert "关联工具调用：第 2 条 · 库存快照 · 成功" not in returned_section_text
+    assert all(expander.label != "库存 HTTP API" for expander in app.expander)
+
+    returned_call_text = _block_text(_call_entry_block(app))
+    assert "**第 1 条调用依据** · 销售汇总 · 成功" in returned_call_text
+    assert "对应报告章节：第 1 节 · 销售汇总" in returned_call_text
+    assert "对应依据：PostgreSQL 销售汇总" in returned_call_text
+    assert "库存 HTTP API" not in returned_call_text
+    assert "B200" not in returned_call_text
+    assert "对应报告章节：第 2 节 · 库存快照" not in returned_call_text
+
+    assert "▶ 当前定位章节" not in [str(caption.value) for caption in app.caption]
+    assert _threshold_brief_text(app) == ""
+    assert "低于安全库存归纳" not in returned_text
+    assert "归纳边界" not in returned_text
+    assert "安全库存对比" not in returned_text
+    assert _threshold_payload(app, "B200") is None
+    assert _threshold_payload(app, "A100") is None
+    assert not [
+        payload for payload in _all_json_objects(app)
+        if "接口" in payload
+        or "安全库存对比" in (payload.get("业务数据") or {})
+    ]
+    assert all(
+        payload.get("查询") == "daily_sales_v1"
+        for payload in _all_json_objects(app)
+    )
+
+    assert (
+        "共 4 条审计记录 · 成功 2 · 拒绝 0 · 失败 2 · 其中已确认复用 0 条"
+        in returned_text
+    )
+    assert "**2. 库存快照** · 失败" in returned_text
+    assert "**3. 库存快照** · 失败" in returned_text
+    assert returned_text.count("结果摘要：库存服务超时，未取得有效结果") == 2
+    assert (
+        "重试关联：首次失败（审计序号 2 · 失败 · 库存查询超时）；"
+        "后续重试审计序号 3（失败 · 库存查询超时）"
+    ) in returned_text
+    assert (
+        "重试关联：首次失败审计序号 2（失败 · 库存查询超时）；"
+        "本次重试审计序号 3（失败 · 库存查询超时）"
+    ) in returned_text
+    call_box = next(box for box in app.selectbox if box.label == "查看单次调用依据")
+    assert call_box.value == 0
+    assert call_box.options == [
+        "第 1 条 · 销售汇总 · 成功",
+        "第 2 条 · 库存快照 · 失败",
+        "第 3 条 · 库存快照 · 失败",
+        "第 4 条 · 仓库制度 · 成功",
+    ]
+
+    state_keys = [key for key in app.session_state.keys() if isinstance(key, str)]
+    assert not [key for key in state_keys if key.startswith("section-focus-")]
+    a100_partial_hash = _report_key_hash(thread_id, run_a100_partial)
+    trace_keys = [key for key in state_keys if key.startswith("trace-call-")]
+    assert trace_keys == [f"trace-call-{a100_partial_hash}"]
+    assert app.session_state.get(f"trace-call-{a100_partial_hash}") == 0
+    assert f"trace-call-{b200_hash}" not in state_keys
+    assert f"section-focus-{b200_hash}" not in state_keys
+
+    phase_entries = harness.http_log[phase_start:]
+    assert all(entry["method"] == "GET" for entry in phase_entries)
+    assert not any(
+        entry["path"].endswith("/resume")
+        or entry["path"] == "/agent/tasks"
+        or entry["path"].startswith("/agent/sources/")
+        or entry["path"] == "/agent/memories/context"
+        for entry in phase_entries
+    )
+    assert len(harness.requests("GET", "/agent/memories")) == 1
+    phase_requests = _window_requests(harness, phase_start)
+    expected_window_requests = _expected_window(thread_id) * 6
+    assert len(phase_requests) == len(expected_window_requests) == 18
+    assert sorted(phase_requests) == sorted(expected_window_requests)
+    for method, path in _expected_window(thread_id):
+        assert phase_requests.count((method, path)) == 6
+    assert len(phase_entries) == 18
+    assert _work_snapshot(harness) == baseline
+    assert len(harness.requests("PUT")) == 4
+    assert not harness.requests("POST", "/agent/tasks")
+    assert len(harness.requests("POST", "/agent/threads")) == 1
+
+    log_before_final_forensics = len(harness.http_log)
+    final_runs = _runs(harness, thread_id)
+    final_memory = _memory_api(harness, thread_id)
+    assert len(harness.http_log) == log_before_final_forensics
+    assert final_memory == memory_before
+    assert final_runs == runs_window
+    final_by_id = {row["run_id"]: row for row in final_runs}
+    for run_id, saved in saved_reports.items():
+        assert final_by_id[run_id]["report"] == saved

@@ -1068,3 +1068,41 @@ def test_demo_describes_inventory_threshold_brief():
     assert "INVENTORY_THRESHOLD_BRIEF_BOUNDARY_CAPTION" in ui
     assert "_inventory_threshold_brief_lines" in ui
     assert "threshold_brief" in ui
+
+
+def test_demo_describes_threshold_evidence_replay():
+    demo = _read(DEMO)
+    section = _section(demo, "阈值依据回查与旧记忆回退演练（EA-108）")
+
+    assert "在 EA-104 的四轮离线合成场景之后" in section
+    assert "低于安全库存归纳" in section
+    assert "B200 的实际来源序号" in section
+    assert "按“会话记录”未筛选下拉列表的第 N 个选项位置选中对应记录" in section
+    assert "不按预知运行 ID、短标识或标签猜测" in section
+    assert "独立核对任务商品为 B200、报告已完成且唯一绑定同一运行" in section
+    assert "定位对应调用" in section
+    assert "对应报告章节：第 2 节 · 库存快照" in section
+    assert "对应依据：库存 HTTP API" in section
+    assert "数据快照 qh-2026-06-v1" in section
+    assert "定位对应章节" in section
+    assert "▶ 当前定位章节" in section
+    assert "在库 7 − 预留 2 = 可用量 5，5 − 安全库存 8 = 差额 -3" in section
+    assert "排除销售依据" in section
+    assert "A100、C300 同名“库存快照”局部依据" in section
+    assert "不提供采购数量、不预测缺货、不暗示实时缺货、不发起业务操作" in section
+    assert "从可见“情景记忆”中旧 A100 超时记录卡片点击“定位来源运行”" in section
+    assert "记忆面板仍保留历史 B200 卡" in section
+    assert "当前报告切回 A100 部分结果" in section
+    assert "旧 B200 的章节焦点、调用选择、库存依据与低于安全库存归纳都不残留在当前报告" in section
+    assert "两次 `inventory_timeout` 失败审计" in section
+    assert "共 4 条审计记录、成功 2、拒绝 0、失败 2、其中已确认复用 0 条" in section
+    assert "6 遍渲染 × 3 条只读 GET" in section
+    assert "= 18 条 GET" in section
+    assert "全程仅首次显式“加载记忆”1 次" in section
+    assert "无 PUT/POST、无恢复或业务写入" in section
+    assert "测试直读取证直连进程内客户端，不计入界面请求日志" in section
+    assert "保留 EA-107F/104、记忆与调用定位回归" in section
+    assert "不代表真实浏览器布局/滚动、真实库存服务、真实模型或真实网络超时" in section
+    assert "未运行公开集或 holdout" in section
+    assert "tests/unit/test_inventory_coverage_replay.py" in section
+    assert (ROOT / "tests/unit/test_inventory_coverage_replay.py").exists()
