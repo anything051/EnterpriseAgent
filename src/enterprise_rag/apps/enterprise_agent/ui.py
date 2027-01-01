@@ -2115,6 +2115,8 @@ def _inventory_scope_report_contradicts(report: dict) -> bool:
         return bool(missing_tools) or stop_reason != "done"
     else:
         return True
+    if any(not isinstance(tool, str) for tool in missing_tools):
+        return True
     missing_set = set(missing_tools)
     if len(missing_set) != len(missing_tools):
         return True
@@ -2129,17 +2131,21 @@ def _inventory_scope_report_contradicts(report: dict) -> bool:
         if not _nonempty_str(evidence_id) or evidence_id in evidence_sources:
             return True
         source_type = item.get("source_type")
-        if source_type not in sources:
+        if not isinstance(source_type, str) or source_type not in sources:
             return True
         evidence_sources[evidence_id] = source_type
         for tool, source in TOOL_EVIDENCE_SOURCE.items():
             if tool in missing_set and source == source_type:
                 return True
+    if "inventory_status" in missing_set and _has_inventory_evidence(evidence):
+        return True
     for step in audit:
         if not isinstance(step, dict):
             return True
-        if step.get("status") == "ok" and step.get("tool") in missing_set:
-            return True
+        if step.get("status") == "ok":
+            tool = step.get("tool")
+            if not isinstance(tool, str) or tool in missing_set:
+                return True
     for section in sections:
         if not isinstance(section, dict):
             return True

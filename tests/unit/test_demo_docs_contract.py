@@ -997,13 +997,15 @@ def test_demo_describes_inventory_scope_failure_reasons():
     assert "不新增请求、写入、控件、缓存、权限或后端改动" in section
     assert "原因判定复用既有同次判定、不额外解析证据" in section
     assert "按 `agents/sessions.py` 的 missing 与 present 互斥语义排除矛盾报告" in section
-    assert "仅当 EA-097F 严格条件确认该次库存恰有同组第 1、2 次 `inventory_timeout` 失败" in section
+    assert "仅在无矛盾的部分报告中，EA-097F 严格条件确认该次库存恰有同组第 1、2 次 `inventory_timeout` 失败" in section
+    assert "严格双超时：非复用、无库存证据、无库存章节且停止原因/重试计数一致" in section
     assert "非复用、无库存证据、无库存章节且停止原因/重试计数一致" in section
     assert "“该次库存连续超时”" in section
     assert "其余部分报告标“结果不完整”" in section
     assert "状态为已完成但未通过原严格校验（如内容摘要不符）标“完整报告依据未通过核验”" in section
     assert "声明缺项却有对应成功审计/证据或章节、部分结果却 `stop_reason=done`、已完成却声明缺失工具或停止原因为 `missing_evidence` 等明确矛盾" in section
-    assert "或状态不明/报告结构不合法，均优先保守标“待核对”" in section
+    assert "含声明缺库存却有非 api 来源携带库存 endpoint 或 on_hand 等库存字段" in section
+    assert "或状态不明/报告结构不合法（含 evidence.source_type 为列表或成功审计 tool 为字典等内层类型异常），均优先保守标“待核对”" in section
     assert "合法缺其他工具（如缺销售但保留库存证据）不判矛盾" in section
     assert "显示只用四种白名单短语" in section
     assert "“结果不完整”“完整报告依据未通过核验”“待核对”" in section
@@ -1019,6 +1021,7 @@ def test_demo_describes_inventory_scope_failure_reasons():
     assert "回看与原因判定不发起请求或写入、不修改报告、记忆或计数" in section
     assert "沿用单份报告一次解析，不重复解析、不新增缓存或控件" in section
     assert "EA-105F 退修补充：声明缺项却保留对应成功审计/证据/章节反例、真实缺销售但保留库存成功、部分结果却停止原因为 done、已完成却停止原因为 missing_evidence 等静态矛盾用例" in section
+    assert "EA-105F2 退修补充：内层 evidence.source_type 为列表、成功审计 tool 为字典、声明缺库存却有非 api 来源携带库存 endpoint 或 on_hand 等库存字段的待核对反例，以及同窗正常记录可用、无异常、无原值泄漏校验" in section
     assert "单项、冲突与受限角色拆为独立 AppTest，重排移出与切会话只用原 fake 并核对切换前后选项、选中项与对应 runs GET" in section
     assert "坏摘要、单次超时、矛盾证据、同 SKU 多条原因不同、重排移出、单项可信、冲突优先、切会话、受限角色" in section
     assert "EA-104 四轮演练在 2/3 与 3/3 均准确保留旧 A100 的“该次库存连续超时”历史原因" in section

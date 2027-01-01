@@ -1474,6 +1474,62 @@ def test_inventory_scope_failure_reason_whitelist():
     } == {"该次库存连续超时", "结果不完整", "完整报告依据未通过核验", "待核对"}
 
 
+def test_inventory_scope_malformed_inner_types_and_non_api_inventory_evidence():
+    task = _overview_task("A100")
+
+    bad_source = _inventory_single_timeout_overview(
+        "run-a100-bad-source", sku="A100",
+    )
+    bad_source["evidence"][0]["source_type"] = ["api"]
+    assert workbench_ui._inventory_scope_failure_reason(
+        bad_source, task,
+    ) == "待核对"
+
+    bad_tool = _inventory_single_timeout_overview(
+        "run-a100-bad-tool", sku="A100",
+    )
+    bad_tool["audit"][0]["tool"] = {"tool": "sales_summary"}
+    assert workbench_ui._inventory_scope_failure_reason(
+        bad_tool, task,
+    ) == "待核对"
+
+    endpoint_inventory = _inventory_single_timeout_overview(
+        "run-a100-endpoint", sku="A100",
+    )
+    endpoint_inventory["evidence"].append({
+        "source_type": "sql",
+        "evidence_id": "ev-stock-endpoint",
+        "endpoint": "/inventory/A100",
+        "data": {},
+    })
+    assert workbench_ui._inventory_scope_failure_reason(
+        endpoint_inventory, task,
+    ) == "待核对"
+
+    field_inventory = _inventory_single_timeout_overview(
+        "run-a100-field", sku="A100",
+    )
+    field_inventory["evidence"].append({
+        "source_type": "document",
+        "evidence_id": "ev-stock-field",
+        "data": {"on_hand": 18},
+    })
+    assert workbench_ui._inventory_scope_failure_reason(
+        field_inventory, task,
+    ) == "待核对"
+
+    assert workbench_ui._inventory_scope_failure_reason(
+        _inventory_missing_overview("run-a100-double", sku="A100"), task,
+    ) == "该次库存连续超时"
+    assert workbench_ui._inventory_scope_failure_reason(
+        _inventory_single_timeout_overview("run-a100-single", sku="A100"), task,
+    ) == "结果不完整"
+    assert workbench_ui._inventory_scope_failure_reason(
+        _partial_missing_sales_overview("run-a100-missing-sales", sku="A100"),
+        task,
+    ) == "结果不完整"
+
+
 def test_scope_coverage_failure_reasons_positions_and_parse_once(monkeypatch):
     calls = []
     original = workbench_ui.evidence_links
@@ -1532,6 +1588,70 @@ def test_scope_coverage_failure_reasons_positions_and_parse_once(monkeypatch):
         "inventory_status", "0" * 64,
     ):
         assert hidden not in text
+
+
+def test_apptest_scope_malformed_inner_types_review_without_leak(monkeypatch):
+    bad_source = _inventory_single_timeout_overview(
+        "run-a100-bad-source", sku="A100",
+    )
+    bad_source["evidence"][0]["source_type"] = ["api"]
+    bad_tool = _inventory_single_timeout_overview(
+        "run-a100-bad-tool", sku="A100",
+    )
+    bad_tool["audit"][0]["tool"] = {"tool": "sales_summary"}
+    endpoint_inventory = _inventory_single_timeout_overview(
+        "run-a100-endpoint", sku="A100",
+    )
+    endpoint_inventory["evidence"].append({
+        "source_type": "sql",
+        "evidence_id": "ev-stock-endpoint",
+        "endpoint": "/inventory/A100",
+        "data": {},
+    })
+    field_inventory = _inventory_single_timeout_overview(
+        "run-a100-field", sku="A100",
+    )
+    field_inventory["evidence"].append({
+        "source_type": "document",
+        "evidence_id": "ev-stock-field",
+        "data": {"on_hand": 18},
+    })
+    runs = [
+        _overview_run("run-b200", sku="B200"),
+        _overview_run("run-c300", sku="C300"),
+        _overview_run("run-a100-bad-source", sku="A100", report=bad_source),
+        _overview_run("run-a100-bad-tool", sku="A100", report=bad_tool),
+        _overview_run("run-a100-endpoint", sku="A100", report=endpoint_inventory),
+        _overview_run("run-a100-field", sku="A100", report=field_inventory),
+    ]
+    app, fake = _open_fake_app(
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
+        runs={"thread-a": runs},
+    )
+    _select(app, "会话记录", "run-b200")
+    assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
+    ]
+    text = _scope_text(app)
+    assert "共 3 种商品，其中有可信报告的 2 种" in text
+    assert "缺少可信报告的商品：A100。" in text
+    assert (
+        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
+        "A100（第 3 条：待核对）、A100（第 4 条：待核对）、"
+        "A100（第 5 条：待核对）、A100（第 6 条：待核对）。"
+    ) in text
+    visible = _comparison_text(app) + "\n" + text
+    for leaked in (
+        "['api']", "sales_summary", "{'tool'", "/inventory/A100",
+        "on_hand", "ev-stock-endpoint", "ev-stock-field",
+        "run-a100-bad-source", "run-a100-bad-tool",
+        "run-a100-endpoint", "run-a100-field", "ev-sales",
+        "合成问题不得回显",
+    ):
+        assert leaked not in visible
+    assert all(method == "GET" for method, _ in fake.requests)
 
 
 def test_apptest_scope_coverage_two_of_three_then_later_success(monkeypatch):
