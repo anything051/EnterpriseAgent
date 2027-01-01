@@ -911,3 +911,36 @@ def test_demo_describes_inventory_conflict_sources():
     assert "INVENTORY_CONFLICT_SALES_LINE_TEMPLATE" in ui
     assert "INVENTORY_CONFLICT_SKU_LINE_TEMPLATE" in ui
     assert "冲突只读溯源" in ui
+
+
+def test_demo_describes_inventory_scope_coverage():
+    demo = _read(DEMO)
+    section = _section(demo, "同快照跨商品库存核验范围说明（EA-103）")
+    ui = _read(UI)
+
+    assert "当前已加载窗口" in section
+    assert "任务范围白名单完整且唯一绑定" in section
+    assert "按 SKU 去重" in section
+    assert "未查商品、错绑记录" in section
+    assert "窗口外或跨范围记录不计入分母" in section
+    assert "当前通过原严格校验、来源映射有效且存在至少两个范围内商品" in section
+    assert "有可信报告的商品数与范围内商品总数" in section
+    assert "未通过核验记录的商品与未筛选“会话记录”列表位置" in section
+    assert "未纳入不等于零库存" in section
+    assert "同一 SKU 有好坏两份记录仍只计一种商品" in section
+    assert "不因另有未通过记录判为整种商品缺失" in section
+    assert "仅一项可信时不出表，只说明核验不足" in section
+    assert "冲突优先" in section
+    assert "不把冲突计作已确认结果" in section
+    assert "不披露问题文本、运行/证据标识、原始参数或无效证据数值" in section
+    assert "不重复解析、不缓存、不新增请求、写入、控件或权限" in section
+    assert "A100 缺项、B200/C300 可信的 2/3" in section
+    assert "后续 A100 成功变 3/3 但旧缺项未被改写" in section
+    assert "坏摘要、单项可信、重复、错绑/跨范围、冲突、移出、切会话与受限身份" in section
+    assert "核对选项、只读与解析次数" in section
+    assert "保留 EA-101F/102、历史与销售回归" in section
+    assert "tests/unit/test_inventory_snapshot_comparison.py" in section
+    assert "不代表真实浏览器、真实库存服务或真实模型" in section
+    assert "INVENTORY_SCOPE_COVERAGE_TEMPLATE" in ui
+    assert "INVENTORY_SCOPE_INSUFFICIENT_TEMPLATE" in ui
+    assert "核验范围说明" in ui

@@ -289,6 +289,25 @@ INVENTORY_CONFLICT_SALES_LINE_TEMPLATE = (
 INVENTORY_CONFLICT_SKU_LINE_TEMPLATE = (
     "{sku} 库存字段“{field}”存在分歧（同值归组）：{groups}。"
 )
+INVENTORY_SCOPE_COVERAGE_TEMPLATE = (
+    "核验范围说明：当前已加载窗口内与当前同日同区、任务范围完整且唯一绑定的"
+    "已生成业务概览按 SKU 去重共 {total} 种商品，其中有可信报告的 {trusted} 种；"
+    "同一商品存在多条记录时按 SKU 只计一种，"
+    "有可信记录即计入，不因另有未通过记录判为整种商品缺失。{details}"
+)
+INVENTORY_SCOPE_INSUFFICIENT_TEMPLATE = (
+    "同快照跨商品库存只读对照核验不足：当前已加载窗口内与当前同日同区、"
+    "任务范围完整且唯一绑定的已生成业务概览按 SKU 去重共 {total} 种商品，"
+    "其中有可信报告的 {trusted} 种，不足两个可信商品，暂不出对照表；"
+    "同一商品存在多条记录时按 SKU 只计一种，有可信记录即计入，"
+    "不因另有未通过记录判为整种商品缺失。{details}"
+)
+INVENTORY_SCOPE_MISSING_TEMPLATE = "缺少可信报告的商品：{skus}。"
+INVENTORY_SCOPE_FAILED_TEMPLATE = "未通过核验的记录（未纳入对照）：{records}。"
+INVENTORY_SCOPE_RECORD_TEMPLATE = "{sku}（第 {position} 条）"
+INVENTORY_SCOPE_BOUNDARY_CAPTION = (
+    "未纳入不等于零库存，也不代表已覆盖全部查询；本说明只读，不发起请求或修改记录。"
+)
 
 
 class UIError(Exception):
@@ -2049,6 +2068,41 @@ def _inventory_conflict_lines(summary: dict) -> list[str]:
     return lines
 
 
+def _inventory_scope_details(scope: dict) -> str:
+    parts = []
+    missing = scope.get("missing") or []
+    if missing:
+        parts.append(INVENTORY_SCOPE_MISSING_TEMPLATE.format(
+            skus="、".join(missing),
+        ))
+    failed = scope.get("failed") or []
+    if failed:
+        records = "、".join(
+            INVENTORY_SCOPE_RECORD_TEMPLATE.format(sku=sku, position=position)
+            for position, sku in failed
+        )
+        parts.append(INVENTORY_SCOPE_FAILED_TEMPLATE.format(records=records))
+    return "".join(parts)
+
+
+def _inventory_scope_lines(summary: dict, *, insufficient: bool = False) -> list[str]:
+    scope = summary.get("scope")
+    if not isinstance(scope, dict):
+        return []
+    template = (
+        INVENTORY_SCOPE_INSUFFICIENT_TEMPLATE if insufficient
+        else INVENTORY_SCOPE_COVERAGE_TEMPLATE
+    )
+    return [
+        template.format(
+            trusted=scope["trusted"],
+            total=scope["total"],
+            details=_inventory_scope_details(scope),
+        ),
+        INVENTORY_SCOPE_BOUNDARY_CAPTION,
+    ]
+
+
 def _inventory_comparison(runs, *, current_run_id) -> dict:
     if not _nonempty_str(current_run_id) or not isinstance(runs, list):
         return {"status": "unavailable", "reason": "会话窗口无效"}
@@ -2068,20 +2122,32 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
         return {"status": "unavailable", "reason": "当前报告不是可核实的完整业务概览"}
     day, region = current["day"], current["region"]
     records: list[tuple[int, dict]] = []
+    in_scope_skus: set[str] = set()
+    trusted_skus: set[str] = set()
+    failed_records: list[tuple[int, str]] = []
     for row in runs:
         if not isinstance(row, dict):
             continue
         run_id = row.get("run_id")
+        position = option_positions[run_id]
         if run_id == current_run_id:
-            record = current
-        else:
-            scope = _overview_task_scope(row.get("task"))
-            if scope is None or scope[0] != day or scope[1] != region:
-                continue
-            record = _completed_overview_comparison_record(row)
-            if record is None:
-                continue
-        records.append((option_positions[run_id], record))
+            records.append((position, current))
+            in_scope_skus.add(current["sku"])
+            trusted_skus.add(current["sku"])
+            continue
+        scope = _overview_task_scope(row.get("task"))
+        if scope is None or scope[0] != day or scope[1] != region:
+            continue
+        sku = scope[2]
+        bound = isinstance(row.get("report"), dict) and _report_matches_run(row)
+        record = _completed_overview_comparison_record(row) if bound else None
+        if record is not None:
+            records.append((position, record))
+            in_scope_skus.add(record["sku"])
+            trusted_skus.add(record["sku"])
+        elif bound:
+            in_scope_skus.add(sku)
+            failed_records.append((position, sku))
     sales_conflicts = _conflict_field_groups(
         records,
         (("订单数", "order_count"), ("件数", "units"), ("销售额", "revenue_cents")),
@@ -2117,8 +2183,24 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
             "sales": sales_conflicts,
             "inventory": inventory_conflicts,
         }
+    scope = None
+    if len(in_scope_skus) >= 2:
+        scope = {
+            "day": day,
+            "region": region,
+            "trusted": len(trusted_skus),
+            "total": len(in_scope_skus),
+            "missing": [
+                sku for sku in INVENTORY_SKUS
+                if sku in in_scope_skus and sku not in trusted_skus
+            ],
+            "failed": sorted(failed_records),
+        }
     if current["sku"] not in grouped or len(grouped) < 2:
-        return {"status": "insufficient", "reason": "不足两个可信商品"}
+        result = {"status": "insufficient", "reason": "不足两个可信商品"}
+        if scope is not None:
+            result["scope"] = scope
+        return result
     rows = []
     for sku in INVENTORY_SKUS:
         members = grouped.get(sku)
@@ -2143,6 +2225,7 @@ def _inventory_comparison(runs, *, current_run_id) -> dict:
         "units": current["units"],
         "revenue_cents": current["revenue_cents"],
         "rows": rows,
+        "scope": scope,
     }
 
 
@@ -4178,6 +4261,10 @@ def show_inventory_comparison(
         for line in _inventory_conflict_lines(summary):
             st.caption(line)
         return
+    if summary["status"] == "insufficient":
+        for line in _inventory_scope_lines(summary, insufficient=True):
+            st.caption(line)
+        return
     if summary["status"] != "ready":
         return
     st.subheader(INVENTORY_COMPARISON_TITLE)
@@ -4194,6 +4281,8 @@ def show_inventory_comparison(
     st.table(summary["rows"])
     st.caption(INVENTORY_COMPARISON_SOURCE_TEMPLATE)
     st.caption(INVENTORY_COMPARISON_BOUNDARY_CAPTION)
+    for line in _inventory_scope_lines(summary):
+        st.caption(line)
 
 
 def select_thread(token: str) -> str | None:
