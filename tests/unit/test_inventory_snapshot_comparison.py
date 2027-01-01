@@ -1054,6 +1054,35 @@ def _inventory_single_timeout_overview(
     return report
 
 
+def _partial_missing_sales_overview(run_id: str, *, sku: str) -> dict:
+    report = _report(run_id)
+    report.update({
+        "status": "partial",
+        "stop_reason": "missing_evidence",
+        "missing_tools": ["sales_summary"],
+        "sections": [{
+            "title": "库存快照",
+            "text": "库存快照正文",
+            "evidence_id": "ev-stock",
+        }],
+        "evidence": [_inventory_evidence(
+            "ev-stock", sku=sku, data=dict(INVENTORY_DATA[sku]),
+        )],
+        "audit": [
+            _ok_step("inventory_status", "ev-stock", "call-stock", "exec-stock"),
+            {
+                "tool": "sales_summary", "status": "failed",
+                "code": "sql_timeout", "attempt": 1,
+                "evidence_id": None, "reused": False,
+                "execution_key": "exec-sales", "call_id": "call-sales",
+            },
+        ],
+        "retries": 0,
+        "reused_results": 0,
+    })
+    return report
+
+
 def _overview_task(
     sku: str, *, day: str = "2026-06-02", region: str = "华南",
 ) -> dict:
@@ -1401,7 +1430,42 @@ def test_inventory_scope_failure_reason_whitelist():
     ]
     assert workbench_ui._inventory_scope_failure_reason(
         partial_other, task,
+    ) == "待核对"
+    partial_missing_sales = _partial_missing_sales_overview(
+        "run-a100-missing-sales", sku="A100",
+    )
+    assert workbench_ui._inventory_scope_failure_reason(
+        partial_missing_sales, task,
     ) == "结果不完整"
+    partial_audit_conflict = _inventory_single_timeout_overview(
+        "run-a100-audit-conflict", sku="A100",
+    )
+    partial_audit_conflict["audit"] = [
+        _ok_step("sales_summary", "ev-sales", "call-sales", "exec-sales"),
+        _ok_step("inventory_status", "ev-ghost", "call-stock", "exec-stock"),
+    ]
+    assert workbench_ui._inventory_scope_failure_reason(
+        partial_audit_conflict, task,
+    ) == "待核对"
+    partial_evidence_conflict = _inventory_single_timeout_overview(
+        "run-a100-evidence-conflict", sku="A100",
+    )
+    partial_evidence_conflict["evidence"].append(_inventory_for("A100"))
+    assert workbench_ui._inventory_scope_failure_reason(
+        partial_evidence_conflict, task,
+    ) == "待核对"
+    partial_done = _inventory_missing_overview("run-a100-done", sku="A100")
+    partial_done["stop_reason"] = "done"
+    assert workbench_ui._inventory_scope_failure_reason(
+        partial_done, task,
+    ) == "待核对"
+    completed_missing_evidence = _completed_overview_report(
+        "run-a100-cme", sku="A100",
+    )
+    completed_missing_evidence["stop_reason"] = "missing_evidence"
+    assert workbench_ui._inventory_scope_failure_reason(
+        completed_missing_evidence, task,
+    ) == "待核对"
     assert {
         workbench_ui.INVENTORY_SCOPE_REASON_TIMEOUT,
         workbench_ui.INVENTORY_SCOPE_REASON_INCOMPLETE,
@@ -1708,7 +1772,9 @@ def test_apptest_scope_coverage_failure_reasons_and_readonly(monkeypatch):
             "semantic": [],
         },
     }
-    fake = FakeWorkbenchAPI(threads_enabled=True, runs=runs, memories=memories)
+    fake = FakeWorkbenchAPI(
+        threads_enabled=True, runs={"thread-a": runs}, memories=memories,
+    )
     app = _open_app(monkeypatch, fake)
     _enter_token(app, MEMORY_ANALYST_TOKEN)
     assert not app.exception and not app.error
@@ -1744,7 +1810,7 @@ def test_apptest_scope_coverage_failure_reasons_and_readonly(monkeypatch):
     assert fake.context_requests == []
 
 
-def test_apptest_scope_coverage_failure_reasons_reorder_eviction_switch_roles(
+def test_apptest_scope_coverage_failure_reasons_reorder_eviction_switch(
     monkeypatch,
 ):
     runs_a = [
@@ -1782,27 +1848,107 @@ def test_apptest_scope_coverage_failure_reasons_reorder_eviction_switch_roles(
         _expected_row("B200", 5, 8, "-3", "低于安全库存", [4]),
         _expected_row("C300", 10, 9, "+1", "高于安全库存", [2]),
     ]
-    reordered_text = _scope_text(app)
-    assert "共 3 种商品，其中有可信报告的 2 种" in reordered_text
+    initial_text = _scope_text(app)
+    assert "共 3 种商品，其中有可信报告的 2 种" in initial_text
     assert (
         "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
         "A100（第 1 条：结果不完整）、A100（第 3 条：该次库存连续超时）。"
-    ) in reordered_text
+    ) in initial_text
     assert all(method == "GET" for method, _ in fake.requests)
     assert ("GET", "/agent/threads/thread-a/runs") in fake.requests
     assert fake.runs == snapshot
     assert fake.memory_requests == []
 
-    fake.runs["thread-a"] = [runs_a[1], runs_a[3]]
+    fake.runs["thread-a"] = [runs_a[3], runs_a[0], runs_a[1], runs_a[2]]
+    reordered_snapshot = copy.deepcopy(fake.runs)
     before = len(fake.requests)
     app.run()
     assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [1]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [3]),
+    ]
+    reordered_text = _scope_text(app)
+    assert "共 3 种商品，其中有可信报告的 2 种" in reordered_text
+    assert (
+        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
+        "A100（第 2 条：结果不完整）、A100（第 4 条：该次库存连续超时）。"
+    ) in reordered_text
+    assert "A100（第 1 条" not in reordered_text
+    assert "A100（第 3 条" not in reordered_text
+    _window_after(fake, before, "thread-a")
+    assert ("GET", "/agent/threads/thread-a/runs") in fake.requests[before:]
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+    assert fake.runs == reordered_snapshot
+    assert fake.memory_requests == []
+
+    fake.runs["thread-a"] = [runs_a[1], runs_a[3]]
+    evicted_snapshot = copy.deepcopy(fake.runs)
+    before = len(fake.requests)
+    app.run()
+    assert not app.exception and not app.error
+    assert _table_rows(app) == [
+        _expected_row("B200", 5, 8, "-3", "低于安全库存", [2]),
+        _expected_row("C300", 10, 9, "+1", "高于安全库存", [1]),
+    ]
     evicted_text = _scope_text(app)
     assert "未通过核验的记录" not in evicted_text
     assert "缺少可信报告" not in evicted_text
     assert "共 2 种商品，其中有可信报告的 2 种" in evicted_text
     _window_after(fake, before, "thread-a")
+    assert ("GET", "/agent/threads/thread-a/runs") in fake.requests[before:]
+    assert fake.runs == evicted_snapshot
+    assert fake.memory_requests == []
 
+    session_box = next(
+        box for box in app.selectbox if box.label == "当前会话"
+    )
+    assert session_box.value == "thread-a"
+    run_box = next(box for box in app.selectbox if box.label == "会话记录")
+    assert run_box.value == "run-c300"
+    assert run_box.options == [
+        workbench_ui._thread_run_label(row, [runs_a[1], runs_a[3]])
+        for row in [runs_a[1], runs_a[3]]
+    ]
+    before = len(fake.requests)
+    _select(app, "当前会话", "thread-b")
+    assert next(
+        box for box in app.selectbox if box.label == "当前会话"
+    ).value == "thread-b"
+    switched_run_box = next(
+        box for box in app.selectbox if box.label == "会话记录"
+    )
+    assert switched_run_box.options == [
+        workbench_ui._thread_run_label(row, runs_b) for row in runs_b
+    ]
+    _select(app, "会话记录", "run-c300-b")
+    assert not app.exception and not app.error
+    run_box = next(box for box in app.selectbox if box.label == "会话记录")
+    assert run_box.value == "run-c300-b"
+    assert run_box.options == [
+        workbench_ui._thread_run_label(row, runs_b) for row in runs_b
+    ]
+    switched_text = _scope_text(app)
+    assert "共 3 种商品，其中有可信报告的 2 种" in switched_text
+    assert (
+        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
+        "A100（第 2 条：待核对）。"
+    ) in switched_text
+    assert "该次库存连续超时" not in switched_text
+    assert "结果不完整" not in switched_text
+    assert "A100（第 1 条" not in switched_text
+    assert "A100（第 3 条" not in switched_text
+    assert [
+        entry for entry in fake.requests[before:]
+        if entry == ("GET", "/agent/threads/thread-b/runs")
+    ]
+    _window_after(fake, before, "thread-b")
+    assert all(method == "GET" for method, _ in fake.requests[before:])
+    assert fake.runs == evicted_snapshot
+    assert fake.memory_requests == []
+
+
+def test_apptest_scope_coverage_failure_reasons_single_timeout(monkeypatch):
     single_runs = [
         _overview_run("run-b200", sku="B200"),
         _overview_run(
@@ -1835,7 +1981,11 @@ def test_apptest_scope_coverage_failure_reasons_reorder_eviction_switch_roles(
         "A100（第 2 条：结果不完整）、C300（第 3 条：该次库存连续超时）。"
     ) in single_text
     assert all(method == "GET" for method, _ in single_fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in single_fake.requests
+    assert single_fake.memory_requests == []
 
+
+def test_apptest_scope_coverage_failure_reasons_conflict_priority(monkeypatch):
     conflict_runs = [
         _overview_run("run-b200-c", sku="B200"),
         _overview_run(
@@ -1862,25 +2012,25 @@ def test_apptest_scope_coverage_failure_reasons_reorder_eviction_switch_roles(
     assert "未通过核验的记录" not in conflict_text
     assert "结果不完整" not in conflict_text
     assert all(method == "GET" for method, _ in conflict_fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in conflict_fake.requests
+    assert conflict_fake.memory_requests == []
 
-    before = len(fake.requests)
-    _select(app, "当前会话", "thread-b")
-    assert next(
-        box for box in app.selectbox if box.label == "当前会话"
-    ).value == "thread-b"
-    _select(app, "会话记录", "run-c300-b")
-    assert not app.exception and not app.error
-    switched_text = _scope_text(app)
-    assert "共 3 种商品，其中有可信报告的 2 种" in switched_text
-    assert (
-        "未通过核验的记录（未纳入对照；本轮未筛选会话记录列表，从 1 起）："
-        "A100（第 2 条：待核对）。"
-    ) in switched_text
-    assert "该次库存连续超时" not in switched_text
-    assert "结果不完整" not in switched_text
-    _window_after(fake, before, "thread-b")
-    assert ("GET", "/agent/threads/thread-b/runs") in fake.requests[before:]
 
+def test_apptest_scope_coverage_failure_reasons_viewer_hidden(monkeypatch):
+    runs_a = [
+        _overview_run(
+            "run-a100-single", sku="A100",
+            report=_inventory_single_timeout_overview(
+                "run-a100-single", sku="A100",
+            ),
+        ),
+        _overview_run("run-c300", sku="C300"),
+        _overview_run(
+            "run-a100-double", sku="A100",
+            report=_inventory_missing_overview("run-a100-double", sku="A100"),
+        ),
+        _overview_run("run-b200", sku="B200"),
+    ]
     viewer_app, viewer_fake = _open_fake_app(
         monkeypatch, token=MEMORY_VIEWER_TOKEN,
         runs={"thread-a": runs_a},
@@ -1894,3 +2044,5 @@ def test_apptest_scope_coverage_failure_reasons_reorder_eviction_switch_roles(
     assert "未通过核验的记录" not in viewer_text
     assert "该次库存连续超时" not in viewer_text
     assert all(method == "GET" for method, _ in viewer_fake.requests)
+    assert ("GET", "/agent/threads/thread-a/runs") in viewer_fake.requests
+    assert viewer_fake.memory_requests == []

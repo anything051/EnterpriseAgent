@@ -2082,22 +2082,87 @@ def _inventory_scope_failure_reason(report, task) -> str:
     status = report.get("status")
     missing_tools = report.get("missing_tools")
     if status == "completed":
-        if missing_tools:
+        if missing_tools or report.get("stop_reason") != "done":
             return INVENTORY_SCOPE_REASON_REVIEW
         return INVENTORY_SCOPE_REASON_UNVERIFIED
     if status != "partial":
         return INVENTORY_SCOPE_REASON_REVIEW
     if not missing_tools:
         return INVENTORY_SCOPE_REASON_REVIEW
+    if _inventory_scope_report_contradicts(report):
+        return INVENTORY_SCOPE_REASON_REVIEW
     if _inventory_requery_notice(report, task, role="analyst") is not None:
         return INVENTORY_SCOPE_REASON_TIMEOUT
-    if "inventory_status" in missing_tools:
-        evidence = report.get("evidence")
-        if (not isinstance(evidence, list)
-                or _has_inventory_evidence(evidence)
-                or _has_inventory_section_conflict(report)):
-            return INVENTORY_SCOPE_REASON_REVIEW
     return INVENTORY_SCOPE_REASON_INCOMPLETE
+
+
+def _inventory_scope_report_contradicts(report: dict) -> bool:
+    status = report.get("status")
+    stop_reason = report.get("stop_reason")
+    missing_tools = report.get("missing_tools")
+    evidence = report.get("evidence")
+    audit = report.get("audit")
+    sections = report.get("sections")
+    if not all(
+        isinstance(value, list)
+        for value in (missing_tools, evidence, audit, sections)
+    ):
+        return True
+    if status == "partial":
+        if stop_reason in {"done", "permission_denied"} or not evidence:
+            return True
+    elif status == "completed":
+        return bool(missing_tools) or stop_reason != "done"
+    else:
+        return True
+    missing_set = set(missing_tools)
+    if len(missing_set) != len(missing_tools):
+        return True
+    if any(tool not in TOOL_EVIDENCE_SOURCE for tool in missing_set):
+        return True
+    sources = set(TOOL_EVIDENCE_SOURCE.values())
+    evidence_sources: dict[str, str] = {}
+    for item in evidence:
+        if not isinstance(item, dict):
+            return True
+        evidence_id = item.get("evidence_id")
+        if not _nonempty_str(evidence_id) or evidence_id in evidence_sources:
+            return True
+        source_type = item.get("source_type")
+        if source_type not in sources:
+            return True
+        evidence_sources[evidence_id] = source_type
+        for tool, source in TOOL_EVIDENCE_SOURCE.items():
+            if tool in missing_set and source == source_type:
+                return True
+    for step in audit:
+        if not isinstance(step, dict):
+            return True
+        if step.get("status") == "ok" and step.get("tool") in missing_set:
+            return True
+    for section in sections:
+        if not isinstance(section, dict):
+            return True
+        title = section.get("title")
+        text = section.get("text")
+        evidence_id = section.get("evidence_id")
+        if not all(_nonempty_str(value) for value in (title, text, evidence_id)):
+            return True
+        if evidence_id not in evidence_sources:
+            return True
+        source_type = evidence_sources[evidence_id]
+        for tool, source in TOOL_EVIDENCE_SOURCE.items():
+            if tool in missing_set and source == source_type:
+                return True
+        for tool in missing_set:
+            label = TOOL_NAMES.get(tool, "")
+            if label and label in title:
+                return True
+        if "inventory_status" in missing_set and (
+            "库存" in title or "安全库存" in text or "在库" in text
+        ):
+            return True
+    return False
 
 
 def _inventory_scope_details(scope: dict) -> str:
