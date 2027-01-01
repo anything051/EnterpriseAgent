@@ -25,8 +25,7 @@ from test_same_scope_history import (
     _window_after,
 )
 from test_workbench_api import (
-    ANALYST_TOKEN,
-    VIEWER_TOKEN,
+    ANALYST_TOKEN as API_ANALYST_TOKEN,
     _FakeRedisFactory,
     _all_text,
     _auth,
@@ -34,6 +33,8 @@ from test_workbench_api import (
     _select,
 )
 from test_workbench_memory import (
+    ANALYST_TOKEN as MEMORY_ANALYST_TOKEN,
+    VIEWER_TOKEN as MEMORY_VIEWER_TOKEN,
     FakeWorkbenchAPI,
     _enter_token,
     _open_app,
@@ -215,7 +216,7 @@ def test_comparison_blocks_on_same_sku_inventory_field_conflict():
     assert "rows" not in summary
 
 
-def test_comparison_excludes_cross_scope_failed_mismatched_and_bad_digest():
+def test_comparison_includes_same_scope_a100_and_excludes_invalid_runs():
     runs = [
         _overview_run("run-current", sku="C300"),
         _overview_run("run-b200", sku="B200"),
@@ -232,9 +233,16 @@ def test_comparison_excludes_cross_scope_failed_mismatched_and_bad_digest():
     bad_digest = _completed_overview_report("run-bad-digest", sku="B200")
     bad_digest["evidence"][0]["content_hash"] = "0" * 64
     runs.append(_overview_run("run-bad-digest", sku="B200", report=bad_digest))
+    sku_mismatch_report = _completed_overview_report(
+        "run-sku-mismatch", sku="A100",
+    )
+    runs.append(_overview_run(
+        "run-sku-mismatch", sku="B200", report=sku_mismatch_report,
+    ))
     summary = workbench_ui._inventory_comparison(runs, current_run_id="run-current")
     assert summary["status"] == "ready"
     assert summary["rows"] == [
+        _expected_row("A100", 13, 10, "+3", "高于安全库存", [5]),
         _expected_row("B200", 5, 8, "-3", "低于安全库存", [2]),
         _expected_row("C300", 10, 9, "+1", "高于安全库存", [1]),
     ]
@@ -312,7 +320,7 @@ def test_apptest_table_positions_switching_window_eviction_and_read_only(monkeyp
         _overview_run("run-c300-b", sku="C300"),
     ]
     app, fake = _open_fake_app(
-        monkeypatch, token=ANALYST_TOKEN,
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
         runs={"thread-a": runs_a, "thread-b": runs_b},
     )
     _select(app, "当前会话", "thread-a")
@@ -395,7 +403,7 @@ def test_apptest_duplicates_conflicts_exclusions_and_restricted_role(monkeypatch
         _overview_run("run-c300-b", sku="C300"),
     ]
     app, fake = _open_fake_app(
-        monkeypatch, token=ANALYST_TOKEN,
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
         runs={"thread-a": duplicate_runs},
     )
     _select(app, "会话记录", "run-c300-a")
@@ -417,7 +425,7 @@ def test_apptest_duplicates_conflicts_exclusions_and_restricted_role(monkeypatch
         ),
     ]
     conflict_app, _ = _open_fake_app(
-        monkeypatch, token=ANALYST_TOKEN,
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
         runs={"thread-a": sales_conflict_runs},
     )
     _select(conflict_app, "会话记录", "run-c300")
@@ -439,7 +447,7 @@ def test_apptest_duplicates_conflicts_exclusions_and_restricted_role(monkeypatch
         ),
     ]
     inventory_app, _ = _open_fake_app(
-        monkeypatch, token=ANALYST_TOKEN,
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
         runs={"thread-a": inventory_conflict_runs},
     )
     _select(inventory_app, "会话记录", "run-c300")
@@ -462,7 +470,7 @@ def test_apptest_duplicates_conflicts_exclusions_and_restricted_role(monkeypatch
         _overview_run("run-cross", sku="A100", day="2026-06-01"),
     ]
     mixed_app, mixed_fake = _open_fake_app(
-        monkeypatch, token=ANALYST_TOKEN,
+        monkeypatch, token=MEMORY_ANALYST_TOKEN,
         runs={"thread-a": mixed_runs},
     )
     _select(mixed_app, "会话记录", "run-c300")
@@ -474,7 +482,8 @@ def test_apptest_duplicates_conflicts_exclusions_and_restricted_role(monkeypatch
     assert all(method == "GET" for method, _ in mixed_fake.requests)
 
     viewer_app, _ = _open_fake_app(
-        monkeypatch, token=VIEWER_TOKEN, runs={"thread-a": duplicate_runs},
+        monkeypatch, token=MEMORY_VIEWER_TOKEN,
+        runs={"thread-a": duplicate_runs},
     )
     _select(viewer_app, "会话记录", "run-c300-a")
     assert not viewer_app.exception and not viewer_app.error
@@ -509,7 +518,7 @@ def test_apptest_same_thread_two_south_overviews_cross_sku_table(comparison_harn
     harness = comparison_harness
     app = harness.open_app()
     assert not app.exception and not app.error
-    app.text_input[0].input(ANALYST_TOKEN).run()
+    app.text_input[0].input(API_ANALYST_TOKEN).run()
     assert not app.exception and not app.error
     _click(app, "新建会话")
     assert not app.exception and not app.error
@@ -531,7 +540,7 @@ def test_apptest_same_thread_two_south_overviews_cross_sku_table(comparison_harn
     c300_run = harness.requests("PUT")[1]["path"].split("/")[5]
 
     runs = harness.client.get(
-        f"/agent/threads/{thread_id}/runs", headers=_auth(ANALYST_TOKEN),
+        f"/agent/threads/{thread_id}/runs", headers=_auth(API_ANALYST_TOKEN),
     ).json()
     positions = {row["run_id"]: index + 1 for index, row in enumerate(runs)}
     expected = [
@@ -555,5 +564,5 @@ def test_apptest_same_thread_two_south_overviews_cross_sku_table(comparison_harn
     assert _work_snapshot(harness) == baseline
 
     comparison_text = _comparison_text(app)
-    for hidden in (b200_run, c300_run, ANALYST_TOKEN):
+    for hidden in (b200_run, c300_run, API_ANALYST_TOKEN):
         assert hidden not in comparison_text

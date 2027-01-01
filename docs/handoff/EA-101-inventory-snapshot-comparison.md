@@ -1,5 +1,7 @@
 # EA-101 同快照跨商品库存只读对照交接（离线合成）
 
+> 注：本卡专项测试的 A100 预期与 fake 身份问题已由 EA-101F 退修修正，现行记录见 `docs/handoff/EA-101F-inventory-comparison-ci-fixes.md`；以下保留原阶段记录。
+
 - 任务卡：EA-101（依赖 EA-100-history-position-guide）
 - 分支：`sol/ea-101-inventory-snapshot-comparison`
 - 基准核对：开工 `git rev-parse HEAD` = `009af16330bf1aa75c1418cca035ee40dcb2f30b`，与卡面 `base:` 一致；工作树干净；基准提交即 EA-100 终审 PASS 快进合并后的 `main`。
