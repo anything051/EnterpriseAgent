@@ -96,6 +96,14 @@ def _signed(value: int) -> str:
     return f"{value:+d}" if value else "0"
 
 
+def _threshold_brief_text(app) -> str:
+    return "\n".join(
+        str(caption.value) for caption in app.caption
+        if "低于安全库存归纳" in str(caption.value)
+        or "归纳边界" in str(caption.value)
+    )
+
+
 def _seed_inventory(sku: str) -> dict:
     """Derive expected thresholds independently from the fixed seed file."""
     item = _inventory_items()[sku]
@@ -271,6 +279,17 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
         f"A100（第 {positions_three[run_a100_partial]} 条：该次库存连续超时）。"
     ) in scope_three
     assert "未纳入不等于零库存" in scope_three
+    brief_three = _threshold_brief_text(app)
+    assert "低于项数/已核验商品数 = 1/2" in brief_three
+    assert (
+        "低于项（按固定顺序）：B200（差额 -3，来源第 "
+        f"{positions_three[run_b200]} 条）。"
+    ) in brief_three
+    assert (
+        "未核验商品不参与本归纳（缺少可信报告：A100），不推断其达标。"
+    ) in brief_three
+    assert "A100（差额" not in brief_three
+    assert "不提供采购数量" in brief_three
     three_text = _all_text(app)
     assert SALES_CONSISTENT in three_text
     assert "¥960.00" not in three_text and "12 件" not in three_text
@@ -308,6 +327,23 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
         f"A100（第 {positions_four[run_a100_partial]} 条：该次库存连续超时）。"
     ) in scope_four
     assert len(_table_rows(app)) == 3
+    assert _expected_row_for(
+        "A100", seeds["A100"], [positions_four[run_a100_ok]],
+    ) in _table_rows(app)
+    assert _expected_row_for(
+        "B200", seeds["B200"], [positions_four[run_b200]],
+    ) in _table_rows(app)
+    brief_four = _threshold_brief_text(app)
+    assert "低于项数/已核验商品数 = 1/3" in brief_four
+    assert (
+        "低于项（按固定顺序）：B200（差额 -3，来源第 "
+        f"{positions_four[run_b200]} 条）。"
+    ) in brief_four
+    assert "未核验商品不参与本归纳，不推断其达标。" in brief_four
+    assert "缺少可信报告：A100" not in brief_four
+    assert "A100（差额" not in brief_four
+    assert "缺少可信报告的商品" not in scope_four
+    assert "不提供采购数量" in brief_four
 
     assert {entry["path"].split("/")[3] for entry in harness.requests("PUT")} == {
         thread_id,

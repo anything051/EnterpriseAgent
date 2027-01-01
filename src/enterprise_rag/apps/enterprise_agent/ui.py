@@ -333,7 +333,7 @@ INVENTORY_THRESHOLD_BRIEF_UNVERIFIED_NONE = (
 )
 INVENTORY_THRESHOLD_BRIEF_BOUNDARY_CAPTION = (
     "归纳边界：仅限已核验商品与当前固定快照，不合计不同商品缺口、"
-    "不按区域或销售归因、不建议采购量，也不暗示实时缺货；"
+    "不按区域或销售归因、不提供采购数量，也不暗示实时缺货；"
     "本归纳只读，不发起请求或修改记录。"
 )
 

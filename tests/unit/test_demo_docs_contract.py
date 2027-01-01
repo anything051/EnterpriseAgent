@@ -1054,7 +1054,7 @@ def test_demo_describes_inventory_threshold_brief():
     assert "等于安全库存单独辨别、不计入低于" in section
     assert "无低于项仅限已核验范围" in section
     assert "未核验商品不参与本归纳、不推断其达标" in section
-    assert "不合计不同商品缺口、不按区域或销售归因、不建议采购量，也不暗示实时缺货" in section
+    assert "不合计不同商品缺口、不按区域或销售归因、不提供采购数量，也不暗示实时缺货" in section
     assert "本归纳只读，不发起请求或修改记录" in section
     assert "B200 差额 -3" in section
     assert "核验范围从 2/3 到 3/3 时低于项为 1/2 到 1/3" in section

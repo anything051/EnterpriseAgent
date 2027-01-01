@@ -59,9 +59,14 @@ def _inventory_run(
 ) -> dict:
     if data is None:
         data = {"A100": EA104_A100, "B200": EA104_B200, "C300": EA104_C300}[sku]
+    if "sku" in data:
+        assert data["sku"] == sku
+    overrides = {
+        key: value for key, value in data.items() if key != "sku"
+    }
     return _overview_run(
         run_id, sku=sku, day=SOUTH_DAY, region=SOUTH_REGION,
-        inventory=_inventory_for(sku, **data), **kwargs,
+        inventory=_inventory_for(sku, **overrides), **kwargs,
     )
 
 
@@ -99,7 +104,7 @@ def test_apptest_brief_lists_multiple_low_items_in_fixed_order_with_duplicates(
     assert "未核验商品不参与本归纳，不推断其达标。" in brief
     assert "不合计不同商品缺口" in brief
     assert "不按区域或销售归因" in brief
-    assert "不建议采购量" in brief
+    assert "不提供采购数量" in brief
     assert "不暗示实时缺货" in brief
     assert "本归纳只读" in brief
     assert "A100、B200、C300" not in brief
@@ -258,6 +263,8 @@ def test_apptest_brief_reorder_eviction_switch_and_read_only(monkeypatch):
     _select(app, "当前会话", "thread-a")
     _select(app, "会话记录", "run-c300")
     assert not app.exception and not app.error
+    assert next(box for box in app.selectbox if box.label == "当前会话").value == "thread-a"
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == "run-c300"
     assert "低于项数/已核验商品数 = 1/2" in _brief_text(app)
     assert "B200（差额 -3，来源第 2 条）" in _brief_text(app)
 
@@ -270,6 +277,11 @@ def test_apptest_brief_reorder_eviction_switch_and_read_only(monkeypatch):
     assert "低于项数/已核验商品数 = 1/2" in brief
     assert "B200（差额 -3，来源第 1 条）" in brief
     _window_after(fake, before, "thread-a")
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == "run-c300"
+    runs_paths = [
+        path for _, path in fake.requests[before:] if path.endswith("/runs")
+    ]
+    assert runs_paths and set(runs_paths) == {"/agent/threads/thread-a/runs"}
 
     fake.runs["thread-a"] = [runs_a[0]]
     before = len(fake.requests)
@@ -277,12 +289,19 @@ def test_apptest_brief_reorder_eviction_switch_and_read_only(monkeypatch):
     assert not app.exception and not app.error
     _assert_no_brief(app)
     _window_after(fake, before, "thread-a")
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == "run-c300"
+    runs_paths = [
+        path for _, path in fake.requests[before:] if path.endswith("/runs")
+    ]
+    assert runs_paths and set(runs_paths) == {"/agent/threads/thread-a/runs"}
 
     fake.runs = copy.deepcopy(snapshot)
     before = len(fake.requests)
     _select(app, "当前会话", "thread-b")
     _select(app, "会话记录", "run-c300-b")
     assert not app.exception and not app.error
+    assert next(box for box in app.selectbox if box.label == "当前会话").value == "thread-b"
+    assert next(box for box in app.selectbox if box.label == "会话记录").value == "run-c300-b"
     brief = _brief_text(app)
     assert "低于项数/已核验商品数 = 2/3" in brief
     assert (
@@ -290,6 +309,10 @@ def test_apptest_brief_reorder_eviction_switch_and_read_only(monkeypatch):
         "B200（差额 -3，来源第 2 条）。"
     ) in brief
     _window_after(fake, before, "thread-b")
+    runs_paths = [
+        path for _, path in fake.requests[before:] if path.endswith("/runs")
+    ]
+    assert runs_paths and set(runs_paths) == {"/agent/threads/thread-b/runs"}
     assert all(method == "GET" for method, _ in fake.requests)
 
 
