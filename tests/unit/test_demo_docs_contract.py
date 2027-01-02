@@ -1182,3 +1182,38 @@ def test_demo_describes_source_response_consistency():
     assert "SOURCE_RESPONSE_UNVERIFIED_MESSAGE" in ui
     assert "text_hash" in ui
     assert "UnicodeEncodeError" in ui
+
+
+def test_demo_describes_policy_excerpt_alignment():
+    demo = _read(DEMO)
+    section = _section(demo, "引用片段定位对齐（EA-112）")
+    three_minute = _section(demo, "三分钟演示")
+    ui = _read(UI)
+
+    assert "零基左闭右开" in section
+    assert "[locator.start, locator.end)" in section
+    assert "拒绝 bool、非整数、负数、越界、倒置或空区间" in section
+    assert "逐字相等" in section
+    assert "text_hash(document.content)" in section
+    assert "不使用完整单元摘要代替片段摘要" in section
+    assert "不通过全文搜索猜测位置" in section
+    assert "换算为可读第 start+1–end 个字符" in section
+    assert "不代表来源真实性或业务结论已获支持" in section
+    assert "只提示无法定位引用，不另显可疑片段" in section
+    assert "单元核对失败仍不显示原文或片段" in section
+    assert "同句重复仅按指定区间切片核对" in section
+    assert "重复展示、切换与刷新不残留上次片段" in section
+    assert "恰好 1 次 `GET /agent/sources/...`" in section
+    assert "失效点击 0 次" in section
+    assert "EA-109 四步 12 条 GET 与两轮 48 次基线" in section
+    assert "tests/unit/test_policy_excerpt_alignment.py" in section
+    assert (ROOT / "tests/unit/test_policy_excerpt_alignment.py").exists()
+    assert "真实 `Evidence` / `SourceView` 契约" in section
+    assert "不代表真实浏览器、真实模型、真实服务或真实网络" in section
+    assert "未运行公开集或 holdout" in section
+    assert "_verified_source_excerpt" in ui
+    assert "SOURCE_EXCERPT_UNAVAILABLE_MESSAGE" in ui
+    assert "SOURCE_EXCERPT_VERIFIED_NOTE" in ui
+
+    assert "零基左闭右开字符区间" in three_minute
+    assert "不代表来源真实性或业务结论已获支持" in three_minute

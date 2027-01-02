@@ -221,6 +221,13 @@ SOURCE_READ_INVALIDATED_MESSAGE = (
     "原文定位或页面状态已变化，未读取原文；请重新确认当前项后再点击“读取完整原文单元”。"
 )
 SOURCE_RESPONSE_UNVERIFIED_MESSAGE = "原文响应与请求定位或摘要不一致，无法核对，未显示原文。"
+SOURCE_EXCERPT_UNAVAILABLE_MESSAGE = (
+    "已读取完整原文单元，但报告引用片段缺失或与对应字符切片不一致，无法定位引用。"
+)
+SOURCE_EXCERPT_VERIFIED_NOTE = (
+    "定位一致仅表示报告引用片段与本次读取原文单元的对应切片逐字一致且片段摘要一致，"
+    "不代表来源真实性或业务结论已获支持。"
+)
 SALES_SOURCE_NAV_INVALID_WARNING = (
     "销售依据来源无法重新核实或已移出加载窗口；未自动切换到其他记录，"
     "已清除旧依据定位与比较选择，也未重算或提交。"
@@ -3548,6 +3555,37 @@ def _verified_source_text(reply, *, source_id: str, version_id: str, unit_id: st
     return source_text
 
 
+def _verified_source_excerpt(source_text: str, document) -> tuple[int, int, str] | None:
+    if not isinstance(source_text, str) or not isinstance(document, dict):
+        return None
+    locator = document.get("locator")
+    locator = locator if isinstance(locator, dict) else {}
+    start = locator.get("start")
+    end = locator.get("end")
+    content = document.get("content")
+    content_hash = document.get("content_hash")
+    if not (isinstance(start, int) and not isinstance(start, bool)):
+        return None
+    if not (isinstance(end, int) and not isinstance(end, bool)):
+        return None
+    if not (isinstance(content, str) and content.strip()):
+        return None
+    if not isinstance(content_hash, str):
+        return None
+    if not (0 <= start < end <= len(source_text)):
+        return None
+    excerpt = source_text[start:end]
+    if excerpt != content:
+        return None
+    try:
+        computed_digest = text_hash(content)
+    except UnicodeEncodeError:
+        return None
+    if content_hash != computed_digest:
+        return None
+    return start, end, excerpt
+
+
 def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = False,
                    inventory_missing: bool = False, key_hash: str = "",
                    scope: str = "", report_id: str = "", identity: str = "",
@@ -3627,8 +3665,21 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
                         st.warning(SOURCE_RESPONSE_UNVERIFIED_MESSAGE)
                     elif source_text.strip():
                         st.text(source_text)
+                        excerpt = _verified_source_excerpt(source_text, document)
+                        if excerpt is None:
+                            st.caption(SOURCE_EXCERPT_UNAVAILABLE_MESSAGE)
+                        else:
+                            excerpt_start, excerpt_end, excerpt_text = excerpt
+                            st.caption(
+                                f"引用片段位置：字符区间 [{excerpt_start}, {excerpt_end})"
+                                f"（从 0 起、左闭右开），换算为可读第 {excerpt_start + 1}–{excerpt_end} 个字符"
+                            )
+                            st.caption("引用片段（纯文本）：")
+                            st.text(excerpt_text)
+                            st.caption(SOURCE_EXCERPT_VERIFIED_NOTE)
                     else:
                         st.text("未返回原文内容。")
+                        st.caption(SOURCE_EXCERPT_UNAVAILABLE_MESSAGE)
         else:
             if pending_here:
                 st.warning(SOURCE_READ_INVALIDATED_MESSAGE)
