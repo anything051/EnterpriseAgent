@@ -26,6 +26,7 @@ from enterprise_rag.apps.enterprise_agent.contracts import (
     inventory_status, sales_summary, warehouse_policy,
 )
 from enterprise_rag.apps.enterprise_agent.tools import content_digest
+from enterprise_rag.apps.enterprise_agent.ui import SOURCE_EXCERPT_VERIFIED_NOTE
 from enterprise_rag.core.citations import DocumentLocator, Evidence
 from enterprise_rag.core.documents import DocumentNotFound, IngestResult, SourceView
 
@@ -304,6 +305,77 @@ def _labels(app) -> list[str]:
     return [button.label for button in app.button]
 
 
+def _source_requests(harness: DemoHarness) -> list[dict]:
+    return [
+        entry for entry in harness.requests("GET")
+        if entry["path"].startswith("/agent/sources/")
+    ]
+
+
+def _section_blocks(app) -> list:
+    return [
+        block for block in app.container
+        if any(
+            caption.value.startswith("关联工具调用：")
+            or caption.value.startswith("未匹配到唯一工具调用：")
+            for caption in block.caption
+        )
+    ]
+
+
+def _call_entry_block(app):
+    blocks = [
+        block for block in app.container
+        if any(markdown.value.startswith("**第 ") for markdown in block.markdown)
+    ]
+    assert len(blocks) == 1, f"expected one selected call block, got {len(blocks)}"
+    return blocks[0]
+
+
+def _block_text(block) -> str:
+    chunks = []
+    for attribute in ("caption", "markdown", "text", "warning", "info", "error", "json"):
+        for element in getattr(block, attribute, []):
+            value = getattr(element, "value", None)
+            if value is None:
+                continue
+            if isinstance(value, (dict, list)):
+                value = json.dumps(value, ensure_ascii=False)
+            chunks.append(str(value))
+    return "\n".join(chunks)
+
+
+def _text_values(block) -> list[str]:
+    return [str(element.value) for element in block.text]
+
+
+def _policy_expander(app):
+    matches = [expander for expander in app.expander if expander.label == "仓库制度原文"]
+    assert len(matches) == 1, f"expected one policy expander, got {len(matches)}"
+    return matches[0]
+
+
+def _assert_policy_read_cleared(app) -> None:
+    call_block = _call_entry_block(app)
+    assert _text_values(call_block) == []
+    call_text = _block_text(call_block)
+    assert POLICY_SOURCE_TEXT not in call_text
+    assert "引用片段位置：字符区间" not in call_text
+    assert "引用片段（纯文本）：" not in call_text
+    assert SOURCE_EXCERPT_VERIFIED_NOTE not in call_text
+    expander = _policy_expander(app)
+    assert _text_values(expander) == []
+    expander_text = _block_text(expander)
+    assert "引用片段位置：字符区间" not in expander_text
+    assert "引用片段（纯文本）：" not in expander_text
+    assert SOURCE_EXCERPT_VERIFIED_NOTE not in expander_text
+    for section in _section_blocks(app):
+        section_text = _block_text(section)
+        assert "引用片段位置：字符区间" not in section_text
+        assert "引用片段（纯文本）：" not in section_text
+        assert SOURCE_EXCERPT_VERIFIED_NOTE not in section_text
+
+
 def test_seed_snapshot_reconciles_demo_numbers_read_only():
     rows = _snapshot_rows()
     assert len(rows) == 5
@@ -498,22 +570,100 @@ def test_apptest_demo_rehearsal_buttons_seed_values_and_blank_viewer(harness):
 
     _click(app, "定位对应调用", index=2)
     assert not app.exception and not app.error
-    assert next(box for box in app.selectbox if box.label == "查看单次调用依据").value == 2
+    call_box = next(box for box in app.selectbox if box.label == "查看单次调用依据")
+    assert call_box.value == 2
+    assert call_box.options == [
+        "第 1 条 · 销售汇总 · 成功",
+        "第 2 条 · 库存快照 · 成功",
+        "第 3 条 · 仓库制度 · 成功",
+    ]
+    sections = _section_blocks(app)
+    assert len(sections) == 3
+    assert "关联工具调用：第 3 条 · 仓库制度 · 成功" in _block_text(sections[2])
+    call_block = _call_entry_block(app)
+    call_text = _block_text(call_block)
+    assert "**第 3 条调用依据** · 仓库制度 · 成功" in call_text
+    assert "对应报告章节：第 3 节 · 仓库制度原文" in call_text
+    assert "对应依据：仓库制度原文" in call_text
+    assert "原文第 1–2 行" in call_text
     evidence_text = _all_text(app)
     assert "对应报告章节：第 3 节 · 仓库制度原文" in evidence_text
     assert "对应依据：仓库制度原文" in evidence_text
     assert "原文第 1–2 行" in evidence_text
-    _click(app, "读取完整原文单元")
+
+    expected_key_hash = sha256(
+        f"{first_thread}:{second_run}|{second_run}".encode()
+    ).hexdigest()[:16]
+    source_buttons = [
+        button for button in app.button if button.label == "读取完整原文单元"
+    ]
+    assert [button.key for button in source_buttons] == [
+        f"source-{expected_key_hash}-2",
+        f"source-{expected_key_hash}-call-3",
+    ]
+    call_read_buttons = [
+        button for button in call_block.button
+        if button.label == "读取完整原文单元"
+    ]
+    assert len(call_read_buttons) == 1
+    assert call_read_buttons[0].key == f"source-{expected_key_hash}-call-3"
+    assert call_read_buttons[0].key != source_buttons[0].key
+    assert _source_requests(harness) == []
+    assert harness.tools.policy_source_calls == []
+
+    call_read_buttons[0].click().run()
     assert not app.exception and not app.error
     assert POLICY_SOURCE_TEXT in _all_text(app)
     source_path = (
         f"/agent/sources/{harness.tools.source_id}/"
         f"{harness.tools.version_id}/{harness.tools.unit_id}"
     )
-    assert harness.requests("GET", source_path)[-1]["status"] == 200
+    source_gets = _source_requests(harness)
+    assert len(source_gets) == 1
+    assert source_gets[0]["path"] == source_path
+    assert source_gets[0]["status"] == 200
     assert harness.tools.policy_source_calls == [
         (harness.tools.source_id, harness.tools.version_id, harness.tools.unit_id)
     ]
+
+    assert POLICY_SOURCE_TEXT == POLICY_PASSAGE
+    call_block = _call_entry_block(app)
+    call_text = _block_text(call_block)
+    call_texts = _text_values(call_block)
+    assert call_texts == [POLICY_SOURCE_TEXT, POLICY_PASSAGE]
+    assert call_texts[0] == call_texts[1]
+    range_caption = (
+        f"引用片段位置：字符区间 [0, {len(POLICY_SOURCE_TEXT)})"
+        f"（从 0 起、左闭右开），换算为可读第 1–{len(POLICY_SOURCE_TEXT)} 个字符"
+    )
+    assert call_text.count(range_caption) == 1
+    assert call_text.count("引用片段（纯文本）：") == 1
+    assert call_text.count(SOURCE_EXCERPT_VERIFIED_NOTE) == 1
+    expander = _policy_expander(app)
+    assert _text_values(expander) == []
+    expander_text = _block_text(expander)
+    assert "引用片段位置：字符区间" not in expander_text
+    assert "引用片段（纯文本）：" not in expander_text
+    assert SOURCE_EXCERPT_VERIFIED_NOTE not in expander_text
+    for index, section in enumerate(_section_blocks(app)):
+        section_text = _block_text(section)
+        assert "引用片段位置：字符区间" not in section_text
+        assert "引用片段（纯文本）：" not in section_text
+        assert SOURCE_EXCERPT_VERIFIED_NOTE not in section_text
+        if index == 0:
+            assert _text_values(section) == [SALES_SECOND_TEXT]
+        elif index == 1:
+            assert _text_values(section) == [STOCK_C300_TEXT]
+        else:
+            assert _text_values(section) == [POLICY_PASSAGE]
+    for block in app.container:
+        if any(markdown.value.startswith("**第 ") for markdown in block.markdown):
+            continue
+        other_text = _block_text(block)
+        assert "引用片段位置：字符区间" not in other_text
+        assert "引用片段（纯文本）：" not in other_text
+        assert SOURCE_EXCERPT_VERIFIED_NOTE not in other_text
+
     _click(app, "定位对应章节")
     assert not app.exception and not app.error
     assert "▶ 当前定位章节" in [caption.value for caption in app.caption]
@@ -522,6 +672,13 @@ def test_apptest_demo_rehearsal_buttons_seed_values_and_blank_viewer(harness):
     ).proto.expanded is True
     assert _work_snapshot(harness) == baseline
     assert not harness.requests("GET", "/agent/memories")
+    source_gets = _source_requests(harness)
+    assert len(source_gets) == 1
+    assert source_gets[0]["path"] == source_path
+    assert harness.tools.policy_source_calls == [
+        (harness.tools.source_id, harness.tools.version_id, harness.tools.unit_id)
+    ]
+    _assert_policy_read_cleared(app)
 
     memory_before = _memory_api(harness, first_thread)
     _click(app, "加载记忆")
@@ -536,6 +693,13 @@ def test_apptest_demo_rehearsal_buttons_seed_values_and_blank_viewer(harness):
     assert "来源：会话结束摘要" in memory_text
     assert "汇总 2026-06-01 华东销售。" in memory_text
     assert _work_snapshot(harness) == baseline
+    source_gets = _source_requests(harness)
+    assert len(source_gets) == 1
+    assert source_gets[0]["path"] == source_path
+    assert harness.tools.policy_source_calls == [
+        (harness.tools.source_id, harness.tools.version_id, harness.tools.unit_id)
+    ]
+    _assert_policy_read_cleared(app)
 
     locate_buttons = [button for button in app.button if button.label == "定位来源运行"]
     assert len(locate_buttons) >= 4
