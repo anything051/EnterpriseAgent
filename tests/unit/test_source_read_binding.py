@@ -20,8 +20,14 @@ from test_workbench_evidence import (
 
 THREAD_ID = "thread-src"
 RUN_ID = "run-src"
-DOC_PATH_A = "/agent/sources/doc-source-a/doc-version-a/doc-unit-a"
-DOC_PATH_B = "/agent/sources/doc-source-a/doc-version-b/doc-unit-b"
+SOURCE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+VERSION_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+UNIT_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+SOURCE_ID_B = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+VERSION_ID_B = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+UNIT_ID_B = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+DOC_PATH_A = f"/agent/sources/{SOURCE_ID}/{VERSION_ID}/{UNIT_ID}"
+DOC_PATH_B = f"/agent/sources/{SOURCE_ID}/{VERSION_ID_B}/{UNIT_ID_B}"
 
 
 def _identity(token: str = ANALYST_TOKEN) -> str:
@@ -33,8 +39,8 @@ def _key_hash(scope: str, report_id: str) -> str:
 
 
 def _document_evidence(
-    *, source_id: str = "doc-source-a", version_id: str = "doc-version-a",
-    unit_id: str = "doc-unit-a", evidence_id: str = "ev-doc",
+    *, source_id: str = SOURCE_ID, version_id: str = VERSION_ID,
+    unit_id: str = UNIT_ID, evidence_id: str = "ev-doc",
     content_hash: str = "hash-a",
 ) -> dict:
     return {
@@ -77,12 +83,12 @@ def _report(document: dict | None = None, *, task_id: str = RUN_ID) -> dict:
 
 def _two_document_report(*, swap: bool = False) -> dict:
     doc_a = _document_evidence(
-        source_id="doc-source-a", version_id="doc-version-a",
-        unit_id="doc-unit-a", evidence_id="ev-doc-a", content_hash="hash-a",
+        source_id=SOURCE_ID, version_id=VERSION_ID,
+        unit_id=UNIT_ID, evidence_id="ev-doc-a", content_hash="hash-a",
     )
     doc_b = _document_evidence(
-        source_id="doc-source-b", version_id="doc-version-b",
-        unit_id="doc-unit-b", evidence_id="ev-doc-b", content_hash="hash-b",
+        source_id=SOURCE_ID_B, version_id=VERSION_ID_B,
+        unit_id=UNIT_ID_B, evidence_id="ev-doc-b", content_hash="hash-b",
     )
     sections = [
         {"title": "制度甲", "text": "制度甲正文", "evidence_id": "ev-doc-a"},
@@ -193,9 +199,9 @@ def test_source_read_binding_covers_identity_session_run_position_and_locator():
         {"scope": f"{THREAD_ID}:run-other"},
         {"report_id": "run-other"},
         {"key_prefix": "abc-1"},
-        {"source_id": "doc-source-b"},
-        {"version_id": "doc-version-b"},
-        {"unit_id": "doc-unit-b"},
+        {"source_id": SOURCE_ID_B},
+        {"version_id": VERSION_ID_B},
+        {"unit_id": UNIT_ID_B},
         {"item": _document_evidence(content_hash="hash-b")},
     ]
     for change in mutations:
@@ -210,7 +216,7 @@ def test_source_read_intent_stores_only_fingerprints():
     payload = _intent_payload(intent)
     serialized = str(payload)
     for forbidden in (
-        ANALYST_TOKEN, "doc-source-a", "doc-version-a", "doc-unit-a",
+        ANALYST_TOKEN, SOURCE_ID, VERSION_ID, UNIT_ID,
         "合成制度正文", "hash-a",
     ):
         assert forbidden not in serialized
@@ -223,8 +229,8 @@ def test_source_read_section_click_rejects_same_position_version_swap(monkeypatc
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[httpx.Response(200, json=_source_response(
-            "新版原文", source_id="doc-source-a",
-            version_id="doc-version-b", unit_id="doc-unit-b",
+            "新版原文", source_id=SOURCE_ID,
+            version_id=VERSION_ID_B, unit_id=UNIT_ID_B,
         ))],
     )
     app = _open_threaded(monkeypatch, fake)
@@ -232,7 +238,7 @@ def test_source_read_section_click_rejects_same_position_version_swap(monkeypatc
     assert len(_source_buttons(app)) == 2
 
     swapped = _report(_document_evidence(
-        version_id="doc-version-b", unit_id="doc-unit-b", content_hash="hash-b",
+        version_id=VERSION_ID_B, unit_id=UNIT_ID_B, content_hash="hash-b",
     ))
     fake.runs[THREAD_ID][0]["report"] = swapped
     _source_buttons(app)[0].click().run()
@@ -260,15 +266,15 @@ def test_source_read_call_click_rejects_same_position_version_swap(monkeypatch):
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[httpx.Response(200, json=_source_response(
-            "调用区新版原文", source_id="doc-source-a",
-            version_id="doc-version-b", unit_id="doc-unit-b",
+            "调用区新版原文", source_id=SOURCE_ID,
+            version_id=VERSION_ID_B, unit_id=UNIT_ID_B,
         ))],
     )
     app = _open_threaded(monkeypatch, fake)
     assert len(_source_buttons(app)) == 2
 
     fake.runs[THREAD_ID][0]["report"] = _report(_document_evidence(
-        version_id="doc-version-b", unit_id="doc-unit-b", content_hash="hash-b",
+        version_id=VERSION_ID_B, unit_id=UNIT_ID_B, content_hash="hash-b",
     ))
     _source_buttons(app)[1].click().run()
     assert not app.exception and not app.error
@@ -288,16 +294,16 @@ def test_source_read_duplicate_display_positions_are_isolated(monkeypatch):
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[
             httpx.Response(200, json=_source_response(
-                "章节原文", source_id="doc-source-a",
-                version_id="doc-version-a", unit_id="doc-unit-a",
+                "章节原文", source_id=SOURCE_ID,
+                version_id=VERSION_ID, unit_id=UNIT_ID,
             )),
             httpx.Response(200, json=_source_response(
-                "调用原文", source_id="doc-source-a",
-                version_id="doc-version-a", unit_id="doc-unit-a",
+                "调用原文", source_id=SOURCE_ID,
+                version_id=VERSION_ID, unit_id=UNIT_ID,
             )),
             httpx.Response(200, json=_source_response(
-                "章节再次原文", source_id="doc-source-a",
-                version_id="doc-version-a", unit_id="doc-unit-a",
+                "章节再次原文", source_id=SOURCE_ID,
+                version_id=VERSION_ID, unit_id=UNIT_ID,
             )),
         ],
     )
@@ -331,11 +337,11 @@ def test_source_read_duplicate_display_positions_are_isolated(monkeypatch):
 
 def test_source_read_duplicate_evidence_items_read_independently(monkeypatch):
     doc_a = _document_evidence(
-        version_id="doc-version-a", unit_id="doc-unit-a",
+        version_id=VERSION_ID, unit_id=UNIT_ID,
         evidence_id="ev-dup", content_hash="hash-a",
     )
     doc_b = _document_evidence(
-        version_id="doc-version-b", unit_id="doc-unit-b",
+        version_id=VERSION_ID_B, unit_id=UNIT_ID_B,
         evidence_id="ev-dup", content_hash="hash-b",
     )
     report = _base_report(
@@ -352,12 +358,12 @@ def test_source_read_duplicate_evidence_items_read_independently(monkeypatch):
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[
             httpx.Response(200, json=_source_response(
-                "重复项甲原文", source_id="doc-source-a",
-                version_id="doc-version-a", unit_id="doc-unit-a",
+                "重复项甲原文", source_id=SOURCE_ID,
+                version_id=VERSION_ID, unit_id=UNIT_ID,
             )),
             httpx.Response(200, json=_source_response(
-                "重复项乙原文", source_id="doc-source-a",
-                version_id="doc-version-b", unit_id="doc-unit-b",
+                "重复项乙原文", source_id=SOURCE_ID,
+                version_id=VERSION_ID_B, unit_id=UNIT_ID_B,
             )),
         ],
     )
@@ -398,7 +404,7 @@ def test_source_read_intent_invalidated_when_sections_reorder(monkeypatch):
     _source_buttons(app)[0].click().run()
     assert not app.exception and not app.error
     assert _source_gets(fake) == [
-        ("GET", "/agent/sources/doc-source-b/doc-version-b/doc-unit-b")
+        ("GET", f"/agent/sources/{SOURCE_ID_B}/{VERSION_ID_B}/{UNIT_ID_B}")
     ]
 
 
@@ -443,8 +449,8 @@ def test_source_read_intent_invalidated_when_locator_becomes_incomplete(monkeypa
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[httpx.Response(200, json=_source_response(
-            "恢复后原文", source_id="doc-source-a",
-            version_id="doc-version-a", unit_id="doc-unit-a",
+            "恢复后原文", source_id=SOURCE_ID,
+            version_id=VERSION_ID, unit_id=UNIT_ID,
         ))],
     )
     app = _open_threaded(monkeypatch, fake)

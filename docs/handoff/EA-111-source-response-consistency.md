@@ -1,5 +1,7 @@
 # EA-111 交接：制度原文响应一致性
 
+> 注：本文件记录 EA-111 原始交付。EA-111F 退修已取消非 UUID 字符串回退，并要求响应正文不可按严格 UTF-8 编码时保守拒绝；当前行为以 `docs/handoff/EA-111F-source-response-fixes.md` 与最新代码为准。
+
 - 任务卡：EA-111-source-response-consistency（依赖 EA-110-source-read-binding）
 - 分支：`sol/ea-111-source-response-consistency`
 - 基准（卡面 `base:`）：`5563782fb1f74048b28e615b706a93732d359d1c`

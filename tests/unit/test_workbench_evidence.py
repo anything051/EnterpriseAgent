@@ -27,10 +27,16 @@ HIDDEN_CONTENT = "do-not-display-document-content"
 HIDDEN_CONTENT_HASH = "f" * 64
 HIDDEN_QUERY_TOKEN = "hidden-query-token"
 _UNSET = object()
+DEMO_SOURCE_ID = "11111111-1111-4111-8111-111111111111"
+DEMO_VERSION_ID = "22222222-2222-4222-8222-222222222222"
+DEMO_UNIT_ID = "33333333-3333-4333-8333-333333333333"
+SHARED_SOURCE_ID = "44444444-4444-4444-8444-444444444444"
+SHARED_VERSION_ID = "55555555-5555-4555-8555-555555555555"
+SHARED_UNIT_ID = "66666666-6666-4666-8666-666666666666"
 
 
-def _source_response(source_text: str, *, source_id: str = "doc-source-demo",
-                     version_id: str = "doc-version-demo", unit_id: str = "doc-unit-demo") -> dict:
+def _source_response(source_text: str, *, source_id: str = DEMO_SOURCE_ID,
+                     version_id: str = DEMO_VERSION_ID, unit_id: str = DEMO_UNIT_ID) -> dict:
     return {
         "document_id": source_id,
         "version_id": version_id,
@@ -86,12 +92,12 @@ def _evidence() -> list[dict]:
             "evidence_id": "ev-policy",
             "snapshot": "demo-snapshot",
             "document": {
-                "source_id": "doc-source-demo",
+                "source_id": DEMO_SOURCE_ID,
                 "content": HIDDEN_CONTENT,
                 "content_hash": HIDDEN_CONTENT_HASH,
                 "locator": {
-                    "version_id": "doc-version-demo",
-                    "unit_id": "doc-unit-demo",
+                    "version_id": DEMO_VERSION_ID,
+                    "unit_id": DEMO_UNIT_ID,
                     "chunk_id": "doc-chunk-demo",
                     "start_line": 1,
                     "end_line": 2,
@@ -489,7 +495,7 @@ def test_apptest_evidence_whitelist_hides_unknown_and_sensitive_fields(monkeypat
         HIDDEN_CONTENT_HASH, HIDDEN_TOKEN_FIELD, HIDDEN_DIGEST_FIELD,
         HIDDEN_EXECUTION_KEY, HIDDEN_CALL_ID, HIDDEN_UNKNOWN_FIELD,
         HIDDEN_CONTENT, HIDDEN_QUERY_TOKEN, "ev-sales", "ev-stock", "ev-policy",
-        "doc-source-demo", "doc-version-demo", "doc-unit-demo", "doc-chunk-demo",
+        DEMO_SOURCE_ID, DEMO_VERSION_ID, DEMO_UNIT_ID, "doc-chunk-demo",
     ):
         assert hidden not in rendered
 
@@ -497,10 +503,10 @@ def test_apptest_evidence_whitelist_hides_unknown_and_sensitive_fields(monkeypat
     source_button.click().run()
     assert not app.exception
     assert not app.error
-    assert ("GET", "/agent/sources/doc-source-demo/doc-version-demo/doc-unit-demo") in fake.requests
+    assert ("GET", f"/agent/sources/{DEMO_SOURCE_ID}/{DEMO_VERSION_ID}/{DEMO_UNIT_ID}") in fake.requests
     rendered = _rendered_text(app)
     assert "合成制度原文" in rendered
-    for hidden in ("doc-source-demo", "doc-version-demo", "doc-unit-demo"):
+    for hidden in (DEMO_SOURCE_ID, DEMO_VERSION_ID, DEMO_UNIT_ID):
         assert hidden not in rendered
 
 
@@ -912,10 +918,10 @@ def test_apptest_multiple_document_references_source_controls_are_isolated(monke
         "evidence_id": "ev-shared-doc",
         "snapshot": "demo-snapshot",
         "document": {
-            "source_id": "doc-shared-source",
+            "source_id": SHARED_SOURCE_ID,
             "locator": {
-                "version_id": "doc-shared-version",
-                "unit_id": "doc-shared-unit",
+                "version_id": SHARED_VERSION_ID,
+                "unit_id": SHARED_UNIT_ID,
                 "start_line": 1,
                 "end_line": 2,
                 "heading_path": ["共享制度"],
@@ -935,19 +941,19 @@ def test_apptest_multiple_document_references_source_controls_are_isolated(monke
             {"tool": "warehouse_policy", "status": "ok", "code": "ok", "elapsed_ms": 1.0, "evidence_id": "ev-shared-doc"},
         ],
     )
-    source_path = "/agent/sources/doc-shared-source/doc-shared-version/doc-shared-unit"
+    source_path = f"/agent/sources/{SHARED_SOURCE_ID}/{SHARED_VERSION_ID}/{SHARED_UNIT_ID}"
     fake = FakeWorkbenchAPI(
         threads_enabled=False,
         next_report=report,
         source_outcomes=[
             httpx.Response(200, json=_source_response(
-                "第一次原文", source_id="doc-shared-source",
-                version_id="doc-shared-version", unit_id="doc-shared-unit",
+                "第一次原文", source_id=SHARED_SOURCE_ID,
+                version_id=SHARED_VERSION_ID, unit_id=SHARED_UNIT_ID,
             )),
             httpx.Response(403, json={}),
             httpx.Response(200, json=_source_response(
-                "第二次原文", source_id="doc-shared-source",
-                version_id="doc-shared-version", unit_id="doc-shared-unit",
+                "第二次原文", source_id=SHARED_SOURCE_ID,
+                version_id=SHARED_VERSION_ID, unit_id=SHARED_UNIT_ID,
             )),
         ],
     )
@@ -1002,7 +1008,7 @@ def test_apptest_multiple_document_references_source_controls_are_isolated(monke
     assert fake.requests.count(("GET", source_path)) == 3
     rendered = _rendered_text(app)
     assert "第二次原文" not in rendered
-    for hidden in ("doc-shared-source", "doc-shared-version", "doc-shared-unit", "ev-shared-doc"):
+    for hidden in (SHARED_SOURCE_ID, SHARED_VERSION_ID, SHARED_UNIT_ID, "ev-shared-doc"):
         assert hidden not in rendered
 
 

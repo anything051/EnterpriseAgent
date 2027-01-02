@@ -1144,7 +1144,7 @@ def test_demo_describes_source_read_binding():
 
 def test_demo_describes_source_response_consistency():
     demo = _read(DEMO)
-    section = _section(demo, "原文响应一致性核对（EA-111）")
+    section = _section(demo, "原文响应一致性核对（EA-111 / EA-111F）")
     ui = _read(UI)
 
     assert "document_id" in section
@@ -1153,11 +1153,17 @@ def test_demo_describes_source_response_consistency():
     assert "SourceView.text_sha256" in section
     assert "完整单元文本口径" in section
     assert "不使用检索片段 `content_hash` 代替完整单元摘要" in section
+    assert "三项定位均须可解析为 UUID 并按 UUID 值相等" in section
+    assert "保留合法大小写表示" in section
+    assert "同值非法字符串同样拒绝" in section
     assert "中文多行原文" in section
-    assert "缺少关键字段、字段类型异常、三项定位任一不一致、摘要不符或正文变动" in section
+    assert "缺少关键字段、字段类型异常、三项定位任一不一致、定位非 UUID 或同值非法字符串、摘要不符或正文变动" in section
     assert "不显示原文或任何内部值" in section
     assert "无法核对，未显示原文" in section
     assert "不回退到旧内容、不重试、不新增请求" in section
+    assert "孤立代理码位" in section
+    assert "无法按严格 UTF-8 编码" in section
+    assert "不做字符替换、不泄漏原文或堆栈、不重试" in section
     assert "章节区、调用区与重复展示位置各自独立核对" in section
     assert "失效点击仍为 0 次原文 GET" in section
     assert "显式点击恰好 1 次" in section
@@ -1167,9 +1173,12 @@ def test_demo_describes_source_response_consistency():
     assert "不是来源真实性验证" in section
     assert "未改后端、权限或共享契约" in section
     assert "tests/unit/test_source_response_consistency.py" in section
+    assert "真实 `SourceView` 构造与 JSON 序列化成功响应" in section
+    assert "不同合法 UUID 错配与同值非法字符串反例" in section
     assert (ROOT / "tests/unit/test_source_response_consistency.py").exists()
     assert "不代表真实浏览器、真实模型、真实服务或真实网络" in section
     assert "未运行公开集或 holdout" in section
     assert "_verified_source_text" in ui
     assert "SOURCE_RESPONSE_UNVERIFIED_MESSAGE" in ui
     assert "text_hash" in ui
+    assert "UnicodeEncodeError" in ui

@@ -3514,7 +3514,7 @@ def _same_source_locator_id(expected: str, actual: str) -> bool:
     try:
         return UUID(expected) == UUID(actual)
     except (ValueError, AttributeError, TypeError):
-        return expected == actual
+        return False
 
 
 def _verified_source_text(reply, *, source_id: str, version_id: str, unit_id: str) -> str | None:
@@ -3539,7 +3539,11 @@ def _verified_source_text(reply, *, source_id: str, version_id: str, unit_id: st
         and _same_source_locator_id(unit_id, returned_unit_id)
     ):
         return None
-    if text_sha256 != text_hash(source_text):
+    try:
+        computed_digest = text_hash(source_text)
+    except UnicodeEncodeError:
+        return None
+    if text_sha256 != computed_digest:
         return None
     return source_text
 
