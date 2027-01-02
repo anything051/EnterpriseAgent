@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -497,6 +498,21 @@ def _assert_no_task_writes(fake: ScenarioAPI) -> None:
     assert not any(path.endswith("/resume") for _method, path in fake.requests)
 
 
+def _expected_read_window() -> list[tuple[str, str]]:
+    return [
+        ("GET", "/agent/session"),
+        ("GET", "/agent/threads"),
+        ("GET", "/agent/threads/thread-a/runs"),
+    ]
+
+
+def _assert_single_read_window(fake: ScenarioAPI, before: int) -> None:
+    window = fake.requests[before:]
+    assert window == _expected_read_window()
+    for method, path in _expected_read_window():
+        assert window.count((method, path)) == 1
+
+
 def test_apptest_same_thread_two_rounds_evidence_switch_and_demo_flow(monkeypatch):
     def memory_for(role: str, params: dict):
         if role != "analyst" or params.get("thread_id") != "thread-a":
@@ -597,12 +613,20 @@ def test_apptest_same_thread_two_rounds_evidence_switch_and_demo_flow(monkeypatc
     assert "原文第 1–2 行" in _all_text(app)
     assert "读取完整原文单元" in [button.label for button in app.button]
 
+    before_call_locate = len(fake.requests)
     _click(app, "定位对应调用", 1)
     assert not app.exception
     assert not app.error
+    _assert_single_read_window(fake, before_call_locate)
+    assert fake.memory_requests == []
     assert next(box for box in app.selectbox if box.label == "查看单次调用依据").value == 1
     assert "对应报告章节：第 2 节 · 库存快照" in _all_text(app)
+    before_section_locate = len(fake.requests)
     _click(app, "定位对应章节")
+    assert not app.exception
+    assert not app.error
+    _assert_single_read_window(fake, before_section_locate)
+    assert fake.memory_requests == []
     assert "▶ 当前定位章节" in [caption.value for caption in app.caption]
     stock_expander = next(expander for expander in app.expander if expander.label == "库存 HTTP API")
     assert stock_expander.proto.expanded is True
@@ -654,10 +678,22 @@ def test_apptest_same_thread_two_rounds_evidence_switch_and_demo_flow(monkeypatc
         for method, path in fake.requests
     )
     _assert_no_task_writes(fake)
-    assert len(fake.requests) == 54
-    assert fake.requests.count(("GET", "/agent/session")) == 17
-    assert fake.requests.count(("GET", "/agent/threads")) == 17
-    assert fake.requests.count(("GET", "/agent/threads/thread-a/runs")) == 17
+    expected_requests = Counter({
+        ("GET", "/agent/session"): 15,
+        ("GET", "/agent/threads"): 15,
+        ("GET", "/agent/threads/thread-a/runs"): 15,
+        ("GET", "/agent/memories"): 1,
+        ("PUT", f"/agent/threads/thread-a/runs/{first['run_id']}"): 1,
+        ("PUT", f"/agent/threads/thread-a/runs/{second['run_id']}"): 1,
+    })
+    assert Counter(fake.requests) == expected_requests
+    assert len(fake.requests) == 48
+    assert len(fake.requests) == sum(expected_requests.values())
+    assert fake.requests.count(("GET", "/agent/session")) == 15
+    assert fake.requests.count(("GET", "/agent/threads")) == 15
+    assert fake.requests.count(("GET", "/agent/threads/thread-a/runs")) == 15
+    assert fake.requests.count(("GET", "/agent/memories")) == 1
+    assert sum(1 for method, _path in fake.requests if method == "PUT") == 2
 
 
 def test_apptest_permission_denied_does_not_leak_prior_data(monkeypatch):
