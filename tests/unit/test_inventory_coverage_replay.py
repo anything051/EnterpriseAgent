@@ -121,6 +121,13 @@ def _report_key_hash(thread_id: str, run_id: str) -> str:
     return sha256(f"{thread_id}:{run_id}|{run_id}".encode("utf-8")).hexdigest()[:16]
 
 
+def _assert_single_read_window(harness, before_http: int, thread_id: str) -> None:
+    requests = _window_requests(harness, before_http)
+    assert requests == _expected_window(thread_id)
+    for method, path in _expected_window(thread_id):
+        assert requests.count((method, path)) == 1
+
+
 def _seed_inventory(sku: str) -> dict:
     """Derive expected thresholds independently from the fixed seed file."""
     item = _inventory_items()[sku]
@@ -804,7 +811,7 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     before_http = len(harness.http_log)
     _select_index(app, "会话记录", b200_source_position - 1)
     assert not app.exception and not app.error
-    assert _window_requests(harness, before_http) == _expected_window(thread_id)
+    _assert_single_read_window(harness, before_http, thread_id)
     selected_b200 = _current_run_value(app)
     assert selected_b200
     assert len(harness.requests("GET", "/agent/memories")) == 1
@@ -849,7 +856,7 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     before_http = len(harness.http_log)
     _click(app, "定位对应调用", index=1)
     assert not app.exception and not app.error
-    assert _window_requests(harness, before_http) == _expected_window(thread_id) * 2
+    _assert_single_read_window(harness, before_http, thread_id)
     assert len(harness.requests("GET", "/agent/memories")) == 1
     call_box = next(box for box in app.selectbox if box.label == "查看单次调用依据")
     assert call_box.value == 1
@@ -944,7 +951,7 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     before_http = len(harness.http_log)
     _click(app, "定位对应章节")
     assert not app.exception and not app.error
-    assert _window_requests(harness, before_http) == _expected_window(thread_id) * 2
+    _assert_single_read_window(harness, before_http, thread_id)
     assert len(harness.requests("GET", "/agent/memories")) == 1
     assert [str(caption.value) for caption in app.caption].count("▶ 当前定位章节") == 1
     focused_sections = _section_blocks(app)
@@ -1084,7 +1091,7 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     before_http = len(harness.http_log)
     _click_card_locate(app, a100_partial_card)
     assert not app.exception and not app.error
-    assert _window_requests(harness, before_http) == _expected_window(thread_id)
+    _assert_single_read_window(harness, before_http, thread_id)
     assert len(harness.requests("GET", "/agent/memories")) == 1
     assert _current_run_value(app) == run_a100_partial
     assert _work_snapshot(harness) == baseline
@@ -1203,12 +1210,12 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     )
     assert len(harness.requests("GET", "/agent/memories")) == 1
     phase_requests = _window_requests(harness, phase_start)
-    expected_window_requests = _expected_window(thread_id) * 6
-    assert len(phase_requests) == len(expected_window_requests) == 18
+    expected_window_requests = _expected_window(thread_id) * 4
+    assert len(phase_requests) == len(expected_window_requests) == 12
     assert sorted(phase_requests) == sorted(expected_window_requests)
     for method, path in _expected_window(thread_id):
-        assert phase_requests.count((method, path)) == 6
-    assert len(phase_entries) == 18
+        assert phase_requests.count((method, path)) == 4
+    assert len(phase_entries) == 12
     assert _work_snapshot(harness) == baseline
     assert len(harness.requests("PUT")) == 4
     assert not harness.requests("POST", "/agent/tasks")

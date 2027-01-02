@@ -214,6 +214,7 @@ SALES_COMPARISON_SELECTION_KEY = f"{SALES_COMPARISON_PREFIX}other"
 SALES_COMPARISON_SCOPE_KEY = f"{SALES_COMPARISON_PREFIX}scope"
 SALES_SOURCE_NAV_PREFIX = "sales-source-nav-"
 SALES_SOURCE_NAV_KEY = f"{SALES_SOURCE_NAV_PREFIX}pending"
+EVIDENCE_NAV_PREFIX = "evidence-nav-"
 SALES_SOURCE_NAV_INVALID_WARNING = (
     "销售依据来源无法重新核实或已移出加载窗口；未自动切换到其他记录，"
     "已清除旧依据定位与比较选择，也未重算或提交。"
@@ -2779,7 +2780,10 @@ def _consume_sales_source_navigation(
     if cross_report:
         _clear_evidence_state()
     else:
-        _clear_state_with_prefixes("source-", "trace-call-", "section-focus-", "trace-nav-")
+        _clear_state_with_prefixes(
+            "source-", "trace-call-", "section-focus-", "trace-nav-",
+            EVIDENCE_NAV_PREFIX,
+        )
     st.session_state[run_key] = target_run_id
     report = target_run.get("report")
     report_id = report.get("task_id") if isinstance(report, dict) else None
@@ -3110,6 +3114,277 @@ def _queue_retry_navigation(
     }
 
 
+def _evidence_fingerprint(value) -> str:
+    if not isinstance(value, dict):
+        return ""
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return ""
+    return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _evidence_navigation_intent(
+    direction: str, key_hash: str, link: dict, *,
+    scope: str, report_id: str, identity: str,
+    thread: str | None, run_id: str | None,
+    audit, evidence, sections, evidence_index: dict | None = None,
+    call_index: int | None = None, section_index: int | None = None,
+) -> dict | None:
+    if not isinstance(link, dict) or not link.get("matched"):
+        return None
+    steps = _as_list(audit)
+    section_list = _as_list(sections)
+    index = evidence_index if isinstance(evidence_index, dict) else _index_evidence(evidence)
+    if direction == "to_section":
+        if (
+            isinstance(call_index, bool) or not isinstance(call_index, int)
+            or call_index < 0 or call_index >= len(steps)
+        ):
+            return None
+        target_section_index = link.get("section_index")
+        if (
+            isinstance(target_section_index, bool)
+            or not isinstance(target_section_index, int)
+            or target_section_index < 0
+            or target_section_index >= len(section_list)
+        ):
+            return None
+        step = steps[call_index]
+        section = section_list[target_section_index]
+        if not isinstance(step, dict) or not isinstance(section, dict):
+            return None
+        evidence_id = step.get("evidence_id")
+        if not _nonempty_str(evidence_id):
+            return None
+        items = index.get(evidence_id) or []
+        if len(items) != 1:
+            return None
+        return {
+            "direction": "to_section",
+            "key_hash": key_hash,
+            "scope": scope,
+            "report_id": report_id,
+            "identity": identity,
+            "thread": thread,
+            "run_id": run_id,
+            "source_call_index": call_index,
+            "target_section_index": target_section_index,
+            "evidence_id": evidence_id,
+            "call_fingerprint": _evidence_fingerprint(step),
+            "section_fingerprint": _evidence_fingerprint(section),
+            "evidence_fingerprint": _evidence_fingerprint(items[0]),
+        }
+    if direction == "to_call":
+        if (
+            isinstance(section_index, bool) or not isinstance(section_index, int)
+            or section_index < 0 or section_index >= len(section_list)
+        ):
+            return None
+        target_call_index = link.get("call_index")
+        if (
+            isinstance(target_call_index, bool)
+            or not isinstance(target_call_index, int)
+            or target_call_index < 0
+            or target_call_index >= len(steps)
+        ):
+            return None
+        section = section_list[section_index]
+        step = steps[target_call_index]
+        if not isinstance(section, dict) or not isinstance(step, dict):
+            return None
+        evidence_id = section.get("evidence_id")
+        if not _nonempty_str(evidence_id):
+            return None
+        items = index.get(evidence_id) or []
+        if len(items) != 1:
+            return None
+        return {
+            "direction": "to_call",
+            "key_hash": key_hash,
+            "scope": scope,
+            "report_id": report_id,
+            "identity": identity,
+            "thread": thread,
+            "run_id": run_id,
+            "source_section_index": section_index,
+            "target_call_index": target_call_index,
+            "evidence_id": evidence_id,
+            "call_fingerprint": _evidence_fingerprint(step),
+            "section_fingerprint": _evidence_fingerprint(section),
+            "evidence_fingerprint": _evidence_fingerprint(items[0]),
+        }
+    return None
+
+
+def _queue_evidence_navigation(intent) -> None:
+    if not isinstance(intent, dict):
+        return
+    key_hash = intent.get("key_hash")
+    if not _nonempty_str(key_hash):
+        return
+    st.session_state[f"{EVIDENCE_NAV_PREFIX}{key_hash}"] = dict(intent)
+
+
+def _resolve_evidence_navigation(
+    intent, *, key_hash: str, scope: str, report_id: str,
+    identity: str, thread: str | None, run_id: str | None,
+    audit, evidence, sections,
+) -> tuple[int | None, int | None] | None:
+    if not isinstance(intent, dict):
+        return None
+    if (
+        intent.get("key_hash") != key_hash
+        or intent.get("scope") != scope
+        or intent.get("report_id") != report_id
+        or intent.get("identity") != identity
+        or intent.get("thread") != thread
+        or intent.get("run_id") != run_id
+    ):
+        return None
+    direction = intent.get("direction")
+    if direction not in {"to_section", "to_call"}:
+        return None
+    if not (
+        isinstance(audit, list)
+        and isinstance(evidence, list)
+        and isinstance(sections, list)
+    ):
+        return None
+    evidence_id = intent.get("evidence_id")
+    if not _nonempty_str(evidence_id):
+        return None
+    items = _index_evidence(evidence).get(evidence_id) or []
+    if len(items) != 1:
+        return None
+    if _evidence_fingerprint(items[0]) != intent.get("evidence_fingerprint"):
+        return None
+    links = evidence_links(audit, evidence, sections)
+    call_links = links.get("calls")
+    section_links = links.get("sections")
+    if not (isinstance(call_links, list) and isinstance(section_links, list)):
+        return None
+    if direction == "to_section":
+        source_call_index = intent.get("source_call_index")
+        target_section_index = intent.get("target_section_index")
+        if (
+            isinstance(source_call_index, bool) or not isinstance(source_call_index, int)
+            or source_call_index < 0 or source_call_index >= len(audit)
+            or source_call_index >= len(call_links)
+            or isinstance(target_section_index, bool)
+            or not isinstance(target_section_index, int)
+            or target_section_index < 0 or target_section_index >= len(sections)
+            or target_section_index >= len(section_links)
+        ):
+            return None
+        step = audit[source_call_index]
+        section = sections[target_section_index]
+        if not isinstance(step, dict) or not isinstance(section, dict):
+            return None
+        if _evidence_fingerprint(step) != intent.get("call_fingerprint"):
+            return None
+        if _evidence_fingerprint(section) != intent.get("section_fingerprint"):
+            return None
+        call_link = call_links[source_call_index]
+        section_link = section_links[target_section_index]
+        if (
+            not isinstance(call_link, dict) or not call_link.get("matched")
+            or not isinstance(section_link, dict) or not section_link.get("matched")
+            or call_link.get("section_index") != target_section_index
+            or section_link.get("call_index") != source_call_index
+            or step.get("evidence_id") != evidence_id
+            or section.get("evidence_id") != evidence_id
+        ):
+            return None
+        return source_call_index, call_link.get("section_index")
+    source_section_index = intent.get("source_section_index")
+    target_call_index = intent.get("target_call_index")
+    if (
+        isinstance(source_section_index, bool) or not isinstance(source_section_index, int)
+        or source_section_index < 0 or source_section_index >= len(sections)
+        or source_section_index >= len(section_links)
+        or isinstance(target_call_index, bool) or not isinstance(target_call_index, int)
+        or target_call_index < 0 or target_call_index >= len(audit)
+        or target_call_index >= len(call_links)
+    ):
+        return None
+    section = sections[source_section_index]
+    step = audit[target_call_index]
+    if not isinstance(section, dict) or not isinstance(step, dict):
+        return None
+    if _evidence_fingerprint(section) != intent.get("section_fingerprint"):
+        return None
+    if _evidence_fingerprint(step) != intent.get("call_fingerprint"):
+        return None
+    section_link = section_links[source_section_index]
+    call_link = call_links[target_call_index]
+    if (
+        not isinstance(section_link, dict) or not section_link.get("matched")
+        or not isinstance(call_link, dict) or not call_link.get("matched")
+        or section_link.get("call_index") != target_call_index
+        or call_link.get("section_index") != source_section_index
+        or section.get("evidence_id") != evidence_id
+        or step.get("evidence_id") != evidence_id
+    ):
+        return None
+    return section_link.get("call_index"), None
+
+
+def _consume_evidence_navigation(
+    key_hash: str, audit, evidence, sections, *,
+    scope: str | None, report_id: str | None,
+    identity: str, thread: str | None, run_id: str | None,
+) -> None:
+    intent = st.session_state.pop(f"{EVIDENCE_NAV_PREFIX}{key_hash}", None)
+    if intent is None:
+        return
+    focus_key = f"section-focus-{key_hash}"
+    selected_key = f"trace-call-{key_hash}"
+    resolved = _resolve_evidence_navigation(
+        intent,
+        key_hash=key_hash,
+        scope=scope or "",
+        report_id=report_id or "",
+        identity=identity,
+        thread=thread,
+        run_id=run_id,
+        audit=audit,
+        evidence=evidence,
+        sections=sections,
+    )
+    if resolved is None:
+        st.session_state.pop(focus_key, None)
+        return
+    trace_call_index, section_focus_index = resolved
+    if trace_call_index is not None and section_focus_index is not None:
+        if selected_key not in st.session_state:
+            st.session_state.pop(focus_key, None)
+            return
+        selected = st.session_state.get(selected_key)
+        if (
+            isinstance(selected, bool) or not isinstance(selected, int)
+            or selected != trace_call_index
+        ):
+            st.session_state.pop(focus_key, None)
+            return
+        st.session_state[focus_key] = section_focus_index
+        return
+    if trace_call_index is not None:
+        st.session_state[selected_key] = trace_call_index
+        st.session_state.pop(focus_key, None)
+
+
+def _clear_other_evidence_navigation(key_hash: str) -> None:
+    current = f"{EVIDENCE_NAV_PREFIX}{key_hash}"
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith(EVIDENCE_NAV_PREFIX) and key != current:
+            st.session_state.pop(key, None)
+
+
+def _clear_evidence_navigation_state() -> None:
+    _clear_state_with_prefixes(EVIDENCE_NAV_PREFIX)
+
+
 def tool_trace_rows(audit: list[dict], evidence: list[dict] | None = None,
                     sections: list[dict] | None = None) -> list[dict]:
     steps = _as_list(audit)
@@ -3285,7 +3560,9 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
 
 def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
                     sections: list[dict] | None = None, scope: str | None = None,
-                    report_id: str | None = None, missing_tools=None) -> None:
+                    report_id: str | None = None, missing_tools=None, *,
+                    identity: str = "", thread: str | None = None,
+                    run_id: str | None = None) -> None:
     st.subheader("工具调用链")
     if not isinstance(audit, list):
         st.caption("未提供工具调用记录。")
@@ -3372,9 +3649,19 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
         if selected_link and selected_link["matched"]:
             section_index = selected_link["section_index"]
             st.caption(f"对应报告章节：第 {section_index + 1} 节 · {selected_link['section_title']}")
-            if st.button("定位对应章节", key=f"jump-section-{key_hash}-{selected['order']}"):
-                st.session_state[f"section-focus-{key_hash}"] = section_index
-                st.rerun()
+            jump_intent = _evidence_navigation_intent(
+                "to_section", key_hash, selected_link,
+                scope=scope or "", report_id=report_id or "",
+                identity=identity, thread=thread, run_id=run_id,
+                audit=audit, evidence=evidence, sections=sections,
+                call_index=selected_index,
+            )
+            st.button(
+                "定位对应章节",
+                key=f"jump-section-{key_hash}-{selected['order']}",
+                on_click=_queue_evidence_navigation,
+                args=(jump_intent,),
+            )
         elif selected_link:
             if selected_link["reason"] == "not_ok":
                 if selected["status"] in {"失败", "已拒绝"}:
@@ -3401,7 +3688,9 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
 
 
 def _show_sections(token: str, sections, evidence, key_hash: str, audit=None,
-                   missing_tools=None) -> None:
+                   missing_tools=None, *, scope: str | None = None,
+                   report_id: str | None = None, identity: str = "",
+                   thread: str | None = None, run_id: str | None = None) -> None:
     if not isinstance(sections, list):
         st.caption("报告章节未知。")
         return
@@ -3453,10 +3742,19 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None,
                 continue
             if link.get("matched"):
                 st.caption(f"关联工具调用：第 {link['call_order']} 条 · {link['tool']} · 成功")
-                if st.button("定位对应调用", key=f"jump-call-{key_hash}-{index}"):
-                    st.session_state[f"trace-call-{key_hash}"] = link["call_index"]
-                    st.session_state.pop(f"section-focus-{key_hash}", None)
-                    st.rerun()
+                jump_intent = _evidence_navigation_intent(
+                    "to_call", key_hash, link,
+                    scope=scope or "", report_id=report_id or "",
+                    identity=identity, thread=thread, run_id=run_id,
+                    audit=audit, evidence=evidence, sections=sections,
+                    evidence_index=evidence_index, section_index=index,
+                )
+                st.button(
+                    "定位对应调用",
+                    key=f"jump-call-{key_hash}-{index}",
+                    on_click=_queue_evidence_navigation,
+                    args=(jump_intent,),
+                )
             else:
                 st.caption(f"未匹配到唯一工具调用：{link.get('reason_text', '无法确认')}")
                 st.caption(f"采纳判定：未能确认采纳（{link.get('reason_text', '无法确认')}）")
@@ -3545,7 +3843,8 @@ def _clear_sales_comparison_state() -> None:
 
 def _clear_evidence_state() -> None:
     _clear_state_with_prefixes(
-        "source-", "trace-call-", "section-focus-", "trace-nav-", SALES_SOURCE_NAV_PREFIX,
+        "source-", "trace-call-", "section-focus-", "trace-nav-",
+        EVIDENCE_NAV_PREFIX, SALES_SOURCE_NAV_PREFIX,
     )
     _clear_sales_comparison_state()
 
@@ -3564,7 +3863,7 @@ def _clear_identity_state() -> None:
         st.session_state.pop(key, None)
     _clear_state_with_prefixes(
         "enterprise_run-", HISTORY_EVICTED_PREFIX, "source-", "trace-call-", "section-focus-",
-        "trace-nav-",
+        "trace-nav-", EVIDENCE_NAV_PREFIX,
         SALES_COMPARISON_PREFIX,
     )
 
@@ -3576,7 +3875,7 @@ def _clear_thread_state(keep: str | None = None) -> None:
         _clear_pending_submit()
     _clear_state_with_prefixes(
         "enterprise_run-", HISTORY_EVICTED_PREFIX, "source-", "trace-call-", "section-focus-",
-        "trace-nav-",
+        "trace-nav-", EVIDENCE_NAV_PREFIX,
         SALES_COMPARISON_PREFIX,
     )
 
@@ -3815,7 +4114,8 @@ def _clear_retry_navigation_state() -> None:
 
 def show_report(token: str, result: dict, scope: str | None = None,
                 task: dict | None = None, role: str = "",
-                runs: list[dict] | None = None, run_id: str | None = None) -> None:
+                runs: list[dict] | None = None, run_id: str | None = None,
+                identity: str | None = None, thread: str | None = None) -> None:
     st.subheader("业务报告")
     report = result if isinstance(result, dict) else {}
     status = str(report.get("status") or "")
@@ -3838,10 +4138,22 @@ def show_report(token: str, result: dict, scope: str | None = None,
     task_id = report.get("task_id")
     report_id = str(task_id) if task_id else ""
     key_hash = sha256(f"{scope or ''}|{report_id}".encode()).hexdigest()[:16]
+    resolved_identity = (
+        identity if isinstance(identity, str) and identity
+        else (sha256(token.encode()).hexdigest() if isinstance(token, str) else "")
+    )
+    if thread is None and isinstance(scope, str) and scope != "single" and ":" in scope:
+        thread = scope.split(":", 1)[0]
     _clear_other_retry_navigation(key_hash)
+    _clear_other_evidence_navigation(key_hash)
     _consume_retry_navigation(
         key_hash, report.get("audit"), report.get("evidence"), report.get("sections"),
         scope=scope, report_id=report_id,
+    )
+    _consume_evidence_navigation(
+        key_hash, report.get("audit"), report.get("evidence"), report.get("sections"),
+        scope=scope, report_id=report_id, identity=resolved_identity,
+        thread=thread, run_id=run_id,
     )
     _sync_evidence_focus(
         key_hash, report.get("audit"), report.get("evidence"), report.get("sections")
@@ -3849,10 +4161,13 @@ def show_report(token: str, result: dict, scope: str | None = None,
     _show_sections(
         token, report.get("sections"), report.get("evidence"), key_hash,
         audit=report.get("audit"), missing_tools=report.get("missing_tools"),
+        scope=scope, report_id=report_id, identity=resolved_identity,
+        thread=thread, run_id=run_id,
     )
     show_tool_trace(
         token, report.get("audit"), report.get("evidence"), report.get("sections"),
         scope=scope, report_id=report_id, missing_tools=report.get("missing_tools"),
+        identity=resolved_identity, thread=thread, run_id=run_id,
     )
     _show_execution_record(report)
 
@@ -4647,6 +4962,7 @@ def show_thread_runs(
     show_report(
         token, chosen_run["report"], scope=f"{thread_id}:{chosen}",
         task=chosen_run.get("task"), role=role, runs=runs, run_id=chosen,
+        identity=identity, thread=thread_id,
     )
     if role == "analyst" and identity:
         show_sales_comparison(identity, thread_id, chosen, runs)
@@ -4791,7 +5107,7 @@ def _render_workbench() -> None:
                     st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
             elif result := st.session_state.get("enterprise_report"):
                 st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
-                show_report(token, result, scope="single")
+                show_report(token, result, scope="single", identity=identity)
             else:
                 st.session_state.pop(MEMORY_PENDING_RUN_KEY, None)
                 st.info("提交任务后查看报告、引用与工具调用记录。")
@@ -4805,6 +5121,7 @@ def main() -> None:
         _render_workbench()
     finally:
         _clear_retry_navigation_state()
+        _clear_evidence_navigation_state()
 
 
 if __name__ == "__main__":

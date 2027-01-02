@@ -1096,8 +1096,16 @@ def test_demo_describes_threshold_evidence_replay():
     assert "旧 B200 的章节焦点、调用选择、库存依据与低于安全库存归纳都不残留在当前报告" in section
     assert "两次 `inventory_timeout` 失败审计" in section
     assert "共 4 条审计记录、成功 2、拒绝 0、失败 2、其中已确认复用 0 条" in section
+    assert "4 遍渲染 × 3 条只读 GET" in section
+    assert "= 12 条 GET" in section
+    assert "逐步为 3/3/3/3" in section
     assert "6 遍渲染 × 3 条只读 GET" in section
     assert "= 18 条 GET" in section
+    assert "EA-108 旧版分母为 6 遍渲染 × 3 条只读 GET = 18 条 GET" in section
+    assert "一次性回调意图" in section
+    assert "不直接沿用旧索引" in section
+    assert "意图只消费一次，不保存原始报告、凭据或问题" in section
+    assert "换版失效、切换与同 ID 跨报告反例" in section
     assert "全程仅首次显式“加载记忆”1 次" in section
     assert "无 PUT/POST、无恢复或业务写入" in section
     assert "测试直读取证直连进程内客户端，不计入界面请求日志" in section
