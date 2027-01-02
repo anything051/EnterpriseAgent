@@ -7,7 +7,7 @@ import json
 import math
 import os
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from dotenv import load_dotenv
 import httpx
@@ -20,6 +20,7 @@ from enterprise_rag.apps.enterprise_agent.contracts import (
     sales_summary,
 )
 from enterprise_rag.apps.enterprise_agent.tools import content_digest
+from enterprise_rag.core.documents import text_hash
 
 load_dotenv()
 API = os.environ.get("ENTERPRISE_AGENT_API_URL", "http://127.0.0.1:8002").rstrip("/")
@@ -219,6 +220,7 @@ SOURCE_READ_PREFIX = "source-read-"
 SOURCE_READ_INVALIDATED_MESSAGE = (
     "原文定位或页面状态已变化，未读取原文；请重新确认当前项后再点击“读取完整原文单元”。"
 )
+SOURCE_RESPONSE_UNVERIFIED_MESSAGE = "原文响应与请求定位或摘要不一致，无法核对，未显示原文。"
 SALES_SOURCE_NAV_INVALID_WARNING = (
     "销售依据来源无法重新核实或已移出加载窗口；未自动切换到其他记录，"
     "已清除旧依据定位与比较选择，也未重算或提交。"
@@ -3506,6 +3508,42 @@ def _clear_source_read_state() -> None:
     _clear_state_with_prefixes(SOURCE_READ_PREFIX)
 
 
+def _same_source_locator_id(expected: str, actual: str) -> bool:
+    if not (_nonempty_str(expected) and _nonempty_str(actual)):
+        return False
+    try:
+        return UUID(expected) == UUID(actual)
+    except (ValueError, AttributeError, TypeError):
+        return expected == actual
+
+
+def _verified_source_text(reply, *, source_id: str, version_id: str, unit_id: str) -> str | None:
+    if not isinstance(reply, dict):
+        return None
+    document_id = reply.get("document_id")
+    returned_version_id = reply.get("version_id")
+    returned_unit_id = reply.get("unit_id")
+    source_text = reply.get("source_text")
+    text_sha256 = reply.get("text_sha256")
+    if not (
+        isinstance(document_id, str)
+        and isinstance(returned_version_id, str)
+        and isinstance(returned_unit_id, str)
+        and isinstance(source_text, str)
+        and isinstance(text_sha256, str)
+    ):
+        return None
+    if not (
+        _same_source_locator_id(source_id, document_id)
+        and _same_source_locator_id(version_id, returned_version_id)
+        and _same_source_locator_id(unit_id, returned_unit_id)
+    ):
+        return None
+    if text_sha256 != text_hash(source_text):
+        return None
+    return source_text
+
+
 def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = False,
                    inventory_missing: bool = False, key_hash: str = "",
                    scope: str = "", report_id: str = "", identity: str = "",
@@ -3578,8 +3616,12 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
                 except UIError as error:
                     st.warning(_source_error_message(error))
                 else:
-                    source_text = reply.get("source_text") if isinstance(reply, dict) else None
-                    if isinstance(source_text, str) and source_text.strip():
+                    source_text = _verified_source_text(
+                        reply, source_id=source_id, version_id=version_id, unit_id=unit_id,
+                    )
+                    if source_text is None:
+                        st.warning(SOURCE_RESPONSE_UNVERIFIED_MESSAGE)
+                    elif source_text.strip():
                         st.text(source_text)
                     else:
                         st.text("未返回原文内容。")

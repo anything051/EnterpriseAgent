@@ -315,7 +315,21 @@ class ScenarioAPI:
         if path == "/agent/demo/policy" and method == "POST":
             return httpx.Response(200, json={})
         if path.startswith("/agent/sources/") and method == "GET":
-            return httpx.Response(200, json={"source_text": POLICY_TEXT})
+            _empty, _agent, _sources, source_id, version_id, unit_id = path.split("/")
+            return httpx.Response(200, json={
+                "document_id": source_id,
+                "version_id": version_id,
+                "unit_id": unit_id,
+                "parser_profile_id": "parser-scenario",
+                "source_text": POLICY_TEXT,
+                "text_sha256": sha256(POLICY_TEXT.encode("utf-8")).hexdigest(),
+                "page": None,
+                "page_label": None,
+                "heading_path": [],
+                "start_line": None,
+                "end_line": None,
+                "paragraphs": [],
+            })
         if path == "/agent/tasks" and method == "POST":
             return httpx.Response(500, json={})
         parts = path.strip("/").split("/")

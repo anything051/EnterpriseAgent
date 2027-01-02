@@ -15,6 +15,7 @@ from test_workbench_evidence import (
     _open_app,
     _rendered_text,
     _report as _base_report,
+    _source_response,
 )
 
 THREAD_ID = "thread-src"
@@ -221,7 +222,10 @@ def test_source_read_section_click_rejects_same_position_version_swap(monkeypatc
     fake = FakeWorkbenchAPI(
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
-        source_outcomes=[httpx.Response(200, json={"source_text": "新版原文"})],
+        source_outcomes=[httpx.Response(200, json=_source_response(
+            "新版原文", source_id="doc-source-a",
+            version_id="doc-version-b", unit_id="doc-unit-b",
+        ))],
     )
     app = _open_threaded(monkeypatch, fake)
     assert _source_gets(fake) == []
@@ -255,7 +259,10 @@ def test_source_read_call_click_rejects_same_position_version_swap(monkeypatch):
     fake = FakeWorkbenchAPI(
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
-        source_outcomes=[httpx.Response(200, json={"source_text": "调用区新版原文"})],
+        source_outcomes=[httpx.Response(200, json=_source_response(
+            "调用区新版原文", source_id="doc-source-a",
+            version_id="doc-version-b", unit_id="doc-unit-b",
+        ))],
     )
     app = _open_threaded(monkeypatch, fake)
     assert len(_source_buttons(app)) == 2
@@ -280,9 +287,18 @@ def test_source_read_duplicate_display_positions_are_isolated(monkeypatch):
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[
-            httpx.Response(200, json={"source_text": "章节原文"}),
-            httpx.Response(200, json={"source_text": "调用原文"}),
-            httpx.Response(200, json={"source_text": "章节再次原文"}),
+            httpx.Response(200, json=_source_response(
+                "章节原文", source_id="doc-source-a",
+                version_id="doc-version-a", unit_id="doc-unit-a",
+            )),
+            httpx.Response(200, json=_source_response(
+                "调用原文", source_id="doc-source-a",
+                version_id="doc-version-a", unit_id="doc-unit-a",
+            )),
+            httpx.Response(200, json=_source_response(
+                "章节再次原文", source_id="doc-source-a",
+                version_id="doc-version-a", unit_id="doc-unit-a",
+            )),
         ],
     )
     app = _open_threaded(monkeypatch, fake)
@@ -335,8 +351,14 @@ def test_source_read_duplicate_evidence_items_read_independently(monkeypatch):
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
         source_outcomes=[
-            httpx.Response(200, json={"source_text": "重复项甲原文"}),
-            httpx.Response(200, json={"source_text": "重复项乙原文"}),
+            httpx.Response(200, json=_source_response(
+                "重复项甲原文", source_id="doc-source-a",
+                version_id="doc-version-a", unit_id="doc-unit-a",
+            )),
+            httpx.Response(200, json=_source_response(
+                "重复项乙原文", source_id="doc-source-a",
+                version_id="doc-version-b", unit_id="doc-unit-b",
+            )),
         ],
     )
     app = _open_threaded(monkeypatch, fake)
@@ -420,7 +442,10 @@ def test_source_read_intent_invalidated_when_locator_becomes_incomplete(monkeypa
     fake = FakeWorkbenchAPI(
         threads_enabled=True,
         runs={THREAD_ID: [_run(RUN_ID, report)]},
-        source_outcomes=[httpx.Response(200, json={"source_text": "恢复后原文"})],
+        source_outcomes=[httpx.Response(200, json=_source_response(
+            "恢复后原文", source_id="doc-source-a",
+            version_id="doc-version-a", unit_id="doc-unit-a",
+        ))],
     )
     app = _open_threaded(monkeypatch, fake)
     intent = _section_intent(report)

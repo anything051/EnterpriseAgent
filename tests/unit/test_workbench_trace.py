@@ -235,7 +235,22 @@ class FakeWorkbenchAPI:
         if path == "/agent/demo/policy":
             return httpx.Response(200, json={})
         if path.startswith("/agent/sources/"):
-            return httpx.Response(200, json={"source_text": "合成制度原文"})
+            _empty, _agent, _sources, source_id, version_id, unit_id = path.split("/")
+            source_text = "合成制度原文"
+            return httpx.Response(200, json={
+                "document_id": source_id,
+                "version_id": version_id,
+                "unit_id": unit_id,
+                "parser_profile_id": "parser-demo",
+                "source_text": source_text,
+                "text_sha256": sha256(source_text.encode("utf-8")).hexdigest(),
+                "page": None,
+                "page_label": None,
+                "heading_path": [],
+                "start_line": None,
+                "end_line": None,
+                "paragraphs": [],
+            })
         return httpx.Response(404, json={})
 
 

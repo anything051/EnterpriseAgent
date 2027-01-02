@@ -29,6 +29,24 @@ HIDDEN_QUERY_TOKEN = "hidden-query-token"
 _UNSET = object()
 
 
+def _source_response(source_text: str, *, source_id: str = "doc-source-demo",
+                     version_id: str = "doc-version-demo", unit_id: str = "doc-unit-demo") -> dict:
+    return {
+        "document_id": source_id,
+        "version_id": version_id,
+        "unit_id": unit_id,
+        "parser_profile_id": "synthetic-parser-profile",
+        "source_text": source_text,
+        "text_sha256": sha256(source_text.encode("utf-8")).hexdigest(),
+        "page": None,
+        "page_label": None,
+        "heading_path": [],
+        "start_line": None,
+        "end_line": None,
+        "paragraphs": [],
+    }
+
+
 def _evidence() -> list[dict]:
     return [
         {
@@ -265,7 +283,10 @@ class FakeWorkbenchAPI:
                     raise outcome
                 if isinstance(outcome, httpx.Response):
                     return outcome
-            return httpx.Response(200, json={"source_text": "合成制度原文"})
+            _empty, _agent, _sources, source_id, version_id, unit_id = path.split("/")
+            return httpx.Response(200, json=_source_response(
+                "合成制度原文", source_id=source_id, version_id=version_id, unit_id=unit_id,
+            ))
         return httpx.Response(404, json={})
 
 
@@ -919,9 +940,15 @@ def test_apptest_multiple_document_references_source_controls_are_isolated(monke
         threads_enabled=False,
         next_report=report,
         source_outcomes=[
-            httpx.Response(200, json={"source_text": "第一次原文"}),
+            httpx.Response(200, json=_source_response(
+                "第一次原文", source_id="doc-shared-source",
+                version_id="doc-shared-version", unit_id="doc-shared-unit",
+            )),
             httpx.Response(403, json={}),
-            httpx.Response(200, json={"source_text": "第二次原文"}),
+            httpx.Response(200, json=_source_response(
+                "第二次原文", source_id="doc-shared-source",
+                version_id="doc-shared-version", unit_id="doc-shared-unit",
+            )),
         ],
     )
     app = _open_app(monkeypatch, fake)
