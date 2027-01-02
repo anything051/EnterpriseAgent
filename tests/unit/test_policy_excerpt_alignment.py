@@ -173,6 +173,10 @@ def _assert_no_alignment(rendered: str) -> None:
     assert workbench_ui.SOURCE_EXCERPT_VERIFIED_NOTE not in rendered
 
 
+def _text_values(app) -> list[str]:
+    return [str(element.value) for element in app.text]
+
+
 def test_verified_source_excerpt_accepts_duplicate_sentence_at_specified_slice():
     source_text = "前言。重复句。中段。重复句。结尾。"
     excerpt = "重复句。"
@@ -550,10 +554,13 @@ def test_apptest_duplicate_display_and_switch_do_not_leave_excerpt_residue(monke
     excerpt_a = "第一条：甲制度引用片段。"
     start_a = source_a.index(excerpt_a)
     end_a = start_a + len(excerpt_a)
-    source_b = "制度乙\n第一条：乙制度引用片段。\n结尾乙。"
-    excerpt_b = "第一条：乙制度引用片段。"
+    source_b = "制度乙补充说明\n第一条：乙制度引用片段较长一些。\n结尾乙。"
+    excerpt_b = "第一条：乙制度引用片段较长一些。"
     start_b = source_b.index(excerpt_b)
     end_b = start_b + len(excerpt_b)
+    assert (start_a, end_a) != (start_b, end_b)
+    assert excerpt_a not in source_b
+    assert excerpt_b not in source_a
     item_a = _aligned_item(
         source_a, excerpt_a, evidence_id="ev-doc-a",
         source_id=SOURCE_ID, version_id=VERSION_ID, unit_id=UNIT_ID,
@@ -582,7 +589,12 @@ def test_apptest_duplicate_display_and_switch_do_not_leave_excerpt_residue(monke
     )
     app, fake = _open(monkeypatch, report, [
         _source_view_response(source_a),
-        _source_view_response(source_b),
+        _source_view_response(
+            source_b,
+            source_id=SOURCE_ID_B,
+            version_id=VERSION_ID_B,
+            unit_id=UNIT_ID_B,
+        ),
         _source_view_response(source_a),
     ])
     assert _source_gets(fake) == []
@@ -592,27 +604,49 @@ def test_apptest_duplicate_display_and_switch_do_not_leave_excerpt_residue(monke
     assert not app.exception and not app.error
     assert _source_gets(fake) == [("GET", DOC_PATH_A)]
     rendered = _rendered_text(app)
+    texts = _text_values(app)
     assert source_a in rendered
+    assert source_a in texts
+    assert excerpt_a in texts
+    assert texts.count(source_a) == 1
+    assert texts.count(excerpt_a) == 1
     assert source_b not in rendered
+    assert excerpt_b not in rendered
+    assert excerpt_b not in texts
     assert _range_caption(start_a, end_a) in rendered
+    assert _range_caption(start_b, end_b) not in rendered
     assert rendered.count(RANGE_LABEL) == 1
     assert rendered.count("引用片段（纯文本）：") == 1
+    assert workbench_ui.SOURCE_EXCERPT_VERIFIED_NOTE in rendered
 
     _source_buttons(app)[1].click().run()
     assert not app.exception and not app.error
     assert _source_gets(fake) == [("GET", DOC_PATH_A), ("GET", DOC_PATH_B)]
     rendered = _rendered_text(app)
+    texts = _text_values(app)
     assert source_b in rendered
+    assert source_b in texts
+    assert excerpt_b in texts
+    assert texts.count(source_b) == 1
+    assert texts.count(excerpt_b) == 1
     assert source_a not in rendered
+    assert excerpt_a not in rendered
+    assert excerpt_a not in texts
     assert _range_caption(start_b, end_b) in rendered
+    assert _range_caption(start_a, end_a) not in rendered
     assert rendered.count(RANGE_LABEL) == 1
+    assert rendered.count("引用片段（纯文本）：") == 1
+    assert workbench_ui.SOURCE_EXCERPT_VERIFIED_NOTE in rendered
 
     _select_call(app, 1)
     assert not app.exception and not app.error
     assert _source_gets(fake) == [("GET", DOC_PATH_A), ("GET", DOC_PATH_B)]
     rendered = _rendered_text(app)
+    texts = _text_values(app)
     assert source_a not in rendered
     assert source_b not in rendered
+    assert excerpt_a not in texts
+    assert excerpt_b not in texts
     assert RANGE_LABEL not in rendered
     assert workbench_ui.SOURCE_EXCERPT_VERIFIED_NOTE not in rendered
 
@@ -620,14 +654,29 @@ def test_apptest_duplicate_display_and_switch_do_not_leave_excerpt_residue(monke
     assert not app.exception and not app.error
     assert _source_gets(fake) == [("GET", DOC_PATH_A), ("GET", DOC_PATH_B), ("GET", DOC_PATH_A)]
     rendered = _rendered_text(app)
+    texts = _text_values(app)
+    assert source_a in rendered
+    assert source_a in texts
+    assert excerpt_a in texts
+    assert texts.count(source_a) == 1
+    assert texts.count(excerpt_a) == 1
+    assert source_b not in rendered
+    assert excerpt_b not in rendered
+    assert excerpt_b not in texts
     assert _range_caption(start_a, end_a) in rendered
+    assert _range_caption(start_b, end_b) not in rendered
     assert rendered.count(RANGE_LABEL) == 1
+    assert rendered.count("引用片段（纯文本）：") == 1
+    assert workbench_ui.SOURCE_EXCERPT_VERIFIED_NOTE in rendered
 
     app.run()
     assert not app.exception and not app.error
     assert _source_gets(fake) == [("GET", DOC_PATH_A), ("GET", DOC_PATH_B), ("GET", DOC_PATH_A)]
     rendered = _rendered_text(app)
+    texts = _text_values(app)
     assert source_a not in rendered
     assert source_b not in rendered
+    assert excerpt_a not in texts
+    assert excerpt_b not in texts
     assert RANGE_LABEL not in rendered
     assert workbench_ui.SOURCE_EXCERPT_VERIFIED_NOTE not in rendered

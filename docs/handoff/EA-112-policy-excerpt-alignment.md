@@ -1,5 +1,7 @@
 # EA-112 交接：引用片段定位对齐
 
+> 注：EA-112 候选 `c42e0dee` 经终审退修，专项测试中 B 成功响应定位 ID 与样本区间问题已由 `EA-112F`（见 `docs/handoff/EA-112F-policy-excerpt-test-fixes.md`）修复；生产实现未改，原交接其余描述仍适用。
+
 - 任务卡：EA-112（EA 技术负责人 20270102T091201Z 回信范围，base 为 EA-111F 合并后 main `4e04bca8`）
 - 分支：`sol/ea-112-policy-excerpt-alignment`
 - 基准（卡面 `base:`）：`4e04bca810a2a7c774348cb904e563cd4a7ff059`
