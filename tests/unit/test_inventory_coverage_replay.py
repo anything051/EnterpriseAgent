@@ -26,6 +26,7 @@ client directly and are kept out of the UI request log.
 from __future__ import annotations
 
 import copy
+import json
 from hashlib import sha256
 import re
 
@@ -170,6 +171,54 @@ def _expected_row_for(sku: str, seed: dict, positions: list[int]) -> dict:
         f"{seed['comparison']}安全库存",
         positions,
     )
+
+
+def _block_json_objects(block) -> list[dict]:
+    """Parse only the JSON rendered inside one visible block subtree."""
+    objects = []
+    for element in getattr(block, "json", []):
+        value = element.value
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                continue
+        if isinstance(value, dict):
+            objects.append(value)
+    return objects
+
+
+def _assert_b200_inventory_payloads(payloads: list[dict]) -> None:
+    """Require non-empty B200 inventory evidence and reject sales/other SKUs."""
+    assert payloads
+    for payload in payloads:
+        assert "查询" not in payload
+        assert "查询参数" not in payload
+        assert payload.get("接口") == "/inventory/B200"
+        business = payload.get("业务数据")
+        assert isinstance(business, dict)
+        assert business["商品"] == "B200"
+        assert business["快照"] == SNAPSHOT
+        on_hand = business["在库"]
+        reserved = business["预留"]
+        safety_stock = business["安全库存"]
+        assert (on_hand, reserved, safety_stock) == (7, 2, 8)
+        available = on_hand - reserved
+        difference = available - safety_stock
+        assert (available, difference) == (5, -3)
+        assert business["可用量"] == available
+        assert business["安全库存对比"] == {
+            "SKU": "B200",
+            "固定快照": SNAPSHOT,
+            "可用量": available,
+            "安全库存": safety_stock,
+            "安全库存差额（可用量−安全库存）": difference,
+            "阈值对比": "低于",
+        }
+        assert "订单数" not in business and "销售件数" not in business
+        serialized = json.dumps(payload, ensure_ascii=False)
+        assert "daily_sales_v1" not in serialized
+        assert "A100" not in serialized and "C300" not in serialized
 
 
 @pytest.fixture
@@ -810,16 +859,21 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
         "第 3 条 · 仓库制度 · 成功",
     ]
     assert "▶ 当前定位章节" not in [str(caption.value) for caption in app.caption]
-    call_text = _block_text(_call_entry_block(app))
+    call_block = _call_entry_block(app)
+    call_text = _block_text(call_block)
     assert "**第 2 条调用依据** · 库存快照 · 成功" in call_text
     assert "对应报告章节：第 2 节 · 库存快照" in call_text
     assert "对应依据：库存 HTTP API" in call_text
     assert "数据快照 qh-2026-06-v1" in call_text
+    assert workbench_ui.CONTENT_HASH_DISCLAIMER in call_text
+    assert "查询参数" not in call_text.replace(
+        workbench_ui.CONTENT_HASH_DISCLAIMER, "",
+    )
     assert "PostgreSQL 销售汇总" not in call_text
     assert "daily_sales_v1" not in call_text
-    assert "查询参数" not in call_text
     assert "A100 在库" not in call_text and "C300 在库" not in call_text
     assert "低于安全库存归纳" not in call_text
+    _assert_b200_inventory_payloads(_block_json_objects(call_block))
 
     b200_api_payloads = [
         payload for payload in _all_json_objects(app)
@@ -902,22 +956,33 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     assert seeds["B200"]["stock_text"] in focused_text[1]
     assert seeds["B200"]["caption"] in focused_text[1]
     assert "关联工具调用：第 2 条 · 库存快照 · 成功" in focused_text[1]
+    assert workbench_ui.CONTENT_HASH_DISCLAIMER in focused_text[1]
+    assert "查询参数" not in focused_text[1].replace(
+        workbench_ui.CONTENT_HASH_DISCLAIMER, "",
+    )
     assert "PostgreSQL 销售汇总" not in focused_text[1]
     assert "daily_sales_v1" not in focused_text[1]
     assert "订单数" not in focused_text[1]
     assert "A100 在库" not in focused_text[1] and "C300 在库" not in focused_text[1]
+    _assert_b200_inventory_payloads(_block_json_objects(focused_sections[1]))
     assert next(
         expander for expander in app.expander
         if expander.label == "库存 HTTP API"
     ).proto.expanded is True
     assert next(box for box in app.selectbox if box.label == "查看单次调用依据").value == 1
-    focused_call_text = _block_text(_call_entry_block(app))
+    focused_call_block = _call_entry_block(app)
+    focused_call_text = _block_text(focused_call_block)
     assert "**第 2 条调用依据** · 库存快照 · 成功" in focused_call_text
     assert "对应报告章节：第 2 节 · 库存快照" in focused_call_text
     assert "对应依据：库存 HTTP API" in focused_call_text
+    assert workbench_ui.CONTENT_HASH_DISCLAIMER in focused_call_text
+    assert "查询参数" not in focused_call_text.replace(
+        workbench_ui.CONTENT_HASH_DISCLAIMER, "",
+    )
     assert "PostgreSQL 销售汇总" not in focused_call_text
     assert "daily_sales_v1" not in focused_call_text
     assert "A100 在库" not in focused_call_text and "C300 在库" not in focused_call_text
+    _assert_b200_inventory_payloads(_block_json_objects(focused_call_block))
 
     b200_report = saved_reports[run_b200]
     b200_api_items = [
@@ -1158,3 +1223,104 @@ def test_apptest_inventory_coverage_failure_requery_replay(harness):
     final_by_id = {row["run_id"]: row for row in final_runs}
     for run_id, saved in saved_reports.items():
         assert final_by_id[run_id]["report"] == saved
+
+
+def _synthetic_inventory_report(
+    sku: str, seed: dict, shared_evidence_id: str,
+) -> dict:
+    sales_data = SalesData(order_count=1, units=6, revenue_cents=48000)
+    inventory_data = InventoryData(**seed["data"])
+    return {
+        "audit": [
+            {
+                "tool": "sales_summary",
+                "status": "ok",
+                "code": "ok",
+                "evidence_id": f"ev-sales-{sku}",
+            },
+            {
+                "tool": "inventory_status",
+                "status": "ok",
+                "code": "ok",
+                "evidence_id": shared_evidence_id,
+            },
+        ],
+        "evidence": [
+            {
+                "source_type": "sql",
+                "evidence_id": f"ev-sales-{sku}",
+                "snapshot": SNAPSHOT,
+                "query_id": "daily_sales_v1",
+                "parameters": {"day": SOUTH_DAY, "region": SOUTH_REGION},
+                "data": sales_data.model_dump(mode="json"),
+                "content_hash": content_digest(sales_data),
+            },
+            {
+                "source_type": "api",
+                "evidence_id": shared_evidence_id,
+                "snapshot": SNAPSHOT,
+                "endpoint": f"/inventory/{sku}",
+                "data": inventory_data.model_dump(mode="json"),
+                "content_hash": content_digest(inventory_data),
+            },
+        ],
+        "sections": [
+            {
+                "title": "销售汇总",
+                "text": SALES_SECOND_TEXT,
+                "evidence_id": f"ev-sales-{sku}",
+            },
+            {
+                "title": "库存快照",
+                "text": seed["stock_text"],
+                "evidence_id": shared_evidence_id,
+            },
+        ],
+    }
+
+
+def test_same_evidence_id_across_reports_binds_within_report():
+    """Cross-report evidence-id reuse must not break per-report binding."""
+    shared_evidence_id = "ev-stock-shared"
+    reports = {
+        sku: _synthetic_inventory_report(sku, _seed_inventory(sku), shared_evidence_id)
+        for sku in ("B200", "C300")
+    }
+
+    # Precondition: two different SKU reports really reuse the same local id.
+    for report in reports.values():
+        assert shared_evidence_id in {
+            item["evidence_id"] for item in report["evidence"]
+        }
+        assert shared_evidence_id in {
+            section["evidence_id"] for section in report["sections"]
+        }
+
+    for sku in ("B200", "C300"):
+        report = reports[sku]
+        # show_report binds only the current report's audit/evidence/sections,
+        # so a reused id in another report must not leak into this binding.
+        links = workbench_ui.evidence_links(
+            report["audit"], report["evidence"], report["sections"],
+        )
+        inventory_call = links["calls"][1]
+        assert inventory_call["matched"] is True
+        assert inventory_call["section_index"] == 1
+        assert inventory_call["section_title"] == "库存快照"
+        inventory_section = links["sections"][1]
+        assert inventory_section["matched"] is True
+        assert inventory_section["call_order"] == 2
+        assert inventory_section["tool"] == "库存快照"
+        item = report["evidence"][1]
+        assert item["data"]["sku"] == sku
+        assert item["endpoint"] == f"/inventory/{sku}"
+        summary = workbench_ui._inventory_threshold_summary(
+            item, verified=inventory_call["matched"],
+        )
+        assert summary == _seed_inventory(sku)["threshold_summary"]
+
+    b200_item = reports["B200"]["evidence"][1]
+    c300_item = reports["C300"]["evidence"][1]
+    assert b200_item["evidence_id"] == c300_item["evidence_id"] == shared_evidence_id
+    assert b200_item["data"] != c300_item["data"]
+    assert b200_item["endpoint"] != c300_item["endpoint"]
