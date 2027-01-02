@@ -215,6 +215,10 @@ SALES_COMPARISON_SCOPE_KEY = f"{SALES_COMPARISON_PREFIX}scope"
 SALES_SOURCE_NAV_PREFIX = "sales-source-nav-"
 SALES_SOURCE_NAV_KEY = f"{SALES_SOURCE_NAV_PREFIX}pending"
 EVIDENCE_NAV_PREFIX = "evidence-nav-"
+SOURCE_READ_PREFIX = "source-read-"
+SOURCE_READ_INVALIDATED_MESSAGE = (
+    "原文定位或页面状态已变化，未读取原文；请重新确认当前项后再点击“读取完整原文单元”。"
+)
 SALES_SOURCE_NAV_INVALID_WARNING = (
     "销售依据来源无法重新核实或已移出加载窗口；未自动切换到其他记录，"
     "已清除旧依据定位与比较选择，也未重算或提交。"
@@ -3465,8 +3469,47 @@ def _add_derived_evidence_fields(kind: str, item: dict, fields: dict) -> dict:
     return fields
 
 
+def _source_read_binding(
+    *, key_prefix: str, key_hash: str, scope: str, report_id: str,
+    identity: str, thread: str | None, run_id: str | None,
+    item: dict, source_id: str, version_id: str, unit_id: str,
+) -> str:
+    payload = {
+        "key_prefix": key_prefix,
+        "key_hash": key_hash,
+        "scope": scope,
+        "report_id": report_id,
+        "identity": identity,
+        "thread": thread,
+        "run_id": run_id,
+        "source_id": source_id,
+        "version_id": version_id,
+        "unit_id": unit_id,
+        "item_fingerprint": _evidence_fingerprint(item),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _queue_source_read(intent) -> None:
+    if not isinstance(intent, dict):
+        return
+    key_hash = intent.get("key_hash")
+    key_prefix = intent.get("key_prefix")
+    binding = intent.get("binding")
+    if not (_nonempty_str(key_hash) and _nonempty_str(key_prefix) and _nonempty_str(binding)):
+        return
+    st.session_state[f"{SOURCE_READ_PREFIX}{key_hash}"] = dict(intent)
+
+
+def _clear_source_read_state() -> None:
+    _clear_state_with_prefixes(SOURCE_READ_PREFIX)
+
+
 def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = False,
-                   inventory_missing: bool = False) -> None:
+                   inventory_missing: bool = False, key_hash: str = "",
+                   scope: str = "", report_id: str = "", identity: str = "",
+                   thread: str | None = None, run_id: str | None = None) -> None:
     if not isinstance(item, dict):
         st.caption("依据内容未知。")
         return
@@ -3500,8 +3543,35 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
             headings = [part for part in heading_path if isinstance(part, str) and part.strip()]
             if headings:
                 st.caption("原文章节：" + " / ".join(headings))
-        if _nonempty_str(source_id) and _nonempty_str(version_id) and _nonempty_str(unit_id):
-            if st.button("读取完整原文单元", key=f"source-{key_prefix}"):
+        complete_locator = (
+            _nonempty_str(source_id) and _nonempty_str(version_id) and _nonempty_str(unit_id)
+        )
+        intent_key = f"{SOURCE_READ_PREFIX}{key_hash}"
+        pending = st.session_state.get(intent_key)
+        pending_here = (
+            isinstance(pending, dict)
+            and pending.get("key_hash") == key_hash
+            and pending.get("key_prefix") == key_prefix
+        )
+        if pending_here:
+            st.session_state.pop(intent_key, None)
+        if complete_locator:
+            binding = _source_read_binding(
+                key_prefix=key_prefix, key_hash=key_hash,
+                scope=scope, report_id=report_id, identity=identity,
+                thread=thread, run_id=run_id, item=item,
+                source_id=source_id, version_id=version_id, unit_id=unit_id,
+            )
+            read_allowed = bool(pending_here and pending.get("binding") == binding)
+            if pending_here and not read_allowed:
+                st.warning(SOURCE_READ_INVALIDATED_MESSAGE)
+            st.button(
+                "读取完整原文单元",
+                key=f"source-{key_prefix}",
+                on_click=_queue_source_read,
+                args=({"key_hash": key_hash, "key_prefix": key_prefix, "binding": binding},),
+            )
+            if read_allowed:
                 path = f"/agent/sources/{source_id}/{version_id}/{unit_id}"
                 try:
                     reply = request(token, "GET", path)
@@ -3514,6 +3584,8 @@ def _show_evidence(token: str, item: dict, key_prefix: str, *, verified: bool = 
                     else:
                         st.text("未返回原文内容。")
         else:
+            if pending_here:
+                st.warning(SOURCE_READ_INVALIDATED_MESSAGE)
             st.caption("原文定位信息不完整，无法读取完整单元。")
         return
     spec = EVIDENCE_BUSINESS_FIELDS.get(kind) if isinstance(kind, str) else None
@@ -3682,6 +3754,8 @@ def show_tool_trace(token: str, audit, evidence: list[dict] | None = None,
                 token, selected["evidence"], f"{key_hash}-call-{selected['order']}",
                 verified=bool(selected_link and selected_link["matched"]),
                 inventory_missing=inventory_missing,
+                key_hash=key_hash, scope=scope or "", report_id=report_id or "",
+                identity=identity, thread=thread, run_id=run_id,
             )
         else:
             st.caption(f"未匹配到报告依据：{selected['match_reason']}")
@@ -3738,6 +3812,8 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None,
                         _show_evidence(
                             token, item, f"{key_hash}-{index}-{dup_index}", verified=False,
                             inventory_missing=inventory_missing,
+                            key_hash=key_hash, scope=scope or "", report_id=report_id or "",
+                            identity=identity, thread=thread, run_id=run_id,
                         )
                 continue
             if link.get("matched"):
@@ -3764,6 +3840,8 @@ def _show_sections(token: str, sections, evidence, key_hash: str, audit=None,
                 _show_evidence(
                     token, item, f"{key_hash}-{index}", verified=bool(link.get("matched")),
                     inventory_missing=inventory_missing,
+                    key_hash=key_hash, scope=scope or "", report_id=report_id or "",
+                    identity=identity, thread=thread, run_id=run_id,
                 )
 
 
@@ -4169,6 +4247,13 @@ def show_report(token: str, result: dict, scope: str | None = None,
         scope=scope, report_id=report_id, missing_tools=report.get("missing_tools"),
         identity=resolved_identity, thread=thread, run_id=run_id,
     )
+    stale_source_read = False
+    for key in list(st.session_state.keys()):
+        if isinstance(key, str) and key.startswith(SOURCE_READ_PREFIX):
+            st.session_state.pop(key, None)
+            stale_source_read = True
+    if stale_source_read:
+        st.warning(SOURCE_READ_INVALIDATED_MESSAGE)
     _show_execution_record(report)
 
 
@@ -5122,6 +5207,7 @@ def main() -> None:
     finally:
         _clear_retry_navigation_state()
         _clear_evidence_navigation_state()
+        _clear_source_read_state()
 
 
 if __name__ == "__main__":

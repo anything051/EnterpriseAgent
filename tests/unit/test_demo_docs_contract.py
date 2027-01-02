@@ -1114,3 +1114,29 @@ def test_demo_describes_threshold_evidence_replay():
     assert "未运行公开集或 holdout" in section
     assert "tests/unit/test_inventory_coverage_replay.py" in section
     assert (ROOT / "tests/unit/test_inventory_coverage_replay.py").exists()
+
+
+def test_demo_describes_source_read_binding():
+    demo = _read(DEMO)
+    section = _section(demo, "原文回查点击绑定一致性（EA-110）")
+    ui = _read(UI)
+
+    assert "一次性点击意图" in section
+    assert "source-{key_prefix}" in section
+    assert "不把原文、令牌或真实标识写进键或新增缓存" in section
+    assert "身份、会话、运行、展示位置" in section
+    assert "文档定位与证据指纹" in section
+    assert "恰好一次 `GET /agent/sources/...`" in section
+    assert "普通刷新不自动读取" in section
+    assert "报告章节区与调用区、重复展示" in section
+    assert "同 ID 换版、重排、移出、切换身份/会话、缺定位时失效" in section
+    assert "不请求任一原文、不展示旧内容、不自动重试" in section
+    assert "403 或超时仍只显示本地失败提示且不自动重试" in section
+    assert "不影响 EA-109 四步 12 条 GET 与两轮 48 次基线" in section
+    assert "tests/unit/test_source_read_binding.py" in section
+    assert (ROOT / "tests/unit/test_source_read_binding.py").exists()
+    assert "不代表真实浏览器、真实模型、真实服务或真实网络" in section
+    assert "未运行公开集或 holdout" in section
+    assert "_source_read_binding" in ui
+    assert "_queue_source_read" in ui
+    assert "SOURCE_READ_INVALIDATED_MESSAGE" in ui
